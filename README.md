@@ -1,39 +1,31 @@
 # Lantern Player
 
-Lantern Player is an open-source media player for Stremio add-ons. It brings VortX's catalog browsing and ranked Watch experience to Windows with mpv and Android with Media3.
+Lantern Player is an open-source media player for Stremio add-ons on Windows, Android phones and tablets, and Android TV. It brings VortX catalog browsing and ranked playback sources to Windows with mpv and Android with Media3. The TV layout supports remote navigation on NVIDIA Shield TV and compatible Android-based Amazon Fire TV devices.
 
-## Install on Android phones and TVs
+## Download Lantern Player
 
-Lantern Player for Android requires Android 8.0 or later and an up-to-date Android WebView. Open the signed APK from Downloads and allow installation when Android prompts you. The same APK includes a remote-friendly layout for Android TV, including NVIDIA Shield TV and compatible Android-based Fire TV devices. The TV edition starts with version `0.5.0-android.3`.
+| Platform | Download |
+| --- | --- |
+| Windows x64 | [Latest stable Windows release](https://github.com/shawnd1007/Lantern/releases/latest) |
+| Android phones, tablets, and TVs | [Signed Android APK](https://github.com/shawnd1007/Lantern/releases/download/android-v0.5.0-preview.3/Lantern-Player-0.5.0-android.3.apk) · [Android preview release notes](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.5.0-preview.3) |
 
-The Android preview opens with guided setup for AIOMetadata and AIOStreams. You can connect your own add-ons or select **Set up later** to browse public Cinemeta and Streaming Services catalogs. Paste a Stremio manifest link under **Add-ons** or import a Lantern backup under **Settings → Backup & Restore** at any time.
+### Windows x64
 
-On a TV, open **Lantern Player** from your apps after sideloading. Use the directional pad to browse and the center button to select. In guided setup, scan the QR codes with your phone to open the public configuration pages. Use the TV keyboard or a paired keyboard to enter the resulting manifest links.
+Download the Windows x64 `setup.exe` under **Assets** and run it. This installer is unsigned.
 
-For Fire TV, check the operating system and Android level for your exact model in [Amazon’s device list](https://developer.amazon.com/docs/fire-tv/identify-amazon-fire-tv-devices.html). Choose an Android-based Fire TV with Fire OS 7 or later. Vega OS devices use a separate app format.
+If you already use Lantern Player, open **Settings → Updates → Check for updates**. Updates keep your add-ons, settings, Watchlist, and playback history.
 
-To sideload with ADB, connect to the TV and run `adb install -r Lantern-Player-0.5.0-android.3.apk`. TV verification covers Android TV 9, 11, and 16 emulators. [Amazon’s ADB installation guide](https://developer.amazon.com/docs/fire-tv/installing-and-running-your-app.html)
+### Android phones, tablets, and TVs
 
-### Build the Android APK
+Lantern Player requires Android 8.0 or later and an up-to-date Android WebView. On a phone or tablet, open the signed APK from Downloads and allow installation when Android prompts you. The same APK includes the TV layout.
 
-Use JDK 17 or later, Node.js and Corepack, and install Android SDK Platform 35 and Build Tools 35.0.0. Set `ANDROID_HOME` to the SDK directory. Run these commands from the repository root on Windows.
+On a TV, open **Lantern Player** from your apps after sideloading. Use the directional pad to browse and the center button to select. In guided setup, scan the QR codes with your phone to open the public configuration pages, then enter the install links with the TV keyboard or a paired keyboard.
 
-```powershell
-Push-Location webapp
-corepack npm ci
-Pop-Location
-Push-Location android
-.\gradlew.bat :app:assembleRelease :app:lintRelease
-Pop-Location
-```
+For Fire TV, choose an Android-based device running Fire OS 7 or later. Vega OS devices use a separate app format. [Amazon’s device list](https://developer.amazon.com/docs/fire-tv/identify-amazon-fire-tv-devices.html)
 
-The unsigned APK is `android/app/build/outputs/apk/release/app-release-unsigned.apk`. Sign it with Android SDK `apksigner` and use the same signing key for future updates. To build an APK with the default debug signature for development, run `:app:assembleDebug`.
+To sideload with ADB, connect to the TV and run `adb install -r Lantern-Player-0.5.0-android.3.apk`. [Amazon’s ADB installation guide](https://developer.amazon.com/docs/fire-tv/installing-and-running-your-app.html)
 
-## Download for Windows
-
-Open [the latest Lantern release](https://github.com/shawnd1007/Lantern/releases/latest) and download the Windows x64 `setup.exe` under **Assets**. This installer is unsigned.
-
-If you already use Lantern Player, open **Settings → Updates → Check for updates**. Updates keep your add-ons, settings, Watchlist, and playback history and open Lantern normally.
+TV verification covers Android TV 9, 11, and 16 emulators.
 
 ## Screenshots
 
@@ -45,7 +37,7 @@ If you already use Lantern Player, open **Settings → Updates → Check for upd
 
 ## First launch
 
-New profiles open a guide for two add-ons. You can use **Set up later** and return from **Add-ons → Guided setup**.
+New profiles open a guide for two add-ons. Select **Set up later** to browse public Cinemeta and Streaming Services catalogs, then return from **Add-ons → Guided setup** whenever you want. To bring over an existing Lantern setup, import a backup under **Settings → Backup & Restore**.
 
 1. **AIOMetadata** supplies catalogs, posters, and episode details. Open [AIOMetadata on ElfHosted](https://aiometadata.elfhosted.com/configure), choose your catalogs, save your configuration, and copy the install link. Paste it into Lantern and select **Connect**.
 2. **AIOStreams** supplies playback sources. Open [AIOStreams on ElfHosted](https://aiostreams.elfhosted.com/stremio/configure), enter your own key under the supported service that issued it, and enable a source in **Add-ons**. Use **Save & Install** to copy the Stremio **Manifest URL**, then paste it into Lantern and select **Connect**.
@@ -58,7 +50,7 @@ New profiles open a guide for two add-ons. You can use **Set up later** and retu
 - Paste a Stremio install link or an HTTPS manifest URL. Add-ons configured with a debrid provider can supply direct playback links.
 - Use **Watch** to try ranked sources in order. Lantern advances past unavailable sources and can switch manually with **Next source**.
 - Set a sleep timer to close Lantern after a countdown or at the end of the current video.
-- Play direct HTTP(S) and HLS streams with fullscreen, seeking, volume, English audio by default when available, and adjustable text subtitles. Fullscreen controls reappear when you move the mouse.
+- Play direct HTTP(S) and HLS streams with fullscreen, seeking, volume, English audio by default when available, and adjustable text subtitles. On a TV, use the remote for playback and seeking.
 - Open **Library** for your on-device Watchlist, Continue Watching, and Playback History. Completed movies and episodes get a green check. No Trakt account is required.
 
 Torrents, Usenet, Stremio account sync, and built-in debrid account management are outside the scope of Lantern. Add-on requests use HTTPS or local loopback, and playback supports Referer, Origin, and User-Agent hints on HTTPS streams.
@@ -93,6 +85,28 @@ Run `npm test` for the desktop tests and `npm run test:renderer` for the rendere
 ```powershell
 .\scripts\Test-Smoke.ps1 -FfmpegPath 'C:\path\to\ffmpeg.exe'
 ```
+
+## Build the Android APK
+
+Start from the `android-v0.5.0-preview.3` tag. In a Git checkout, run the following commands. You can also extract **Source code (zip)** from the Android preview release and open PowerShell in the extracted folder. [Android preview source](https://github.com/shawnd1007/Lantern/tree/android-v0.5.0-preview.3)
+
+```powershell
+git fetch origin tag android-v0.5.0-preview.3
+git switch --detach android-v0.5.0-preview.3
+```
+
+Use JDK 17 or later, Node.js, and Corepack. Install Android SDK Platform 35 and Build Tools 35.0.0 and set `ANDROID_HOME` to the SDK directory. Run these commands in PowerShell from the repository root.
+
+```powershell
+Push-Location webapp
+corepack npm ci
+Pop-Location
+Push-Location android
+.\gradlew.bat :app:assembleRelease :app:lintRelease
+Pop-Location
+```
+
+The unsigned APK is `android/app/build/outputs/apk/release/app-release-unsigned.apk`. Sign it with Android SDK `apksigner` and use the same signing key for future updates. To build an APK with the default debug signature for development, run `:app:assembleDebug`.
 
 ## Windows updates
 
