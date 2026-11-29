@@ -1,1 +1,49 @@
-# Lantern
+# Lantern Player
+
+Lantern Player is an open-source Windows media player for Stremio add-ons. It brings VortX's catalog browsing and ranked Watch experience to a desktop app with mpv playback inside the Lantern window.
+
+## What you can do
+
+- Browse movies and series with the built-in Cinemeta catalogs. Install add-ons to bring in more feeds under Home, Discover, and Live.
+- Paste a Stremio install link or an HTTPS manifest URL. Add-ons configured with a debrid provider can supply direct playback links.
+- Use **Watch** to play the highest-ranked compatible source, or pick one manually from **Sources**.
+- Play direct HTTP(S) and HLS streams with fullscreen, seeking, volume, audio tracks, and subtitles. The library and Continue Watching are stored on your device.
+
+The current preview targets Windows x64. Torrents, Usenet, Stremio account sync, and built-in debrid account management are outside its scope. Add-on requests use HTTPS or local loopback, and playback supports Referer, Origin, and User-Agent hints on HTTPS streams.
+
+## Set up an add-on
+
+1. Open **Add-ons** in Lantern.
+2. For a debrid-backed add-on, configure the provider on the add-on's own setup page.
+3. Paste the resulting Stremio install link or manifest URL and select **Install**.
+4. Open a title or channel from the catalog and choose **Watch** or **Sources**.
+
+Configured links and settings backups can contain credentials. Keep them private and use example URLs when reporting issues.
+
+## Build on Windows x64
+
+Use Node.js 24.22.2 or a compatible version, Corepack, and the 64-bit compiler supplied by Windows .NET Framework 4.x. Run these commands in PowerShell from the repository root.
+
+```powershell
+npm ci
+Push-Location webapp
+corepack npm ci
+Pop-Location
+.\scripts\Get-Mpv.ps1
+npm run build
+npm start
+```
+
+Run `npm run package:windows` to build an unsigned Windows setup executable in `release/`. The mpv bootstrap checks the downloaded archive against a pinned SHA-256. If that archive has rotated out of mpv's release, obtain a trusted Windows x64 build and place `mpv.exe` and its license in `vendor/mpv/`. [mpv Windows builds](https://mpv.io/installation/#windows)
+
+Run `npm test` for the desktop tests and `npm run test:renderer` for the renderer tests. The end-to-end test uses FFmpeg to generate its own media and opens an isolated Windows profile.
+
+```powershell
+.\scripts\Test-Smoke.ps1 -FfmpegPath 'C:\path\to\ffmpeg.exe'
+```
+
+## Upstream and license
+
+Lantern is an independent GPL-3.0 fork of the VortX web client. Its starting point is VortX commit `47a1914`. The Windows shell uses Electron, and a small Win32 host embeds mpv under the app's playback controls. Thanks to the VortX contributors for the interface, add-on client, and ranking logic. [VortX project](https://github.com/VortXTV/VortX) · [Pinned upstream source](https://github.com/VortXTV/VortX/tree/47a19146ace1e821231d577d7b7e95af6e1f1921) · [VortX website](https://vortx.tv/)
+
+See the [GPL-3.0 license](LICENSE), [third-party notices](THIRD-PARTY-NOTICES.md), and [VortX trademark policy](TRADEMARK.md) for attribution and distribution terms.

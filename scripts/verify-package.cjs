@@ -1,0 +1,123 @@
+const assert = require("node:assert/strict");
+const { spawn } = require("node:child_process");
+const { once } = require("node:events");
+const { mkdtemp, readFile, writeFile } = require("node:fs/promises");
+const path = require("node:path");
+const http = require("node:http");
+const { setTimeout: delay } = require("node:timers/promises");
+
+async function waitFor(callback, label, timeout = 20000) {
+  const deadline = Date.now() + timeout;
+  while (Date.now() < deadline) {
+    try {
+      const result = await callback();
+      if (result) return result;
+    } catch {
+      // Chromium is still starting or the target has not registered yet.
+    }
+    await delay(150);
+  }
+  throw new Error("Timed out waiting for " + label + ".");
+}
+
+async function verifyPlayback(evaluate, file) {
+  const media = await readFile(file);
+  const server = http.createServer((request, response) => {
+    if (request.url !== "/fixture.mp4") { response.writeHead(404).end(); return; }
+    response.writeHead(200, { "Content-Type": "video/mp4", "Content-Length": media.length }).end(media);
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const url = "http://127.0.0.1:" + server.address().port + "/fixture.mp4";
+    const start = "(async () => {" +
+      "await window.lantern.layoutVideo({left:20,top:70,right:innerWidth-20,bottom:innerHeight-110,scale:devicePixelRatio});" +
+      "await window.lantern.play({url:" + JSON.stringify(url) + ",start:0,title:'Packaged fixture'});" +
+      "return true; })()";
+    assert.equal(await evaluate(start), true);
+    await waitFor(() => evaluate('window.lantern.status().then(s => s.state === "playing" && s.positionMs >= 500)'),
+      "playback from the packaged native host");
+    await evaluate("window.lantern.stop().then(() => true)");
+    console.log("Packaged mpv and Windows video host played a local fixture.");
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+async function verify() {
+  const app = path.resolve(process.argv[2]);
+  const directory = path.resolve(process.argv[3]);
+  const profile = await mkdtemp(path.join(directory, "package-profile-"));
+  const child = spawn(app, ["--user-data-dir=" + profile, "--remote-debugging-port=0"], {
+    stdio: "ignore", windowsHide: true, env: { ...process.env, APPDATA: profile }
+  });
+  child.on("error", () => {});
+  let socket;
+  try {
+    const port = await waitFor(async () => {
+      for (const base of [profile, path.join(profile, "Lantern Player")]) {
+        const contents = await readFile(path.join(base, "DevToolsActivePort"), "utf8").catch(() => "");
+        const number = Number(contents.split(/\r?\n/)[0]);
+        if (number > 0) return number;
+      }
+      return null;
+    }, "Chromium debugging pipe");
+    const target = await waitFor(async () => {
+      const response = await fetch("http://127.0.0.1:" + port + "/json/list");
+      const list = await response.json();
+      return list.find((item) => item.type === "page" && item.url.startsWith("lantern://app/"));
+    }, "packaged app window");
+    socket = new WebSocket(target.webSocketDebuggerUrl);
+    await once(socket, "open");
+    let id = 0;
+    function call(method, params) {
+      const commandId = ++id;
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          socket.removeEventListener("message", onMessage);
+          reject(new Error("Timed out calling " + method));
+        }, 8000);
+        function onMessage(event) {
+          const message = JSON.parse(event.data);
+          if (message.id !== commandId) return;
+          socket.removeEventListener("message", onMessage);
+          clearTimeout(timer);
+          if (message.error) reject(new Error("Failed to call " + method));
+          else resolve(message.result);
+        }
+        socket.addEventListener("message", onMessage);
+        socket.send(JSON.stringify({ id: commandId, method, params }));
+      });
+    }
+    const evaluate = async (expression) =>
+      (await call("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })).result.value;
+    await waitFor(() => evaluate("document.title === 'Lantern Player' && !!document.querySelector('[data-nav=home]')"),
+      "Home screen");
+    await waitFor(() => evaluate('Array.from(document.querySelectorAll("img")).filter(img => img.complete && img.naturalWidth > 0 && img.src.startsWith("https://")).length >= 4'), "live Cinemeta artwork");
+    assert.equal(await evaluate('typeof require === "undefined" && typeof window.lantern.play === "function"'), true);
+    await delay(1200);
+    const screenshot = await call("Page.captureScreenshot", { format: "png" });
+    await writeFile(path.join(directory, "lantern-home.png"), Buffer.from(screenshot.data, "base64"));
+
+    await evaluate('document.querySelector("[data-nav=addons]").click(); true');
+    await waitFor(() => evaluate('document.querySelector(".addon-list")?.textContent.includes("Cinemeta")'), "default add-on");
+    const online = await evaluate(
+      'window.lantern.requestAddon("https://v3-cinemeta.strem.io/manifest.json").then(x => x.name === "Cinemeta")');
+    assert.equal(online, true);
+    console.log("Packaged x64 executable launched with real Cinemeta catalogs and artwork.");
+    if (process.argv[4]) await verifyPlayback(evaluate, process.argv[4]);
+    await call("Browser.close").catch(() => {});
+  } finally {
+    socket?.close();
+    if (child.exitCode === null) {
+      child.kill();
+      await Promise.race([once(child, "exit"), delay(2000)]);
+    }
+  }
+}
+
+verify().catch((error) => {
+  console.error(error.message);
+  process.exitCode = 1;
+});

@@ -1,0 +1,170 @@
+import { escapeHtml } from "./dom";
+import { icon } from "./icons";
+import type { MpvStatus } from "./desktop";
+
+function time(seconds: number): string {
+  const whole = Math.max(0, Math.floor(seconds));
+  const hours = Math.floor(whole / 3600);
+  const minutes = Math.floor(whole / 60) % 60;
+  const remainder = String(whole % 60).padStart(2, "0");
+  return hours ? hours + ":" + String(minutes).padStart(2, "0") + ":" + remainder : minutes + ":" + remainder;
+}
+
+export class WindowsPlayback {
+  private readonly video: HTMLElement;
+  private readonly timeline: HTMLInputElement;
+  private readonly position: HTMLElement;
+  private readonly duration: HTMLElement;
+  private readonly volume: HTMLInputElement;
+  private readonly audio: HTMLSelectElement;
+  private readonly subtitles: HTMLSelectElement;
+  private readonly fullscreenButton: HTMLButtonElement;
+  private readonly pauseButton: HTMLButtonElement;
+  private readonly observer: ResizeObserver;
+  private dpi: MediaQueryList | null = null;
+  private trackList = "";
+  private fullscreen = false;
+  private dragging = false;
+  private playing = false;
+
+  constructor(host: HTMLElement, title: string, skip: number) {
+    host.classList.add("lantern-playback");
+    host.innerHTML = markup(title, skip);
+    this.video = host.querySelector<HTMLElement>("[data-native-video]")!;
+    this.timeline = host.querySelector<HTMLInputElement>("[data-native-position]")!;
+    this.position = host.querySelector<HTMLElement>("[data-native-elapsed]")!;
+    this.duration = host.querySelector<HTMLElement>("[data-native-duration]")!;
+    this.volume = host.querySelector<HTMLInputElement>("[data-native-volume]")!;
+    this.audio = host.querySelector<HTMLSelectElement>("[data-native-audio]")!;
+    this.subtitles = host.querySelector<HTMLSelectElement>("[data-native-subtitles]")!;
+    this.fullscreenButton = host.querySelector<HTMLButtonElement>("[data-native-action=fullscreen]")!;
+    this.pauseButton = host.querySelector<HTMLButtonElement>("[data-native-action=pause]")!;
+    this.timeline.onpointerdown = () => { this.dragging = true; };
+    this.timeline.onpointerup = this.timeline.onpointercancel = () => { this.dragging = false; };
+    this.timeline.oninput = () => { this.position.textContent = time(this.timeline.valueAsNumber); };
+    this.timeline.onchange = () => {
+      this.dragging = false;
+      void globalThis.lantern?.seekTo(this.timeline.valueAsNumber);
+    };
+    this.volume.oninput = () => void globalThis.lantern?.volume(this.volume.valueAsNumber);
+    this.audio.onchange = () => void globalThis.lantern?.track("audio", Number(this.audio.value));
+    this.subtitles.onchange = () => void globalThis.lantern?.track("sub",
+      this.subtitles.value === "no" ? "no" : Number(this.subtitles.value));
+    this.observer = new ResizeObserver(this.layout);
+    this.observer.observe(this.video);
+    window.addEventListener("resize", this.layout);
+    this.watchDpi();
+  }
+
+  private watchDpi = () => {
+    this.dpi?.removeEventListener("change", this.watchDpi);
+    this.dpi = window.matchMedia("(resolution: " + window.devicePixelRatio + "dppx)");
+    this.dpi.addEventListener("change", this.watchDpi);
+    void this.layout();
+  };
+
+  layout = () => {
+    const { left, top, right, bottom } = this.video.getBoundingClientRect();
+    return globalThis.lantern?.layoutVideo({ left, top, right, bottom, scale: window.devicePixelRatio }).catch(() => false);
+  };
+
+  dispose(): void {
+    this.observer.disconnect();
+    window.removeEventListener("resize", this.layout);
+    this.dpi?.removeEventListener("change", this.watchDpi);
+  }
+
+  toggleFullscreen(): void {
+    if (this.playing) this.setFullscreen(!this.fullscreen);
+  }
+
+  leaveFullscreen(): boolean {
+    if (!this.fullscreen) return false;
+    this.setFullscreen(false);
+    return true;
+  }
+
+  private setFullscreen(value: boolean): void {
+    this.fullscreen = value;
+    this.fullscreenButton.setAttribute("aria-pressed", String(value));
+    this.fullscreenButton.setAttribute("aria-label", value ? "Exit fullscreen" : "Fullscreen");
+    this.fullscreenButton.title = value ? "Exit fullscreen (F)" : "Fullscreen (F)";
+    void globalThis.lantern?.fullscreen(value);
+  }
+
+  sync(status: MpvStatus): void {
+    this.playing = status.state === "playing";
+    this.fullscreen = status.fullscreen === true;
+    this.fullscreenButton.setAttribute("aria-pressed", String(this.fullscreen));
+    this.fullscreenButton.setAttribute("aria-label", this.fullscreen ? "Exit fullscreen" : "Fullscreen");
+    this.fullscreenButton.title = this.fullscreen ? "Exit fullscreen (F)" : "Fullscreen (F)";
+    this.pauseButton.disabled = this.fullscreenButton.disabled = this.volume.disabled = !this.playing;
+    this.updatePause(status.paused === true);
+
+    const duration = (status.durationMs ?? 0) / 1000;
+    const position = (status.positionMs ?? 0) / 1000;
+    this.timeline.disabled = duration <= 0;
+    if (duration > 0 && !this.dragging) {
+      this.timeline.max = String(duration);
+      this.timeline.value = String(Math.min(duration, position));
+      this.timeline.setAttribute("aria-valuetext", time(position) + " of " + time(duration));
+      this.position.textContent = time(position);
+    }
+    this.duration.textContent = duration > 0 ? time(duration) : "—";
+    if (this.volume !== document.activeElement && status.volume !== undefined) this.volume.value = String(status.volume);
+
+    const tracks = status.tracks ?? [];
+    const signature = JSON.stringify(tracks);
+    if (signature === this.trackList) return;
+    this.trackList = signature;
+    for (const [type, select] of [["audio", this.audio], ["sub", this.subtitles]] as const) {
+      const available = tracks.filter((track) => track.type === type);
+      const choices = type === "sub" ? [new Option("Off", "no")] : [];
+      for (const track of available) {
+        choices.push(new Option(track.title || track.lang || "Track " + track.id, String(track.id)));
+      }
+      if (!choices.length) choices.push(new Option("—", ""));
+      select.replaceChildren(...choices);
+      const selected = available.find((track) => track.selected);
+      if (selected) select.value = String(selected.id);
+      select.disabled = !available.length;
+    }
+  }
+
+  updatePause(paused: boolean): void {
+    const label = paused ? "Play" : "Pause";
+    this.pauseButton.innerHTML = icon(paused ? "play" : "pause");
+    this.pauseButton.setAttribute("aria-label", label);
+    this.pauseButton.title = label + " (Space)";
+  }
+}
+
+function markup(title: string, skip: number): string {
+  return `
+  <header class="lantern-playback-header">
+    <button class="lantern-playback-back" data-native-action="close">${icon("back")} Back</button>
+    <h1>${escapeHtml(title)}</h1>
+  </header>
+  <div class="lantern-video" data-native-video aria-label="Video"></div>
+  <section class="lantern-player-controls" aria-label="Playback controls">
+    <p role="status" data-native-status></p>
+    <div class="lantern-player-timeline">
+      <span data-native-elapsed>0:00</span>
+      <input type="range" min="0" max="1" step="0.1" value="0" data-native-position aria-label="Playback position" disabled>
+      <span data-native-duration>—</span>
+    </div>
+    <div class="lantern-player-actions">
+      <div class="lantern-player-buttons">
+        <button data-native-action="back10" aria-label="Back ${skip} seconds" title="Back ${skip} seconds">${icon("rewind")}<small>${skip}</small></button>
+        <button class="lantern-player-pause" data-native-action="pause" aria-label="Pause" disabled>${icon("pause")}</button>
+        <button data-native-action="fwd10" aria-label="Forward ${skip} seconds" title="Forward ${skip} seconds">${icon("fast-forward")}<small>${skip}</small></button>
+      </div>
+      <div class="lantern-player-settings">
+        <label class="lantern-player-volume">${icon("volume-2")}<input type="range" min="0" max="100" value="100" data-native-volume aria-label="Volume" disabled></label>
+        <label>Audio <select data-native-audio aria-label="Audio track" disabled><option>—</option></select></label>
+        <label>Subtitles <select data-native-subtitles aria-label="Subtitles" disabled><option>Off</option></select></label>
+        <button data-native-action="fullscreen" aria-label="Fullscreen" aria-pressed="false" title="Fullscreen (F)" disabled>${icon("fullscreen")}</button>
+      </div>
+    </div>
+  </section>`;
+}

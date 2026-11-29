@@ -1,0 +1,64 @@
+{
+  "name": "lantern-player",
+  "productName": "Lantern Player",
+  "version": "0.2.0",
+  "description": "An open-source Windows player for Stremio add-ons",
+  "author": "Lantern Player contributors",
+  "license": "GPL-3.0-only",
+  "private": true,
+  "main": "desktop/main.cjs",
+  "scripts": {
+    "build": "node scripts/build-window-host.cjs && node scripts/build-renderer.cjs",
+    "start": "electron .",
+    "test": "node --test desktop/*.test.cjs",
+    "package:windows": "npm run build && electron-builder --win nsis --x64 --publish never",
+    "test:renderer": "node --test webapp/src/lib/*.test.mjs webapp/src/views/login.auth-adoption.test.mjs"
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "org.lanternplayer.windows",
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "desktop/*.cjs",
+      "!desktop/*.test.cjs",
+      "webapp/dist/**/*",
+      "!webapp/dist/_*",
+      "LICENSE",
+      "THIRD-PARTY-NOTICES.md",
+      "README.md"
+    ],
+    "extraResources": [
+      {
+        "from": "vendor/mpv",
+        "to": "mpv",
+        "filter": [
+          "mpv.exe",
+          "LICENSE.GPL",
+          "*.jar"
+        ]
+      },
+      {
+        "from": "vendor/window-host",
+        "to": "window-host",
+        "filter": [
+          "LanternVideoHost.exe"
+        ]
+      }
+    ],
+    "win": {
+      "target": "nsis",
+      "icon": "assets/lantern.ico",
+      "artifactName": "Lantern-Player-0.2.0-windows-x64-setup.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  }
+}
