@@ -5,7 +5,7 @@ Lantern Player is an open-source Windows media player for Stremio add-ons. It br
 ## What you can do
 
 - Browse movies and series with the built-in Cinemeta catalogs. Install add-ons to bring in more feeds under Home, Discover, and Live.
-- Browse Netflix, HBO Max, Disney+, Prime Video, and Apple TV+ under **Streaming Services** on Home. The [Streaming Catalogs add-on](https://github.com/rleroi/Stremio-Streaming-Catalogs-Addon) supplies the default listings. Playback uses the sources already installed in Lantern.
+- Browse Netflix, HBO Max, Disney+, Paramount+ / CBS, Peacock, Hulu, and more under **Streaming Services** on Home. **All services** lists 37 built-in services and provider feeds recognized from your installed add-ons. The [Streaming Catalogs add-on](https://github.com/rleroi/Stremio-Streaming-Catalogs-Addon) supplies the default listings. Playback uses the sources already installed in Lantern.
 - Paste a Stremio install link or an HTTPS manifest URL. Add-ons configured with a debrid provider can supply direct playback links.
 - Use **Watch** to try ranked sources in order. Lantern advances past unavailable sources and can switch manually with **Next source**.
 - Set a sleep timer to close Lantern after a countdown or at the end of the current video.

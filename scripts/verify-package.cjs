@@ -101,7 +101,13 @@ async function verify() {
       await evaluate('document.querySelector("[data-streaming-service=hbm]").click(); true');
       await waitFor(() => evaluate('!!document.querySelector("[aria-label=\\\"HBO Max Movies\\\"] a.poster") && ' +
         '!!document.querySelector("[aria-label=\\\"HBO Max TV Shows\\\"] a.poster")'), "switching Home to HBO Max catalogs");
-      console.log("Packaged Home switched from Netflix movies and shows to HBO Max.");
+      assert.ok(await evaluate('document.querySelector("[data-service-select]").options.length >= 37'));
+      await evaluate('document.querySelector("[data-streaming-service=pcp]").click(); true');
+      await waitFor(() => evaluate(`!!document.querySelector('[aria-label="Peacock TV Shows"] a.poster')`), "Peacock TV shows");
+      await evaluate(`(() => { const picker = document.querySelector('[data-service-select]');
+        picker.value = 'pmp'; picker.dispatchEvent(new Event('change')); return true; })()`);
+      await waitFor(() => evaluate(`!!document.querySelector('[aria-label="Paramount+ / CBS TV Shows"] a.poster')`), "Paramount+ / CBS TV shows");
+      console.log("Packaged Home browsed Netflix, HBO Max, Peacock, and Paramount+ / CBS from the expanded picker.");
     }
     await delay(1200);
     const screenshot = await call("Page.captureScreenshot", { format: "png" });

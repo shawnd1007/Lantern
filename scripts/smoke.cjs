@@ -14,7 +14,10 @@ const fixture = {
   id: "org.lanternplayer.fixture", name: "Lantern Test Catalog", version: "1.0.0",
   resources: ["catalog", "meta", "stream", "subtitles"],
   types: ["movie"], idPrefixes: ["lantern-fixture:"],
-  catalogs: [{ type: "movie", id: "matinee", name: "Test Matinee" }]
+  catalogs: [
+    { type: "movie", id: "matinee", name: "Test Matinee" },
+    { type: "movie", id: "tubi-fixture", name: "Tubi Movies" }
+  ]
 };
 
 async function run(window, player, videoSurface, app) {
@@ -88,6 +91,7 @@ async function run(window, player, videoSurface, app) {
         switch (url.pathname) {
           case "/configured/manifest.json": data = fixture; break;
           case "/configured/catalog/movie/matinee.json": data = { metas: [item] }; break;
+          case "/configured/catalog/movie/tubi-fixture.json": data = { metas: [item] }; break;
           case "/configured/meta/movie/" + titleId + ".json": data = { meta: item }; break;
           case "/configured/stream/movie/" + titleId + ".json":
             data = { streams: [
@@ -143,6 +147,12 @@ async function run(window, player, videoSurface, app) {
 
     await evaluate('document.querySelector("[data-nav=home]").click()');
     await until("add-on catalog in Home", () => evaluate('!!Array.from(document.querySelectorAll("a")).find(a => a.href.includes("lantern-fixture"))'), 25000);
+    await until("installed Tubi feed appears in the services picker", () => evaluate(
+      '!!document.querySelector("[data-service-select] option[value=tubi]")'));
+    await evaluate(`(() => { const picker = document.querySelector('[data-service-select]');
+      picker.value = 'tubi'; picker.dispatchEvent(new Event('change')); return true; })()`);
+    await until("selecting a service loads that installed provider feed", () => evaluate(
+      `!!document.querySelector('[aria-label="Tubi Movies"] a.poster')`));
     await evaluate('Array.from(document.querySelectorAll("a")).find(a => a.href.includes("lantern-fixture")).click()');
     await until("ranked Watch button", () => evaluate('!!document.querySelector("[data-action=play-best] span")?.textContent.includes("4K")'));
     assert.ok(requests.has("/configured/catalog/movie/matinee.json"));

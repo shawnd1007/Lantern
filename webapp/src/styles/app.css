@@ -2593,7 +2593,17 @@ html:has(.lantern-playback:not(.hidden)) { overflow: hidden; }
 .playback-history a { display: flex; align-items: center; gap: 1rem; padding: 0.7rem 0; color: inherit; }
 .playback-history-title { flex: 1; display: grid; gap: 0.2rem; }
 .playback-history-title > span, .playback-history time { opacity: 0.75; font-size: 0.85rem; }
-.streaming-service-picker { display: flex; flex-wrap: wrap; gap: 8px; margin: 0.5rem 0 1rem; }
+.streaming-service-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0.5rem 0 1rem; }
+.streaming-service-select { display: inline-flex; align-items: center; gap: 8px; font-size: 0.85rem; }
+.streaming-service-select select {
+  max-width: min(220px, 52vw);
+  min-height: 34px;
+  padding: 0 8px;
+  border: 1px solid color-mix(in srgb, currentColor 25%, transparent);
+  border-radius: 8px;
+  background: var(--bg);
+  color: var(--text);
+}
 .streaming-catalog-section + .streaming-catalog-section { margin-top: 1rem; }
 .streaming-catalog-section h3 { margin: 0 0 0.5rem; font-size: 1rem; }
 .lantern-playback-header {

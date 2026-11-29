@@ -1,9 +1,10 @@
 import type { Addon, MetaItem } from "../lib/types";
-import { catalogRefs, fetchCatalog, fetchTopPicks, loadAddon, type CatalogRef } from "../lib/addon";
+import { catalogRefs, fetchCatalog, fetchTopPicks, type CatalogRef } from "../lib/addon";
 import { escapeHtml, httpUrl, cssImageURL } from "../lib/dom";
 import { hashFor } from "../lib/router";
 import { icon } from "../lib/icons";
 import { continueWatching, hiddenRailCount, isRailHidden, libraryItems } from "../lib/store";
+import { featuredServiceIds, streamingMediaTypes, streamingServices } from "../lib/streaming-catalogs";
 
 // The Home board: one poster rail per loadable catalog across the installed add-ons (the same shape as
 // desktop/src/main.ts renderBoard, but fetched directly from the add-on protocol instead of read from
@@ -11,39 +12,41 @@ import { continueWatching, hiddenRailCount, isRailHidden, libraryItems } from ".
 // A route disposal or newer board load invalidates all callbacks owned by the previous surface.
 let boardGeneration = 0;
 
-const STREAMING_CATALOGS_URL = "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club/manifest.json";
-const streamingServices = [
-  { id: "nfx", name: "Netflix", match: /\bNetflix\b/i },
-  { id: "hbm", name: "HBO Max", match: /\b(?:HBO(?: Max)?|Max)\b/i },
-  { id: "dnp", name: "Disney+", match: /\bDisney\s*(?:\+|Plus\b)/i },
-  { id: "amp", name: "Prime Video", match: /\bPrime\s+Video\b/i },
-  { id: "atp", name: "Apple TV+", match: /\bApple TV\s*(?:\+|Plus\b)/i },
-];
-let selectedService = streamingServices[0].id;
-let streamingCatalogs: Promise<CatalogRef[]> | undefined;
+let selectedService = featuredServiceIds[0];
+const serviceMediaLabel = { movie: "Movies", series: "TV Shows", tv: "Live TV", channel: "Channels" };
 
-function streamingServicesSection(): string {
+function streamingServicesSection(refs: CatalogRef[]): string {
   if (!globalThis.lantern) return "";
+  const services = streamingServices(refs);
+  const featured = services.filter((service) => featuredServiceIds.includes(service.id));
   return `<section class="rail-section" id="streaming-services" aria-labelledby="streaming-services-heading">
     <h2 class="rail-title" id="streaming-services-heading">Streaming Services</h2>
-    <div class="streaming-service-picker" role="group" aria-label="Streaming services">${streamingServices.map((service) =>
-      `<button type="button" class="chip" data-streaming-service="${service.id}" aria-pressed="false">${service.name}</button>`).join("")}</div>
+    <div class="streaming-service-picker" role="group" aria-label="Streaming services">${featured.map((service) =>
+      `<button type="button" class="chip" data-streaming-service="${service.id}" aria-pressed="false">${escapeHtml(service.name)}</button>`).join("")}
+    <label class="streaming-service-select">All services
+      <select data-service-select aria-label="All streaming services">
+        ${services.sort((a, b) => a.name.localeCompare(b.name)).map((service) =>
+          `<option value="${escapeHtml(service.id)}">${escapeHtml(service.name)}</option>`).join("")}
+      </select>
+    </label></div>
     <div data-service-catalogs aria-busy="false"></div>
   </section>`;
 }
 
-function loadStreamingServices(addons: Addon[], generation: number): void {
+function loadStreamingServices(refs: CatalogRef[], generation: number): void {
   const section = document.getElementById("streaming-services");
   const body = section?.querySelector<HTMLElement>("[data-service-catalogs]");
-  if (!section || !body) return;
-  const installed = catalogRefs(addons);
+  const picker = section?.querySelector<HTMLSelectElement>("[data-service-select]");
+  if (!section || !body || !picker) return;
+  const services = streamingServices(refs);
   const buttons = Array.from(section.querySelectorAll<HTMLButtonElement>("[data-streaming-service]"));
   let request = 0;
 
   async function select(id: string): Promise<void> {
-    const service = streamingServices.find((item) => item.id === id);
-    if (!service || !body) return;
+    const service = services.find((item) => item.id === id);
+    if (!service || !body || !picker) return;
     selectedService = id;
+    picker.value = id;
     const token = ++request;
     for (const button of buttons) {
       const selected = button.dataset.streamingService === id;
@@ -52,29 +55,27 @@ function loadStreamingServices(addons: Addon[], generation: number): void {
     }
     body.setAttribute("aria-busy", "true");
     body.innerHTML = `<div class="rail">${railSkeleton()}</div>`;
-    const rows = await Promise.all(["movie", "series"].map(async (type) => {
-      const ref = installed.find((entry) => entry.def.type === type && service.match.test(entry.def.name ?? ""));
-      let items = ref ? await fetchCatalog(ref) : [];
-      if (!items.length) {
-        streamingCatalogs ??= loadAddon(STREAMING_CATALOGS_URL).then((addon) => catalogRefs([addon])).catch(() => {
-          streamingCatalogs = undefined;
-          return [];
-        });
-        const builtin = (await streamingCatalogs).find((entry) => entry.def.type === type && entry.def.id === id);
-        if (builtin) items = await fetchCatalog(builtin);
+    const name = escapeHtml(service.name);
+    const rows = await Promise.all(streamingMediaTypes.map(async (type) => {
+      for (const ref of service.catalogs) {
+        if (token !== request || generation !== boardGeneration) return "";
+        if (ref.def.type !== type) continue;
+        const items = (await fetchCatalog(ref)).filter((item) => item.id && typeof item.name === "string" && item.name.trim());
+        if (!items.length) continue;
+        const label = `${name} ${serviceMediaLabel[type]}`;
+        return `<div class="streaming-catalog-section"><h3>${label}</h3>
+          <div class="rail" role="list" aria-label="${label}">${items.map((item) => posterCard({ ...item, type })).join("")}</div></div>`;
       }
-      if (!items.length) return "";
-      const label = type === "movie" ? "Movies" : "TV Shows";
-      return `<div class="streaming-catalog-section"><h3>${service.name} ${label}</h3>
-        <div class="rail" role="list" aria-label="${service.name} ${label}">${items.map((item) => posterCard({ ...item, type })).join("")}</div></div>`;
+      return "";
     }));
     if (generation !== boardGeneration || token !== request || document.getElementById("streaming-services") !== section) return;
     body.setAttribute("aria-busy", "false");
-    body.innerHTML = rows.join("") || `<p role="status">${service.name} catalogs are unavailable right now.</p>`;
+    body.innerHTML = rows.join("") || `<p role="status">${name} catalogs are unavailable right now.</p>`;
   }
 
   for (const button of buttons) button.onclick = () => void select(button.dataset.streamingService ?? "");
-  void select(selectedService);
+  picker.onchange = () => void select(picker.value);
+  void select(services.some((service) => service.id === selectedService) ? selectedService : featuredServiceIds[0]);
 }
 
 /** Stable identity for a catalog rail (type:id:addon), used to remember which rails the user hid. */
@@ -86,7 +87,8 @@ function railKey(ref: CatalogRef): string {
 export function renderBoardShell(host: HTMLElement, addons: Addon[]): void {
   const refs = catalogRefs(addons);
   if (!refs.length) {
-    host.innerHTML = emptyBoard();
+    const services = streamingServicesSection(refs);
+    host.innerHTML = (services ? `<div class="board">${services}</div>` : "") + emptyBoard();
     return;
   }
   // Skip hidden rails, but keep the ORIGINAL index so loadBoard's rail-body-${i} lookups stay aligned
@@ -107,7 +109,7 @@ export function renderBoardShell(host: HTMLElement, addons: Addon[]): void {
     .join("");
   const hidden = hiddenRailCount();
   const tools = `<div class="board-tools"><button id="rail-unhide" class="board-unhide" data-action="show-hidden"${hidden ? "" : " hidden"}>Show ${hidden} hidden row${hidden === 1 ? "" : "s"}</button></div>`;
-  host.innerHTML = `<div class="board">${tools}<section class="featured" id="featured" aria-label="Featured" hidden></section>${continueWatchingRail()}${streamingServicesSection()}${topPicksPlaceholder()}${rails}</div>`;
+  host.innerHTML = `<div class="board">${tools}<section class="featured" id="featured" aria-label="Featured" hidden></section>${continueWatchingRail()}${streamingServicesSection(refs)}${topPicksPlaceholder()}${rails}</div>`;
 }
 
 /** The seed titles for Top Picks: recent watch history then library, de-duped by id (recency-first). */
@@ -180,9 +182,9 @@ export function watchedBadge(): string {
 /** Fetch each catalog and paint its rail; bad add-ons leave an empty rail rather than failing Home. */
 export async function loadBoard(addons: Addon[]): Promise<void> {
   const generation = ++boardGeneration;
-  loadStreamingServices(addons, generation);
-  void loadTopPicks(addons, generation); // personalized rail; fills/removes itself, never blocks the catalog rails
   const refs = catalogRefs(addons);
+  loadStreamingServices(refs, generation);
+  void loadTopPicks(addons, generation); // personalized rail; fills/removes itself, never blocks the catalog rails
   let heroSeeded = false;
   await Promise.all(
     refs.map(async (ref, i) => {
