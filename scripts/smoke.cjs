@@ -152,6 +152,8 @@ async function run(window, player, videoSurface, app) {
     const detailImage = await window.webContents.capturePage();
     await writeFile(path.join(fixtureDir, "title.png"), detailImage.toPNG());
 
+    await evaluate('document.querySelector("[data-action=toggle-library]").click()');
+    assert.ok(await evaluate('document.querySelector("[data-action=toggle-library]").textContent.includes("On Watchlist")'));
     window.showInactive();
     await evaluate('document.querySelector("[data-action=play-best]").click()');
     await until("ranked MP4 opened after the ElfHosted HLS redirect and the other failed sources", () => evaluate(
@@ -182,9 +184,19 @@ async function run(window, player, videoSurface, app) {
     });
     await evaluate('document.querySelector("[data-native-action=fullscreen]").click()');
     await until("fullscreen state and embedded video", async () => window.isFullScreen() && !!(await embeddedBounds()));
+    await until("fullscreen controls hide and the native video fills the window", async () => {
+      const hidden = await evaluate('document.querySelector("#player").classList.contains("lantern-controls-hidden")');
+      if (!hidden) return false;
+      const bounds = await embeddedBounds();
+      const height = await evaluate('Math.round(innerHeight * devicePixelRatio)');
+      return bounds && Math.abs(bounds[1] - height) < 3;
+    }, 7000);
+    await evaluate('document.querySelector("[data-native-video]").dispatchEvent(new PointerEvent("pointermove", { bubbles: true, clientX: 100, clientY: 100 }))');
+    await until("mouse movement restores fullscreen controls", () => evaluate('!document.querySelector("#player").classList.contains("lantern-controls-hidden")'));
+    await until("fullscreen controls hide again after the mouse stops", () => evaluate('document.querySelector("#player").classList.contains("lantern-controls-hidden")'), 7000);
     await evaluate('document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }))');
     await until("Escape exits fullscreen and keeps the player open", async () =>
-      !window.isFullScreen() && !(await evaluate('document.querySelector("#player").classList.contains("hidden")')));
+      !window.isFullScreen() && !(await evaluate('document.querySelector("#player").matches(".hidden, .lantern-controls-hidden")')));
     const videoFrame = path.join(fixtureDir, "decoded-video.png");
     assert.ok(await player.command(["screenshot-to-file", videoFrame, "video"]));
     const frame = await readFile(videoFrame);
@@ -247,12 +259,33 @@ async function run(window, player, videoSurface, app) {
     await evaluate('document.querySelector("[data-native-action=close]").click()');
     await until("return from resumed playback", () => evaluate('document.querySelector("#player").classList.contains("hidden")'));
 
+    await evaluate('location.hash = "#/library"');
+    await until("the Library shows local progress, Watchlist and history", () => evaluate(
+      '["rail-cw", "rail-local-watchlist", "rail-local-history"].every(id => document.getElementById(id)) && ' +
+      'document.querySelector(".playback-history").textContent.includes("The Lantern Matinee")'));
+    window.webContents.reload();
+    await until("Watchlist and history survive a reload without signing in", () => evaluate(
+      'document.querySelector(".playback-history a") && document.querySelector("[aria-labelledby=rail-local-watchlist] .card-wrap")'));
+    await evaluate('document.querySelector(".playback-history a").click()');
+    await until("history opens the saved title", () => evaluate('!!document.querySelector("[data-action=toggle-sources]")'));
+
     await evaluate('document.querySelector("[data-action=toggle-sources]").click()');
     await until("manual HLS source", () => evaluate('Array.from(document.querySelectorAll("button")).some(b => b.textContent.includes("720p HLS"))'));
     await evaluate('Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("720p HLS")).click()');
     await until("HLS plays in the embedded child", async () =>
       player.current?.loaded && requests.has("/media/hls.m3u8") && !!(await embeddedBounds()));
     assert.ok([...requests].some((url) => /^\/media\/hls\d+\.ts$/.test(url)));
+    await evaluate('window.lantern.seekTo(23.4).then(() => true)');
+    await until("a completed movie earns the green watched check", () => evaluate(
+      'document.querySelector("#player").classList.contains("hidden") && ' +
+      'document.querySelector("#detail-host .watched-badge")?.textContent.includes("Watched")'));
+    await evaluate('location.hash = "#/library"');
+    await until("completed movie stays in history after leaving Continue Watching", () => evaluate(
+      'document.querySelector(".playback-history .watched-badge") && !document.getElementById("rail-cw")'));
+    await evaluate('document.querySelector(".playback-history a").click()');
+    await until("completed title can be replayed", () => evaluate('!!document.querySelector("[data-action=play-best]")'));
+    await evaluate('document.querySelector("[data-action=play-best]").click()');
+    await until("replay starts without a saved resume", () => player.current?.loaded && player.current.position < 5);
     await evaluate('const timer = document.querySelector("[data-native-sleep]"); timer.value = "end"; timer.dispatchEvent(new Event("change")); true');
     await until("end-of-video sleep timer is armed", () => evaluate('window.lantern.status().then(s => s.sleep.option === "end")'));
     const quit = once(app, "before-quit");
@@ -260,7 +293,7 @@ async function run(window, player, videoSurface, app) {
     await Promise.race([quit, delay(15000).then(() => { throw Error("The sleep option did not close Lantern."); })]);
     assert.equal(player.status().state, "idle", "playback stops before the app starts quitting");
 
-    console.log("Windows smoke test passed: ElfHosted HLS, HTTP failure and playable notice skipped, interrupted playback switched automatically, English defaulted, subtitle size persisted, and the timer quit Lantern.");
+    console.log("Windows smoke test passed: source fallback, fullscreen controls, local history and Watchlist, English audio, subtitle size, and sleep timer.");
   } finally {
     if (previousProxy === undefined) delete process.env.http_proxy;
     else process.env.http_proxy = previousProxy;

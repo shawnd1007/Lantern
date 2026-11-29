@@ -1,6 +1,6 @@
 import type { SubtitleTrack } from "./addon";
 import { el, escapeHtml } from "./dom";
-import { captureProgressAdmission, cwPosition, recordProgress } from "./store";
+import { captureLocalPlayback, captureProgressAdmission, cwPosition, recordProgress } from "./store";
 import {
   nativeStatus,
   onNativeProgress,
@@ -24,6 +24,7 @@ interface NativeItem {
   name: string;
   poster?: string;
   resumeId?: string;
+  episode?: string;
 }
 
 export interface NativePlayOptions {
@@ -187,6 +188,15 @@ export async function playNative(stream: Stream, title: string, options: NativeP
   const sources = sourceQueue(stream, options.fallbacks ?? []);
   const item = options.item;
   const admitted = captureProgressAdmission();
+  const saveHistory = desktop && item && !options.media?.live ? captureLocalPlayback(item, admitted) : undefined;
+  let historyPhase = 0;
+  function rememberPlayback(progress: NativeProgress, finished = false): void {
+    if (!saveHistory || progress.durationMs <= 0) return;
+    const phase = finished || progress.positionMs / progress.durationMs >= FINISHED_FRACTION ? 2 : progress.positionMs >= 5000 ? 1 : 0;
+    if (phase <= historyPhase) return;
+    saveHistory(phase === 2);
+    historyPhase = phase;
+  }
   let resume = item ? cwPosition(item.resumeId ?? item.id) : 0;
   let last: NativeProgress | null = null;
   let index = -1;
@@ -255,6 +265,7 @@ export async function playNative(stream: Stream, title: string, options: NativeP
       const finished = last && last.durationMs > 0 &&
         (status.reason === "eof" || last.positionMs / last.durationMs >= FINISHED_FRACTION);
       if (item && finished && last) {
+        rememberPlayback(last, true);
         recordProgress(item, last.durationMs / 1000, last.durationMs / 1000, admitted);
       }
       await closeNative();
@@ -278,6 +289,7 @@ export async function playNative(stream: Stream, title: string, options: NativeP
     if (mine !== session || !playing || advancing || progress.durationMs <= 0) return;
     last = progress;
     if (!options.media?.live) resume = progress.positionMs / 1000;
+    rememberPlayback(progress);
     if (item) recordProgress(item, progress.positionMs / 1000, progress.durationMs / 1000, admitted);
   });
   if (mine !== session) {

@@ -5,10 +5,12 @@ Lantern Player is an open-source Windows media player for Stremio add-ons. It br
 ## What you can do
 
 - Browse movies and series with the built-in Cinemeta catalogs. Install add-ons to bring in more feeds under Home, Discover, and Live.
+- Browse Netflix, HBO Max, Disney+, Prime Video, and Apple TV+ under **Streaming Services** on Home. The [Streaming Catalogs add-on](https://github.com/rleroi/Stremio-Streaming-Catalogs-Addon) supplies the default listings. Playback uses the sources already installed in Lantern.
 - Paste a Stremio install link or an HTTPS manifest URL. Add-ons configured with a debrid provider can supply direct playback links.
 - Use **Watch** to try ranked sources in order. Lantern advances past unavailable sources and can switch manually with **Next source**.
 - Set a sleep timer to close Lantern after a countdown or at the end of the current video.
-- Play direct HTTP(S) and HLS streams with fullscreen, seeking, volume, English audio by default when available, and adjustable text subtitles. The library and Continue Watching are stored on your device.
+- Play direct HTTP(S) and HLS streams with fullscreen, seeking, volume, English audio by default when available, and adjustable text subtitles. Fullscreen controls reappear when you move the mouse.
+- Open **Library** for your on-device Watchlist, Continue Watching, and Playback History. Completed movies and episodes get a green check. No Trakt account is required.
 
 The current preview targets Windows x64. Torrents, Usenet, Stremio account sync, and built-in debrid account management are outside its scope. Add-on requests use HTTPS or local loopback, and playback supports Referer, Origin, and User-Agent hints on HTTPS streams.
 

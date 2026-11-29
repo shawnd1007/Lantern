@@ -3,6 +3,8 @@ import { icon } from "./icons";
 import { getSettings, SUB_MIN, SUB_MAX, updateSettings } from "./settings";
 import type { MpvStatus } from "./desktop";
 
+const FULLSCREEN_CONTROLS_IDLE_MS = 3000;
+
 function time(seconds: number): string {
   const whole = Math.max(0, Math.floor(seconds));
   const hours = Math.floor(whole / 3600);
@@ -12,6 +14,7 @@ function time(seconds: number): string {
 }
 
 export class WindowsPlayback {
+  private readonly host: HTMLElement;
   private readonly video: HTMLElement;
   private readonly timeline: HTMLInputElement;
   private readonly position: HTMLElement;
@@ -30,8 +33,11 @@ export class WindowsPlayback {
   private fullscreen = false;
   private dragging = false;
   private playing = false;
+  private hideTimer: ReturnType<typeof setTimeout> | undefined;
+  private pointer: MpvStatus["pointer"];
 
   constructor(host: HTMLElement, title: string, skip: number) {
+    this.host = host;
     host.classList.add("lantern-playback");
     host.innerHTML = markup(title, skip);
     this.video = host.querySelector<HTMLElement>("[data-native-video]")!;
@@ -79,6 +85,9 @@ export class WindowsPlayback {
     this.observer = new ResizeObserver(this.layout);
     this.observer.observe(this.video);
     window.addEventListener("resize", this.layout);
+    host.addEventListener("pointermove", this.revealControls);
+    host.addEventListener("pointerdown", this.revealControls);
+    window.addEventListener("keydown", this.revealControls, true);
     this.watchDpi();
   }
 
@@ -95,6 +104,11 @@ export class WindowsPlayback {
   };
 
   dispose(): void {
+    clearTimeout(this.hideTimer);
+    this.host.classList.remove("lantern-controls-hidden");
+    this.host.removeEventListener("pointermove", this.revealControls);
+    this.host.removeEventListener("pointerdown", this.revealControls);
+    window.removeEventListener("keydown", this.revealControls, true);
     this.observer.disconnect();
     window.removeEventListener("resize", this.layout);
     this.dpi?.removeEventListener("change", this.watchDpi);
@@ -111,19 +125,44 @@ export class WindowsPlayback {
   }
 
   private setFullscreen(value: boolean): void {
-    this.fullscreen = value;
-    this.fullscreenButton.setAttribute("aria-pressed", String(value));
-    this.fullscreenButton.setAttribute("aria-label", value ? "Exit fullscreen" : "Fullscreen");
-    this.fullscreenButton.title = value ? "Exit fullscreen (F)" : "Fullscreen (F)";
+    this.updateFullscreen(value);
     void globalThis.lantern?.fullscreen(value);
   }
 
+  private updateFullscreen(value: boolean): void {
+    this.fullscreen = value;
+    this.pointer = undefined;
+    this.fullscreenButton.setAttribute("aria-pressed", String(value));
+    this.fullscreenButton.setAttribute("aria-label", value ? "Exit fullscreen" : "Fullscreen");
+    this.fullscreenButton.title = value ? "Exit fullscreen (F)" : "Fullscreen (F)";
+    this.revealControls();
+  }
+
+  private revealControls = () => {
+    clearTimeout(this.hideTimer);
+    this.host.classList.remove("lantern-controls-hidden");
+    if (this.fullscreen && this.playing) this.hideTimer = setTimeout(this.hideControls, FULLSCREEN_CONTROLS_IDLE_MS);
+  };
+
+  private hideControls = () => {
+    if (this.dragging || this.host.querySelector("button:focus-visible, input:focus-visible, select:focus-visible, input:active, select:open")) {
+      this.hideTimer = setTimeout(this.hideControls, FULLSCREEN_CONTROLS_IDLE_MS);
+      return;
+    }
+    this.host.classList.add("lantern-controls-hidden");
+  };
+
   sync(status: MpvStatus): void {
+    const wasPlaying = this.playing;
     this.playing = status.state === "playing";
-    this.fullscreen = status.fullscreen === true;
-    this.fullscreenButton.setAttribute("aria-pressed", String(this.fullscreen));
-    this.fullscreenButton.setAttribute("aria-label", this.fullscreen ? "Exit fullscreen" : "Fullscreen");
-    this.fullscreenButton.title = this.fullscreen ? "Exit fullscreen (F)" : "Fullscreen (F)";
+    if (this.fullscreen !== (status.fullscreen === true)) this.updateFullscreen(status.fullscreen === true);
+    else if (wasPlaying !== this.playing) this.revealControls();
+    // The embedded mpv child can own mouse messages, so also sample the Windows cursor.
+    const pointer = status.pointer;
+    if (this.fullscreen && pointer && (pointer.x !== this.pointer?.x || pointer.y !== this.pointer?.y)) {
+      this.revealControls();
+    }
+    this.pointer = pointer;
     this.pauseButton.disabled = this.fullscreenButton.disabled = this.volume.disabled = !this.playing;
     this.updatePause(status.paused === true);
     if (status.sleep) {

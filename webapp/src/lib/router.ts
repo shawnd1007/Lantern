@@ -7,7 +7,7 @@ export type Route =
   | { name: "home" }
   | { name: "discover"; type: string }
   | { name: "search"; query: string }
-  | { name: "detail"; type: string; id: string }
+  | { name: "detail"; type: string; id: string; videoId?: string }
   | { name: "addons" }
   | { name: "library" }
   | { name: "live" }
@@ -38,8 +38,9 @@ function parseHash(rawHash: string): Route {
       return { name: "search", query: decodeURIComponent(tail) };
     case "detail": {
       const type = decodeURIComponent(rest[0] ?? "");
-      const id = decodeURIComponent(rest.slice(1).join("/"));
-      if (type && id) return { name: "detail", type, id };
+      const [encodedId, episode] = rest.slice(1).join("/").split("?episode=", 2);
+      const id = decodeURIComponent(encodedId);
+      if (type && id) return episode ? { name: "detail", type, id, videoId: decodeURIComponent(episode) } : { name: "detail", type, id };
       return { name: "home" };
     }
     case "addons":
@@ -69,7 +70,8 @@ export function hashFor(route: Route): string {
     case "search":
       return `#/search/${encodeURIComponent(route.query)}`;
     case "detail":
-      return `#/detail/${encodeURIComponent(route.type)}/${encodeURIComponent(route.id)}`;
+      return `#/detail/${encodeURIComponent(route.type)}/${encodeURIComponent(route.id)}` +
+        (route.videoId ? `?episode=${encodeURIComponent(route.videoId)}` : "");
     case "addons":
       return "#/addons";
     case "library":

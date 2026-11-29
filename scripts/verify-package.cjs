@@ -95,6 +95,14 @@ async function verify() {
       "Home screen");
     await waitFor(() => evaluate('Array.from(document.querySelectorAll("img")).filter(img => img.complete && img.naturalWidth > 0 && img.src.startsWith("https://")).length >= 4'), "live Cinemeta artwork");
     assert.equal(await evaluate('typeof require === "undefined" && typeof window.lantern.play === "function"'), true);
+    if (await evaluate('!!document.querySelector("#streaming-services")')) {
+      await waitFor(() => evaluate('!!document.querySelector("[aria-label=\\\"Netflix Movies\\\"] a.poster") && ' +
+        '!!document.querySelector("[aria-label=\\\"Netflix TV Shows\\\"] a.poster")'), "Netflix movies and series on Home");
+      await evaluate('document.querySelector("[data-streaming-service=hbm]").click(); true');
+      await waitFor(() => evaluate('!!document.querySelector("[aria-label=\\\"HBO Max Movies\\\"] a.poster") && ' +
+        '!!document.querySelector("[aria-label=\\\"HBO Max TV Shows\\\"] a.poster")'), "switching Home to HBO Max catalogs");
+      console.log("Packaged Home switched from Netflix movies and shows to HBO Max.");
+    }
     await delay(1200);
     const screenshot = await call("Page.captureScreenshot", { format: "png" });
     await writeFile(path.join(directory, "lantern-home.png"), Buffer.from(screenshot.data, "base64"));

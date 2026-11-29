@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, protocol, shell } = require("electron");
+const { app, BrowserWindow, ipcMain, protocol, screen, shell } = require("electron");
 const path = require("node:path");
 const { existsSync } = require("node:fs");
 const { SleepTimer } = require("./sleep-timer.cjs");
@@ -66,7 +66,18 @@ function addHandlers(window, player, video) {
     }
   });
   handle("lantern:stop", stopPlayback);
-  handle("lantern:status", () => ({ ...player.status(), fullscreen: window.isFullScreen(), sleep: sleep.status() }));
+  handle("lantern:status", () => {
+    const fullscreen = window.isFullScreen();
+    let pointer;
+    if (fullscreen && window.isFocused()) {
+      const { x, y } = screen.getCursorScreenPoint();
+      const bounds = window.getContentBounds();
+      if (x >= bounds.x && x < bounds.x + bounds.width && y >= bounds.y && y < bounds.y + bounds.height) {
+        pointer = { x, y };
+      }
+    }
+    return { ...player.status(), fullscreen, pointer, sleep: sleep.status() };
+  });
   handle("lantern:sleep", (input) => {
     if (input?.option === "off" || player.status().state === "playing") return sleep.set(input);
     return sleep.status();

@@ -369,6 +369,7 @@ export function clearHiddenRails(): void {
 // in this browser and the account layer mirrors its live entries. A title past 95% is treated as finished.
 const CW_KEY = "vortx.web.cw.v1";
 const CW_TOMBSTONE_KEY = "vortx.web.cw.removed.v1";
+const HISTORY_KEY = "lantern.playback-history.v1";
 
 export interface CWEntry extends MetaItem {
   /** The actual PLAYED id the position belongs to: the episode id for a series, the title id for a movie.
@@ -379,6 +380,69 @@ export interface CWEntry extends MetaItem {
   duration: number;
   updatedAt: number;
   nativeAccepted?: boolean;
+}
+
+type LocalPlaybackItem = Pick<MetaItem, "id" | "type" | "name"> & { resumeId?: string; episode?: string };
+export type LocalPlaybackEntry = LocalPlaybackItem & { resumeId: string; playedAt: number; watched: boolean };
+
+function canReadLocalHistory(): boolean {
+  const profile = nativeProfile();
+  return !nativeBlockedScope && (!nativeProjection || !!profile && !profile.pending && !profile.locked && !profile.kids);
+}
+
+function validHistoryEntry(value: unknown): value is LocalPlaybackEntry {
+  if (!value || typeof value !== "object") return false;
+  const entry = value as LocalPlaybackEntry;
+  return typeof entry.id === "string" && typeof entry.resumeId === "string" && typeof entry.type === "string" &&
+    typeof entry.name === "string" && typeof entry.watched === "boolean" &&
+    Number.isFinite(entry.playedAt) && entry.playedAt > 0 && entry.playedAt <= 8.64e15 &&
+    (entry.episode === undefined || typeof entry.episode === "string");
+}
+
+function readLocalHistory(key: string): LocalPlaybackEntry[] {
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw) {
+      const value: unknown = JSON.parse(raw);
+      return Array.isArray(value) ? value.filter(validHistoryEntry) : [];
+    }
+    // Older releases saved unfinished titles, with no way to recover completed ones.
+    return readCWKey(scopedKey(CW_KEY), scopedKey(CW_TOMBSTONE_KEY)).map((entry) => ({
+      id: entry.id, type: entry.type, name: entry.name,
+      resumeId: entry.resumeId, playedAt: entry.updatedAt, watched: false,
+    })).filter(validHistoryEntry);
+  } catch { return []; }
+}
+
+export function localPlaybackIdentity(type: string, videoId: string): string {
+  return `${type}:${canonicalPlaybackIdentity(videoId, type) ?? videoId}`;
+}
+
+export function localPlaybackHistory(): LocalPlaybackEntry[] {
+  return canReadLocalHistory() ? readLocalHistory(scopedKey(HISTORY_KEY)).sort((a, b) => b.playedAt - a.playedAt) : [];
+}
+
+export function localWatchedIds(): Set<string> {
+  return new Set(localPlaybackHistory().filter((item) => item.watched).map((item) => localPlaybackIdentity(item.type, item.resumeId)));
+}
+
+export function captureLocalPlayback(item: LocalPlaybackItem, admitted: () => boolean): (watched: boolean) => void {
+  const key = scopedKey(HISTORY_KEY);
+  const resumeId = item.resumeId ?? item.id;
+  const identity = localPlaybackIdentity(item.type, resumeId);
+  return (watched) => {
+    if (scopedKey(HISTORY_KEY) !== key || !canReadLocalHistory() || !admitted()) return;
+    const history = readLocalHistory(key);
+    const previous = history.find((entry) => localPlaybackIdentity(entry.type, entry.resumeId) === identity);
+    const next: LocalPlaybackEntry = {
+      id: item.id, type: item.type, name: item.name, episode: item.episode ?? previous?.episode,
+      resumeId, playedAt: Date.now(), watched: watched || previous?.watched === true,
+    };
+    try {
+      localStorage.setItem(key, JSON.stringify([next, ...history.filter((entry) =>
+        localPlaybackIdentity(entry.type, entry.resumeId) !== identity)]));
+    } catch { /* storage disabled or full */ }
+  };
 }
 
 export interface CWTombstone {
@@ -876,6 +940,7 @@ const BACKUP_KEYS = [
   "vortx.web.library.v1",
   "vortx.web.cw.v1",
   "vortx.web.cw.removed.v1",
+  HISTORY_KEY,
   "vortx.web.recent.v1",
 ];
 
@@ -931,6 +996,8 @@ function validBackupValue(key: string, val: unknown): boolean {
     case "vortx.web.library.v1":
     case "vortx.web.cw.v1":
       return Array.isArray(val) && val.every((e) => !!e && typeof e === "object" && !Array.isArray(e));
+    case HISTORY_KEY:
+      return Array.isArray(val) && val.every(validHistoryEntry);
     case "vortx.web.cw.removed.v1":
       return Array.isArray(val) && val.every((e) => {
         if (!e || typeof e !== "object" || Array.isArray(e)) return false;

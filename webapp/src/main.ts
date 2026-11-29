@@ -186,7 +186,7 @@ async function renderRoute(route: Route): Promise<void> {
       const host = el("detail-host");
       if (!host) return;
       setDetailVisible(true);
-      await openDetail(host, addons, route.type, route.id);
+      await openDetail(host, addons, route.type, route.id, route.videoId);
       return;
     }
   }

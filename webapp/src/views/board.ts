@@ -1,5 +1,5 @@
 import type { Addon, MetaItem } from "../lib/types";
-import { catalogRefs, fetchCatalog, fetchTopPicks, type CatalogRef } from "../lib/addon";
+import { catalogRefs, fetchCatalog, fetchTopPicks, loadAddon, type CatalogRef } from "../lib/addon";
 import { escapeHtml, httpUrl, cssImageURL } from "../lib/dom";
 import { hashFor } from "../lib/router";
 import { icon } from "../lib/icons";
@@ -10,6 +10,72 @@ import { continueWatching, hiddenRailCount, isRailHidden, libraryItems } from ".
 // the engine's `board` model). Rails stream in as their fetches resolve so the page fills progressively.
 // A route disposal or newer board load invalidates all callbacks owned by the previous surface.
 let boardGeneration = 0;
+
+const STREAMING_CATALOGS_URL = "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club/manifest.json";
+const streamingServices = [
+  { id: "nfx", name: "Netflix", match: /\bNetflix\b/i },
+  { id: "hbm", name: "HBO Max", match: /\b(?:HBO(?: Max)?|Max)\b/i },
+  { id: "dnp", name: "Disney+", match: /\bDisney\s*(?:\+|Plus\b)/i },
+  { id: "amp", name: "Prime Video", match: /\bPrime\s+Video\b/i },
+  { id: "atp", name: "Apple TV+", match: /\bApple TV\s*(?:\+|Plus\b)/i },
+];
+let selectedService = streamingServices[0].id;
+let streamingCatalogs: Promise<CatalogRef[]> | undefined;
+
+function streamingServicesSection(): string {
+  if (!globalThis.lantern) return "";
+  return `<section class="rail-section" id="streaming-services" aria-labelledby="streaming-services-heading">
+    <h2 class="rail-title" id="streaming-services-heading">Streaming Services</h2>
+    <div class="streaming-service-picker" role="group" aria-label="Streaming services">${streamingServices.map((service) =>
+      `<button type="button" class="chip" data-streaming-service="${service.id}" aria-pressed="false">${service.name}</button>`).join("")}</div>
+    <div data-service-catalogs aria-busy="false"></div>
+  </section>`;
+}
+
+function loadStreamingServices(addons: Addon[], generation: number): void {
+  const section = document.getElementById("streaming-services");
+  const body = section?.querySelector<HTMLElement>("[data-service-catalogs]");
+  if (!section || !body) return;
+  const installed = catalogRefs(addons);
+  const buttons = Array.from(section.querySelectorAll<HTMLButtonElement>("[data-streaming-service]"));
+  let request = 0;
+
+  async function select(id: string): Promise<void> {
+    const service = streamingServices.find((item) => item.id === id);
+    if (!service || !body) return;
+    selectedService = id;
+    const token = ++request;
+    for (const button of buttons) {
+      const selected = button.dataset.streamingService === id;
+      button.classList.toggle("selected", selected);
+      button.setAttribute("aria-pressed", String(selected));
+    }
+    body.setAttribute("aria-busy", "true");
+    body.innerHTML = `<div class="rail">${railSkeleton()}</div>`;
+    const rows = await Promise.all(["movie", "series"].map(async (type) => {
+      const ref = installed.find((entry) => entry.def.type === type && service.match.test(entry.def.name ?? ""));
+      let items = ref ? await fetchCatalog(ref) : [];
+      if (!items.length) {
+        streamingCatalogs ??= loadAddon(STREAMING_CATALOGS_URL).then((addon) => catalogRefs([addon])).catch(() => {
+          streamingCatalogs = undefined;
+          return [];
+        });
+        const builtin = (await streamingCatalogs).find((entry) => entry.def.type === type && entry.def.id === id);
+        if (builtin) items = await fetchCatalog(builtin);
+      }
+      if (!items.length) return "";
+      const label = type === "movie" ? "Movies" : "TV Shows";
+      return `<div class="streaming-catalog-section"><h3>${service.name} ${label}</h3>
+        <div class="rail" role="list" aria-label="${service.name} ${label}">${items.map((item) => posterCard({ ...item, type })).join("")}</div></div>`;
+    }));
+    if (generation !== boardGeneration || token !== request || document.getElementById("streaming-services") !== section) return;
+    body.setAttribute("aria-busy", "false");
+    body.innerHTML = rows.join("") || `<p role="status">${service.name} catalogs are unavailable right now.</p>`;
+  }
+
+  for (const button of buttons) button.onclick = () => void select(button.dataset.streamingService ?? "");
+  void select(selectedService);
+}
 
 /** Stable identity for a catalog rail (type:id:addon), used to remember which rails the user hid. */
 function railKey(ref: CatalogRef): string {
@@ -41,7 +107,7 @@ export function renderBoardShell(host: HTMLElement, addons: Addon[]): void {
     .join("");
   const hidden = hiddenRailCount();
   const tools = `<div class="board-tools"><button id="rail-unhide" class="board-unhide" data-action="show-hidden"${hidden ? "" : " hidden"}>Show ${hidden} hidden row${hidden === 1 ? "" : "s"}</button></div>`;
-  host.innerHTML = `<div class="board">${tools}<section class="featured" id="featured" aria-label="Featured" hidden></section>${continueWatchingRail()}${topPicksPlaceholder()}${rails}</div>`;
+  host.innerHTML = `<div class="board">${tools}<section class="featured" id="featured" aria-label="Featured" hidden></section>${continueWatchingRail()}${streamingServicesSection()}${topPicksPlaceholder()}${rails}</div>`;
 }
 
 /** The seed titles for Top Picks: recent watch history then library, de-duped by id (recency-first). */
@@ -88,7 +154,7 @@ async function loadTopPicks(addons: Addon[], generation: number): Promise<void> 
 
 /** A "Continue Watching" rail of in-progress titles, shown at the top of Home. Empty when nothing is
  *  in progress. Cards reuse posterCard and link to Detail (where re-playing resumes from the saved spot). */
-function continueWatchingRail(): string {
+export function continueWatchingRail(): string {
   const cw = continueWatching();
   if (!cw.length) return "";
   return `
@@ -107,9 +173,14 @@ function continueWatchingRail(): string {
     </section>`;
 }
 
+export function watchedBadge(): string {
+  return `<span class="watched-badge">${icon("check")}<span>Watched</span></span>`;
+}
+
 /** Fetch each catalog and paint its rail; bad add-ons leave an empty rail rather than failing Home. */
 export async function loadBoard(addons: Addon[]): Promise<void> {
   const generation = ++boardGeneration;
+  loadStreamingServices(addons, generation);
   void loadTopPicks(addons, generation); // personalized rail; fills/removes itself, never blocks the catalog rails
   const refs = catalogRefs(addons);
   let heroSeeded = false;

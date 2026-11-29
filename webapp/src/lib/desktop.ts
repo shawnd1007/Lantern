@@ -130,6 +130,7 @@ export interface MpvStatus {
   state: "playing" | "idle" | "failed";
   reason?: string;
   fullscreen?: boolean;
+  pointer?: { x: number; y: number };
   sleep?: { option: "off" | "end" | 15 | 30 | 60 | 90 | 120; deadline?: number };
   paused?: boolean;
   volume?: number;

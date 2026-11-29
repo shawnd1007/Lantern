@@ -1,6 +1,6 @@
 import type { Addon, MetaItem, Stream, Video } from "../lib/types";
 import { fetchMeta, fetchSimilar, fetchStreams, fetchSubtitles, type StreamGroup } from "../lib/addon";
-import { posterCard } from "./board";
+import { posterCard, watchedBadge } from "./board";
 import {
   applyStreamFilters,
   best,
@@ -23,7 +23,7 @@ import { icon } from "../lib/icons";
 import { play, setSkipSegments, currentPlayToken, close as closePlayer, isPlayerOpen } from "../lib/player";
 import { isDesktop, nativePlaybackOwned } from "../lib/desktop";
 import { playNative, releaseNative } from "../lib/nativePlayer";
-import { cwPosition, cwProgress, cwResumeId, inLibrary, toggleLibrary, hasNativeAccountProjection,
+import { cwPosition, cwProgress, cwResumeId, inLibrary, toggleLibrary, hasNativeAccountProjection, localPlaybackIdentity, localWatchedIds,
   canEditAccountWatchlist, inAccountWatchlist, setAccountWatchlist } from "../lib/store";
 import { getSettings } from "../lib/settings";
 import { fetchRatings, ratingsText, type Ratings } from "../lib/mdblist";
@@ -68,7 +68,7 @@ let hostEl: HTMLElement | null = null;
 let streamReqToken = 0;
 
 /** Open the Detail surface for a title. Loads meta first (so the page paints), then streams. */
-export async function openDetail(host: HTMLElement, installed: Addon[], type: string, id: string): Promise<void> {
+export async function openDetail(host: HTMLElement, installed: Addon[], type: string, id: string, videoId?: string): Promise<void> {
   addons = installed;
   hostEl = host;
   streamReqToken++; // navigating to a new title invalidates any prior in-flight stream fetch
@@ -103,6 +103,13 @@ export async function openDetail(host: HTMLElement, installed: Addon[], type: st
   // A movie loads its streams immediately; a series waits until an episode is opened.
   if (!isSeries(type, meta)) {
     void loadStreams(type, id);
+  } else if (videoId) {
+    const video = meta.videos?.find((entry) => entry.id === videoId);
+    if (video) {
+      state.openEpisode = video;
+      state.selectedSeason = video.season ?? 0;
+      void loadStreams(type, video.id);
+    }
   }
   void loadRatings(meta); // IMDb/RT/TMDB, only when an MDBList key is set; repaints when it lands
   void loadSimilar(meta); // "More Like This" rail; keyless, repaints when it lands
@@ -376,7 +383,9 @@ function titleBlock(meta: MetaItem, logo: string, episode?: Video): string {
     : logo
       ? `<img class="detail-logo" src="${escapeHtml(logo)}" alt="${escapeHtml(meta.name)}" />`
       : `<h1 class="detail-title t-hero">${escapeHtml(meta.name)}</h1>`;
-  return `<div class="detail-titleblock">${titleHtml}${episode ? episodeMetaRow(episode, meta) : metaRow(meta)}${ratingsRow()}</div>`;
+  const watched = globalThis.lantern && (episode || meta.type === "movie") &&
+    localWatchedIds().has(localPlaybackIdentity(meta.type, episode?.id ?? meta.id));
+  return `<div class="detail-titleblock">${titleHtml}${episode ? episodeMetaRow(episode, meta) : metaRow(meta)}${watched ? watchedBadge() : ""}${ratingsRow()}</div>`;
 }
 
 /** Cross-provider ratings line (IMDb / RT / TMDB), shown only once MDBList ratings have loaded. */
@@ -590,6 +599,12 @@ function seriesPrimaryEpisode(videos: Video[]): { video: Video; label: string } 
   // First episode of the DEFAULT season (skips season-0 specials, matching the episode list), not the
   // globally-first video - otherwise a Special would be labelled S0E1.
   const first = episodesForSeason(eps, defaultSeason(seasonsOf(eps)))[0];
+  if (first && globalThis.lantern) {
+    const watched = localWatchedIds();
+    const next = sortedVideos(eps).find((video) => (video.season ?? 0) >= (first.season ?? 0) &&
+      !watched.has(localPlaybackIdentity("series", video.id)));
+    if (next && next.id !== first.id) return { video: next, label: `Play S${next.season ?? 0}E${next.episode ?? 0}` };
+  }
   if (!first) return null;
   return { video: first, label: `Play S${first.season ?? 0}E${first.episode ?? 0}` };
 }
@@ -600,14 +615,15 @@ function episodeList(videos: Video[], season: number): string {
   if (!episodes.length) {
     return `<div class="episodes-section"><span class="episodes-eyebrow">${eyebrow}</span></div>`;
   }
-  const rows = episodes.map(episodeRow).join("");
+  const watched = globalThis.lantern ? localWatchedIds() : new Set<string>();
+  const rows = episodes.map((video) => episodeRow(video, watched.has(localPlaybackIdentity("series", video.id)))).join("");
   return `<div class="episodes-section">
       <span class="episodes-eyebrow">${eyebrow}</span>
       <div class="episodes">${rows}</div>
     </div>`;
 }
 
-function episodeRow(v: Video): string {
+function episodeRow(v: Video, watched: boolean): string {
   const epNum = v.episode ?? 0;
   const season = v.season ?? 0;
   const code = `S${season}E${epNum}`;
@@ -630,7 +646,7 @@ function episodeRow(v: Video): string {
     <button class="episode" data-action="open-episode" data-video-id="${escapeHtml(v.id)}">
       ${art}
       <span class="episode-text">
-        <span class="episode-meta">${escapeHtml(meta)}</span>
+        <span class="episode-meta">${escapeHtml(meta)}${watched ? watchedBadge() : ""}</span>
         <span class="episode-title">${escapeHtml(title)}</span>
         ${overviewHtml}${bar}
       </span>
@@ -734,7 +750,7 @@ function libraryButton(meta: MetaItem): string {
   const saved = inLibrary(meta.id);
   const native = hasNativeAccountProjection();
   const local = `<button class="chip lib-chip${saved ? " selected" : ""}" data-action="toggle-library" aria-pressed="${saved}">${
-    saved ? `${icon("bookmarkFill")}<span>${native ? "Saved in this browser" : "In Library"}</span>` : `${icon("bookmark")}<span>${native ? "Save in this browser" : "Add to Library"}</span>`
+    saved ? `${icon("bookmarkFill")}<span>${globalThis.lantern ? "On Watchlist" : native ? "Saved in this browser" : "In Library"}</span>` : `${icon("bookmark")}<span>${globalThis.lantern ? "Add to Watchlist" : native ? "Save in this browser" : "Add to Library"}</span>`
   }</button>`;
   if (!native || !["movie", "series"].includes(meta.type ?? "")) return local;
   const listed = inAccountWatchlist(meta.id, meta.type!);
@@ -828,6 +844,7 @@ async function playStream(stream: Stream): Promise<void> {
             name: nativeMeta.name,
             poster: nativeMeta.poster,
             resumeId: episode?.id ?? nativeMeta.id,
+            episode: episode ? `S${episode.season ?? 0}E${episode.episode ?? 0} · ${episode.title || episode.name || `Episode ${episode.episode ?? 0}`}` : undefined,
           }
         : undefined,
       onNextEpisode: native ? () => void playEpisodeById(native.id) : undefined,

@@ -49,11 +49,15 @@ values.set("vortx.web.activeProfile.v1", "owner");
 
 const { setActiveProfile } = await import("./profiles.ts");
 const {
+  captureLocalPlayback,
   clearProgress,
   continueWatching,
   exportBackup,
   importBackup,
   mergeContinueWatching,
+  localPlaybackHistory,
+  localPlaybackIdentity,
+  localWatchedIds,
   recordProgress,
 } = await import("./store.ts");
 
@@ -154,4 +158,33 @@ test("web Continue Watching keeps alias removal and profile boundaries durable",
   );
   assert.ok(values.has("vortx.web.cw.removed.v1"));
   assert.ok(values.has("vortx.web.cw.removed.v1.overlay"));
+});
+
+test("local history keeps finished episodes and remains scoped when profiles switch", () => {
+  clearCW();
+  const key = "lantern.playback-history.v1";
+  values.delete(key);
+  values.delete(key + ".overlay");
+  const old = entry({ resumeId: "tt0903747:5:15" });
+  values.set("vortx.web.cw.v1", JSON.stringify([old]));
+  assert.equal(localPlaybackHistory()[0].resumeId, old.resumeId, "existing unfinished playback appears in history");
+
+  const finalEpisode = entry({ episode: "S5E16 · Felina" });
+  const played = captureLocalPlayback(finalEpisode, () => true);
+  played(false);
+  played(true);
+  played(false);
+  assert.equal(localPlaybackHistory().length, 2, "rewatches update the existing history row");
+  assert.equal(localPlaybackHistory()[0].watched, true, "a rewatch keeps the completed marker");
+  assert.deepEqual([...localWatchedIds()], [localPlaybackIdentity("series", finalEpisode.resumeId)]);
+
+  setActiveProfile("overlay");
+  played(true);
+  assert.deepEqual(localPlaybackHistory(), [], "a late callback cannot write into another profile");
+  setActiveProfile("owner");
+  const backup = exportBackup();
+  values.delete(key);
+  assert.equal(importBackup(backup), true);
+  assert.equal(localPlaybackHistory()[0].episode, "S5E16 · Felina");
+  assert.equal(localPlaybackHistory()[0].watched, true);
 });
