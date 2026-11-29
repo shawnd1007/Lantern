@@ -21,6 +21,9 @@ async function run(window, player, videoSurface, app) {
   const fixtureDir = process.env.LANTERN_TEST_FIXTURE;
   const goodVideo = await readFile(path.join(fixtureDir, "matinee.mp4"));
   const notice = await readFile(path.join(fixtureDir, "provider-notice.mp4"));
+  const hls = await readFile(path.join(fixtureDir, "hls.m3u8"), "utf8");
+  const segments = hls.match(/#EXTINF:[^\r\n]+\r?\nhls\d+\.ts/g);
+  assert.ok(segments?.length, "the HLS fixture has media segments");
   const requests = new Set();
   const expectedQuery = "?configuration=fixture";
   let local;
@@ -29,9 +32,17 @@ async function run(window, player, videoSurface, app) {
       const url = new URL(req.url, local);
       const item = { id: titleId, type: "movie", name: title, releaseInfo: "2026",
         description: "A locally generated test clip with color bars and an audio tone." };
+      if (url.hostname === "slate.elfhosted.com" && url.pathname === "/slate.m3u8") {
+        // A loopback HTTP proxy serves a playable two-minute stand-in for the provider's error HLS.
+        const media = segments.join("\n").replace(/hls\d+\.ts/g, (name) => local + "/media/" + name);
+        const header = hls.slice(0, hls.indexOf("#EXTINF:"));
+        res.writeHead(200, { "content-type": "application/vnd.apple.mpegurl" }).end(
+          header + Array(5).fill(media).join("\n#EXT-X-DISCONTINUITY\n") + "\n#EXT-X-ENDLIST\n");
+        return;
+      }
       if (url.pathname === "/media/provider-redirect") {
         requests.add(url.pathname);
-        res.writeHead(302, { location: "/static/no_matching_file.mp4" }).end();
+        res.writeHead(307, { location: "http://slate.elfhosted.com/slate.m3u8?ticket=fixture" }).end();
         return;
       }
       if (url.pathname === "/media/unavailable") {
@@ -39,7 +50,7 @@ async function run(window, player, videoSurface, app) {
         res.writeHead(503).end("Content unavailable");
         return;
       }
-      if (["/media/matinee.mp4", "/static/no_matching_file.mp4", "/media/opaque.mp4"].includes(url.pathname)) {
+      if (["/media/matinee.mp4", "/media/opaque.mp4"].includes(url.pathname)) {
         const video = url.pathname === "/media/opaque.mp4" ? notice : goodVideo;
         requests.add(url.pathname);
         const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? "");
@@ -104,6 +115,10 @@ async function run(window, player, videoSurface, app) {
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   local = "http://127.0.0.1:" + server.address().port;
+  const previousProxy = process.env.http_proxy;
+  const previousNoProxy = process.env.no_proxy;
+  process.env.http_proxy = local;
+  process.env.no_proxy = "127.0.0.1";
 
   const evaluate = (code) => window.webContents.executeJavaScript(code);
   async function until(label, test, timeout = 15000) {
@@ -139,7 +154,7 @@ async function run(window, player, videoSurface, app) {
 
     window.showInactive();
     await evaluate('document.querySelector("[data-action=play-best]").click()');
-    await until("ranked MP4 opened after the failed links and the playable Content unavailable notice", () => evaluate(
+    await until("ranked MP4 opened after the ElfHosted HLS redirect and the other failed sources", () => evaluate(
       'document.querySelector("[data-native-action=pause]")?.disabled === false && ' +
       'document.querySelector("[data-native-source]")?.textContent === "Source 4 of 5"'));
     assert.ok(requests.has("/media/provider-redirect"));
@@ -245,8 +260,12 @@ async function run(window, player, videoSurface, app) {
     await Promise.race([quit, delay(15000).then(() => { throw Error("The sleep option did not close Lantern."); })]);
     assert.equal(player.status().state, "idle", "playback stops before the app starts quitting");
 
-    console.log("Windows smoke test passed: HTTP failure and playable notice skipped, interrupted playback switched automatically, English defaulted, subtitle size persisted, and the timer quit Lantern.");
+    console.log("Windows smoke test passed: ElfHosted HLS, HTTP failure and playable notice skipped, interrupted playback switched automatically, English defaulted, subtitle size persisted, and the timer quit Lantern.");
   } finally {
+    if (previousProxy === undefined) delete process.env.http_proxy;
+    else process.env.http_proxy = previousProxy;
+    if (previousNoProxy === undefined) delete process.env.no_proxy;
+    else process.env.no_proxy = previousNoProxy;
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));
   }

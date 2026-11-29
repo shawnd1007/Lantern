@@ -16,6 +16,15 @@ test("known playback error redirects are recognized without treating ordinary pa
   assert.equal(isAddonErrorRequest({ prefix: "cplayer", text: "> GET /static/403.mp4 HTTP/1.1" }), false);
 });
 
+test("ElfHosted's playable HLS error slate is rejected before playback starts", () => {
+  const slate = "https://slate.elfhosted.com/slate.m3u8?ticket=fixture";
+  assert.equal(isAddonErrorVideo(slate), true);
+  assert.equal(isAddonErrorRequest({ prefix: "curl", text: "< location: " + slate }), true);
+  assert.equal(isAddonErrorVideo("https://media.example/slate.m3u8"), false);
+  assert.equal(isAddonErrorVideo("https://slate.elfhosted.com.example/slate.m3u8"), false);
+  assert.equal(isAddonErrorVideo("https://media.example/episode.m3u8?redirect=" + slate), false);
+});
+
 test("premature termination advances sources and a genuine finish ends the video", () => {
   assert.equal(endedNormally("eof", { loaded: true, live: false, duration: 1200, position: 353 }), false);
   assert.equal(endedNormally("eof", { loaded: true, live: false, duration: 24, position: 23.8 }), true);

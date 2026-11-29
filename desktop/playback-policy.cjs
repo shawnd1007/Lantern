@@ -8,8 +8,11 @@ function unavailableLabel(value) {
 
 function isAddonErrorVideo(value) {
   try {
-    const pathname = decodeURIComponent(new URL(value, "https://media.invalid").pathname);
-    return STATIC_ERROR.test(pathname) ||
+    const url = new URL(value, "https://media.invalid");
+    const pathname = decodeURIComponent(url.pathname);
+    // ElfHosted returns a playable HLS playlist for these provider errors.
+    return (url.hostname === "slate.elfhosted.com" && pathname === "/slate.m3u8") ||
+      STATIC_ERROR.test(pathname) ||
       /\.(?:mp4|mkv|webm|m3u8)$/i.test(pathname) &&
       unavailableLabel(pathname.split("/").pop().replace(/\.[^.]+$/, ""));
   } catch {
