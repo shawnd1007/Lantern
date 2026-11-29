@@ -3,7 +3,7 @@ name: Windows release
 on:
   push:
     branches: [main]
-    paths: [package.json]
+    paths: [package.json, .github/workflows/windows-release.yml]
   workflow_dispatch:
 
 permissions:
@@ -46,8 +46,7 @@ jobs:
         run: |
           npm ci
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          Push-Location webapp
-          try { npx --yes npm@12.2.0 ci } finally { Pop-Location }
+          npx --yes npm@12.2.0 --prefix webapp ci
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           .\scripts\Get-Mpv.ps1
       - name: Test and package Windows
