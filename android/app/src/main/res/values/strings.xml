@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Lantern Player</string>
+    <string name="webview_update">Update Android System WebView or Chrome to open Lantern Player.</string>
+    <string name="backup_save_error">The backup could not be saved.</string>
+</resources>

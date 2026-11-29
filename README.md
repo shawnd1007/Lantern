@@ -1,6 +1,27 @@
 # Lantern Player
 
-Lantern Player is an open-source Windows media player for Stremio add-ons. It brings VortX's catalog browsing and ranked Watch experience to a desktop app with mpv playback inside the Lantern window.
+Lantern Player is an open-source media player for Stremio add-ons. It brings VortX's catalog browsing and ranked Watch experience to Windows with mpv and Android with Media3.
+
+## Install on Android phones
+
+Lantern Player for Android requires Android 8.0 or later and an up-to-date Android System WebView. Get the signed APK from [the Android preview release](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.5.0-preview.2), open it from Downloads, and allow installation when Android prompts you.
+
+The Android preview opens with guided setup for AIOMetadata and AIOStreams. You can connect your own add-ons or select **Set up later** to browse public Cinemeta and Streaming Services catalogs. Paste a Stremio manifest link under **Add-ons** or import a Lantern backup under **Settings → Backup & Restore** at any time.
+
+### Build the Android APK
+
+Use JDK 17 or later, Node.js and Corepack, and install Android SDK Platform 35 and Build Tools 35.0.0. Set `ANDROID_HOME` to the SDK directory. Run these commands from the repository root on Windows.
+
+```powershell
+Push-Location webapp
+corepack npm ci
+Pop-Location
+Push-Location android
+.\gradlew.bat :app:assembleRelease :app:lintRelease
+Pop-Location
+```
+
+The unsigned APK is `android/app/build/outputs/apk/release/app-release-unsigned.apk`. Sign it with Android SDK `apksigner` and use the same signing key for future updates. To build an APK with the default debug signature for development, run `:app:assembleDebug`.
 
 ## Download for Windows
 
@@ -34,7 +55,7 @@ New profiles open a guide for two add-ons. You can use **Set up later** and retu
 - Play direct HTTP(S) and HLS streams with fullscreen, seeking, volume, English audio by default when available, and adjustable text subtitles. Fullscreen controls reappear when you move the mouse.
 - Open **Library** for your on-device Watchlist, Continue Watching, and Playback History. Completed movies and episodes get a green check. No Trakt account is required.
 
-The current preview targets Windows x64. Torrents, Usenet, Stremio account sync, and built-in debrid account management are outside its scope. Add-on requests use HTTPS or local loopback, and playback supports Referer, Origin, and User-Agent hints on HTTPS streams.
+Torrents, Usenet, Stremio account sync, and built-in debrid account management are outside the scope of Lantern. Add-on requests use HTTPS or local loopback, and playback supports Referer, Origin, and User-Agent hints on HTTPS streams.
 
 ## Set up an add-on
 

@@ -1,5 +1,5 @@
 import type { Addon, MetaItem } from "./types";
-import { CINEMETA_URL, loadAddon } from "./addon";
+import { CINEMETA_URL, loadAddon, normalizeAddonUrl } from "./addon";
 import { activeScope, activeProfileId } from "./profiles";
 import { nativeAddonIdentity, type NativeSyncProjection } from "./nativeSyncProjection";
 import {
@@ -991,8 +991,11 @@ function validBackupValue(key: string, val: unknown): boolean {
     case "vortx.web.settings.v1":
       return !!val && typeof val === "object" && !Array.isArray(val);
     case "vortx.web.addons.v1":
-      // https-only: a hostile backup file can't inject http/javascript:/data: add-on URLs.
-      return Array.isArray(val) && val.every((u) => typeof u === "string" && /^https:\/\//i.test(u));
+      return Array.isArray(val) && val.every((url) => {
+        if (typeof url !== "string") return false;
+        try { return normalizeAddonUrl(url) === url; }
+        catch { return false; }
+      });
     case "vortx.web.recent.v1":
       return Array.isArray(val) && val.every((s) => typeof s === "string");
     case "vortx.web.library.v1":

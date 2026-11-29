@@ -49,6 +49,7 @@ export function renderGuidedSetup(host: HTMLElement, addons: Addon[], onInstalle
   for (const button of host.querySelectorAll<HTMLButtonElement>("[data-guided-finish], [data-guided-later]")) {
     button.onclick = () => {
       dismissGuidedSetup();
+      window.scrollTo(0, 0);
       navigate({ name: "home" });
     };
   }

@@ -66,7 +66,7 @@ function encodeId(id: string): string {
 /** Normalize + validate an add-on transport URL: accept the `stremio://` scheme (rewritten to https) and
  *  require https. Plain http is rejected - it cannot be fetched from the https web app (mixed content) and
  *  would expose the manifest (which can embed debrid API keys) to network tampering. */
-function normalizeAddonUrl(raw: string): string {
+export function normalizeAddonUrl(raw: string): string {
   const t = raw.trim().replace(/^stremio:\/\//i, "https://");
   let u: URL;
   try {

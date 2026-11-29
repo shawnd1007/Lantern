@@ -25,6 +25,7 @@ const h = globalThis.__householdFence = {
   openSharedBlob: async (blob) => blob === "self" ? new Uint8Array(32) : new TextEncoder().encode(JSON.stringify(shared)),
   mutateSyncDoc: (...args) => mutate(...args),
   loadAddon: (...args) => loadManifest(...args),
+  normalizeAddonUrl: (url) => url,
   getSettings: () => settings,
   updateSettings: (patch) => Object.assign(settings, patch),
 };
@@ -32,7 +33,7 @@ const proxy = (names) => `const h = globalThis.__householdFence; ${names.map((na
 const mocks = {
   "./account": proxy(["currentSession", "subscribe"]),
   "./vault": proxy(["captureSessionOwnership", "householdStatus", "householdBlobGet", "householdKeyRequest", "householdKeyStatus", "unwrapHhKey", "newHouseholdEphemeral", "sealSharedBlob", "openSharedBlob", "getSyncDoc", "mutateSyncDoc"]),
-  "./addon": `export const CINEMETA_URL = "https://cinemeta.test/manifest.json"; ${proxy(["loadAddon"])}`,
+  "./addon": `export const CINEMETA_URL = "https://cinemeta.test/manifest.json"; ${proxy(["loadAddon", "normalizeAddonUrl"])}`,
   "./settings": proxy(["getSettings", "updateSettings"]),
   "./profiles": "export const activeScope = () => ''; export const activeProfileId = () => 'owner';",
 };

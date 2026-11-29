@@ -1,0 +1,403 @@
+package org.lanternplayer.android;
+
+import android.app.Activity;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.Gravity;
+import android.view.View;
+import android.view.WindowManager;
+import android.widget.FrameLayout;
+import androidx.media3.common.AudioAttributes;
+import androidx.media3.common.C;
+import androidx.media3.common.Format;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.MimeTypes;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.common.TrackSelectionOverride;
+import androidx.media3.common.TrackSelectionParameters;
+import androidx.media3.common.Tracks;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.analytics.AnalyticsListener;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.exoplayer.source.LoadEventInfo;
+import androidx.media3.exoplayer.source.MediaLoadData;
+import androidx.media3.ui.PlayerView;
+import androidx.media3.ui.SubtitleView;
+import java.io.IOException;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.function.Consumer;
+import java.util.regex.Pattern;
+import org.json.JSONArray;
+import org.json.JSONException;
+import org.json.JSONObject;
+
+@UnstableApi
+final class MediaPlayback {
+    private record Track(Tracks.Group group, int index) {}
+
+    private static final long START_TIMEOUT_MS = 20000;
+    private static final Pattern ERROR_CLIP = Pattern.compile(
+            "/static/(?:401|403|429|500|content_proxy_limit_reached|download_failed|downloading|no_matching_file|" +
+                    "payment_required|store_limit_exceeded|unavailable_for_legal_reasons)\\.mp4$", Pattern.CASE_INSENSITIVE);
+    private final Activity activity;
+    private final PlayerView surface;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Runnable sleepElapsed;
+    private final Runnable sleepTask = this::finishForSleep;
+    private final Runnable startTimeout = () -> failed();
+    private ExoPlayer player;
+    private MediaItem item;
+    private Consumer<Boolean> startResult;
+    private boolean failed;
+    private boolean fullscreen;
+    private float volume = 1;
+    private String sleepOption = "off";
+    private long sleepDeadline;
+
+    MediaPlayback(Activity activity, FrameLayout root, Runnable videoTap, Runnable sleepElapsed) {
+        this.activity = activity;
+        this.sleepElapsed = sleepElapsed;
+        surface = (PlayerView) activity.getLayoutInflater().inflate(R.layout.lantern_video, root, false);
+        surface.setVisibility(View.INVISIBLE);
+        surface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        surface.setOnClickListener(view -> videoTap.run());
+        root.addView(surface, paramsFor(0, 0, 1, 1));
+    }
+
+    void play(JSONObject input, Consumer<Boolean> result) {
+        stop(true);
+        try {
+            Uri uri = Uri.parse(AddonTransport.networkUrl(input.getString("url"), false).toString());
+            if (isErrorClip(uri)) { result.accept(false); return; }
+            DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
+                    .setUserAgent("Lantern Player Android")
+                    .setConnectTimeoutMs(10000)
+                    .setReadTimeoutMs(10000);
+            if ("https".equalsIgnoreCase(uri.getScheme())) {
+                http.setDefaultRequestProperties(playbackHeaders(input.optJSONObject("headers")));
+            }
+            player = new ExoPlayer.Builder(activity).setMediaSourceFactory(new DefaultMediaSourceFactory(http)).build();
+            player.setAudioAttributes(AudioAttributes.DEFAULT, true);
+            player.setHandleAudioBecomingNoisy(true);
+            player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                    .setPreferredAudioLanguages("en", "eng").setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build());
+            player.setVolume(volume);
+            surface.setVisibility(View.VISIBLE);
+            surface.setPlayer(player);
+            setSubtitleScale(input.optDouble("subtitleScale", 1));
+            startResult = result;
+            ExoPlayer session = player;
+            boolean live = input.optBoolean("live");
+            boolean longForm = input.optBoolean("longForm");
+            player.addAnalyticsListener(new AnalyticsListener() {
+                @Override
+                public void onLoadCompleted(EventTime event, LoadEventInfo load, MediaLoadData data) {
+                    if (player == session && isErrorClip(load.uri)) failed();
+                }
+            });
+            player.addListener(new Player.Listener() {
+                private boolean triedHls;
+
+                @Override
+                public void onPlaybackStateChanged(int state) {
+                    if (player != session || failed) return;
+                    if (state == Player.STATE_READY) {
+                        long duration = session.getDuration();
+                        if (startResult != null && duration > 0 && duration < 30000 &&
+                                (longForm && !session.isCurrentMediaItemLive() || live && item.localConfiguration.mimeType == null)) {
+                            failed();
+                            return;
+                        }
+                        settleStart(true);
+                    }
+                    if (state == Player.STATE_ENDED && live) { failed(); return; }
+                    if (state == Player.STATE_ENDED && "end".equals(sleepOption)) {
+                        // Give the renderer's status poll time to save the final position.
+                        main.postDelayed(sleepTask, 800);
+                    }
+                }
+
+                @Override
+                public void onPlayerError(PlaybackException error) {
+                    if (player != session) return;
+                    if (startResult != null && !triedHls && item.localConfiguration.mimeType == null &&
+                            error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED) {
+                        triedHls = true;
+                        item = item.buildUpon().setMimeType(MimeTypes.APPLICATION_M3U8).build();
+                        setItem(milliseconds(input.optDouble("start", 0)));
+                        return;
+                    }
+                    failed();
+                }
+            });
+            MediaItem.Builder builder = new MediaItem.Builder().setUri(uri);
+            String path = uri.getPath();
+            if (path != null && path.toLowerCase(Locale.ROOT).endsWith(".m3u8")) {
+                builder.setMimeType(MimeTypes.APPLICATION_M3U8);
+            }
+            item = builder.build();
+            main.postDelayed(startTimeout, START_TIMEOUT_MS);
+            setItem(milliseconds(input.optDouble("start", 0)));
+            player.play();
+        } catch (IOException | JSONException | IllegalArgumentException invalid) {
+            boolean pending = startResult != null;
+            stop(true);
+            if (!pending) result.accept(false);
+        }
+    }
+
+    private void setItem(long position) {
+        player.setMediaItem(item, position > 0 ? position : C.TIME_UNSET);
+        player.prepare();
+    }
+
+    private static boolean isErrorClip(Uri uri) {
+        String path = uri.getPath();
+        return path != null && ("slate.elfhosted.com".equalsIgnoreCase(uri.getHost()) && "/slate.m3u8".equals(path) ||
+                ERROR_CLIP.matcher(path).find());
+    }
+
+    private static Map<String, String> playbackHeaders(JSONObject hints) {
+        Map<String, String> headers = new HashMap<>();
+        if (hints == null) return headers;
+        for (var names = hints.keys(); names.hasNext(); ) {
+            String name = names.next();
+            String canonical = switch (name.toLowerCase(Locale.ROOT)) {
+                case "referer" -> "Referer";
+                case "origin" -> "Origin";
+                case "user-agent" -> "User-Agent";
+                default -> null;
+            };
+            Object value = hints.opt(name);
+            if (canonical != null && value instanceof String header && header.length() <= 4096 &&
+                    header.chars().allMatch(c -> c >= 32 && c < 127)) {
+                headers.put(canonical, header);
+            }
+        }
+        return headers;
+    }
+
+    Object command(String operation, JSONArray args) throws JSONException {
+        switch (operation) {
+            case "shouldOfferSetup": return true;
+            case "layoutVideo": return layout(args.getJSONObject(0));
+            case "status": return status();
+            case "sleep": return setSleep(args.getJSONObject(0).optString("option"));
+            case "fullscreen": fullscreen(args.optBoolean(0)); break;
+            case "stop": stop(args.optBoolean(0)); break;
+            case "pause": if (player != null) player.setPlayWhenReady(!args.optBoolean(0)); break;
+            case "seekTo": seek(milliseconds(args.optDouble(0, 0))); break;
+            case "seek": if (player != null) seek(player.getCurrentPosition() + milliseconds(args.optDouble(0, 0))); break;
+            case "volume":
+                volume = (float) (Math.max(0, Math.min(args.optDouble(0, 100), 100)) / 100);
+                if (player != null) player.setVolume(volume);
+                break;
+            case "subtitles": updateSubtitles(args.getJSONArray(0)); break;
+            case "subtitleScale": return setSubtitleScale(args.optDouble(0, 1));
+            case "track": selectTrack(args.optString(0), args.optInt(1, -1)); break;
+            default: throw new IllegalArgumentException("Unknown Android player action");
+        }
+        return null;
+    }
+
+    private boolean layout(JSONObject rectangle) {
+        double scale = Math.max(0.1, Math.min(rectangle.optDouble("scale", 1), 10));
+        int left = (int) Math.round(rectangle.optDouble("left", 0) * scale);
+        int top = (int) Math.round(rectangle.optDouble("top", 0) * scale);
+        int right = (int) Math.round(rectangle.optDouble("right", 0) * scale);
+        int bottom = (int) Math.round(rectangle.optDouble("bottom", 0) * scale);
+        if (right <= left || bottom <= top) return false;
+        FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) surface.getLayoutParams();
+        if (params.leftMargin != left || params.topMargin != top ||
+                params.width != right - left || params.height != bottom - top) {
+            surface.setLayoutParams(paramsFor(left, top, right - left, bottom - top));
+        }
+        return true;
+    }
+
+    private FrameLayout.LayoutParams paramsFor(int left, int top, int width, int height) {
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(width, height, Gravity.TOP | Gravity.START);
+        params.leftMargin = left;
+        params.topMargin = top;
+        return params;
+    }
+
+    private JSONObject status() throws JSONException {
+        JSONObject state = new JSONObject();
+        boolean ended = player != null && player.getPlaybackState() == Player.STATE_ENDED;
+        state.put("state", failed ? "failed" : player == null || ended && !"end".equals(sleepOption) ? "idle" : "playing");
+        state.put("fullscreen", fullscreen);
+        state.put("sleep", sleepStatus());
+        state.put("volume", Math.round(volume * 100));
+        if (player == null) return state;
+        state.put("paused", !player.getPlayWhenReady());
+        state.put("positionMs", Math.max(0, player.getCurrentPosition()));
+        state.put("durationMs", Math.max(0, player.getDuration()));
+        if (ended) state.put("reason", "eof");
+        JSONArray tracks = new JSONArray();
+        List<Track> available = tracks();
+        for (int id = 0; id < available.size(); id++) {
+            Track track = available.get(id);
+            Format format = track.group.getTrackFormat(track.index);
+            tracks.put(new JSONObject().put("id", id).put("selected", track.group.isTrackSelected(track.index))
+                    .put("type", track.group.getType() == C.TRACK_TYPE_AUDIO ? "audio" : "sub")
+                    .put("title", format.label == null ? "" : format.label)
+                    .put("lang", format.language == null ? "" : format.language));
+        }
+        return state.put("tracks", tracks);
+    }
+
+    private List<Track> tracks() {
+        List<Track> tracks = new ArrayList<>();
+        for (Tracks.Group group : player.getCurrentTracks().getGroups()) {
+            if (group.getType() != C.TRACK_TYPE_AUDIO && group.getType() != C.TRACK_TYPE_TEXT) continue;
+            for (int i = 0; i < group.length; i++) {
+                if (group.isTrackSupported(i)) tracks.add(new Track(group, i));
+            }
+        }
+        return tracks;
+    }
+
+    private void selectTrack(String type, int index) {
+        if (player == null) return;
+        int trackType = "audio".equals(type) ? C.TRACK_TYPE_AUDIO : C.TRACK_TYPE_TEXT;
+        TrackSelectionParameters.Builder parameters = player.getTrackSelectionParameters().buildUpon();
+        if (index == -1 && trackType == C.TRACK_TYPE_TEXT) {
+            player.setTrackSelectionParameters(parameters.clearOverridesOfType(trackType).setTrackTypeDisabled(trackType, true).build());
+            return;
+        }
+        List<Track> tracks = tracks();
+        if (index < 0 || index >= tracks.size()) return;
+        Track track = tracks.get(index);
+        if (track.group.getType() != trackType) return;
+        player.setTrackSelectionParameters(parameters.setTrackTypeDisabled(trackType, false)
+                .setOverrideForType(new TrackSelectionOverride(track.group.getMediaTrackGroup(), track.index)).build());
+    }
+
+    private void updateSubtitles(JSONArray tracks) {
+        if (player == null || failed || player.getPlaybackState() == Player.STATE_ENDED) return;
+        List<MediaItem.SubtitleConfiguration> subtitles = new ArrayList<>();
+        for (int i = 0; i < Math.min(tracks.length(), 8); i++) {
+            JSONObject track = tracks.optJSONObject(i);
+            if (track == null) continue;
+            try {
+                Uri uri = Uri.parse(AddonTransport.networkUrl(track.optString("url"), false).toString());
+                String path = uri.getPath() == null ? "" : uri.getPath().toLowerCase(Locale.ROOT);
+                String mime = path.endsWith(".vtt") ? MimeTypes.TEXT_VTT :
+                        path.endsWith(".ass") || path.endsWith(".ssa") ? MimeTypes.TEXT_SSA : MimeTypes.APPLICATION_SUBRIP;
+                subtitles.add(new MediaItem.SubtitleConfiguration.Builder(uri).setMimeType(mime)
+                        .setLanguage(track.optString("lang")).build());
+            } catch (IOException invalid) {
+                // One unavailable subtitle should not discard other languages.
+            }
+        }
+        if (subtitles.isEmpty()) return;
+        item = item.buildUpon().setSubtitleConfigurations(subtitles).build();
+        setItem(player.getCurrentPosition());
+    }
+
+    private boolean setSubtitleScale(double value) {
+        SubtitleView subtitleView = surface.getSubtitleView();
+        if (subtitleView == null) return false;
+        subtitleView.setFractionalTextSize((float) (0.0533 * Math.max(0.5, Math.min(value, 2.5))));
+        return true;
+    }
+
+    private JSONObject sleepStatus() throws JSONException {
+        JSONObject state = new JSONObject();
+        if ("off".equals(sleepOption) || "end".equals(sleepOption)) state.put("option", sleepOption);
+        else state.put("option", Integer.parseInt(sleepOption));
+        if (sleepDeadline > 0) state.put("deadline", sleepDeadline);
+        return state;
+    }
+
+    private JSONObject setSleep(String option) throws JSONException {
+        main.removeCallbacks(sleepTask);
+        sleepDeadline = 0;
+        sleepOption = switch (option) {
+            case "15", "30", "60", "90", "120", "end" -> option;
+            default -> "off";
+        };
+        if (!"off".equals(sleepOption) && !"end".equals(sleepOption)) {
+            long delay = Integer.parseInt(sleepOption) * 60000L;
+            sleepDeadline = System.currentTimeMillis() + delay;
+            main.postDelayed(sleepTask, delay);
+        }
+        return sleepStatus();
+    }
+
+    private void finishForSleep() {
+        sleepElapsed.run();
+        activity.finish();
+    }
+
+    private void seek(long position) {
+        if (player != null && player.isCurrentMediaItemSeekable()) {
+            player.seekTo(Math.max(0, Math.min(position, player.getDuration())));
+        }
+    }
+
+    private static long milliseconds(double seconds) {
+        return Double.isFinite(seconds) ? Math.round(seconds * 1000) : 0;
+    }
+
+    private void settleStart(boolean success) {
+        main.removeCallbacks(startTimeout);
+        if (startResult == null) return;
+        Consumer<Boolean> callback = startResult;
+        startResult = null;
+        if (success) activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        callback.accept(success);
+    }
+
+    private void failed() {
+        failed = true;
+        surface.setVisibility(View.INVISIBLE);
+        activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        settleStart(false);
+    }
+
+    @SuppressWarnings("deprecation")
+    private void fullscreen(boolean enabled) {
+        fullscreen = enabled;
+        activity.getWindow().getDecorView().setSystemUiVisibility(enabled ? View.SYSTEM_UI_FLAG_FULLSCREEN |
+                View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY : 0);
+    }
+
+    void pauseForBackground() {
+        if (player != null) player.pause();
+    }
+
+    private void stop(boolean keepSettings) {
+        settleStart(false);
+        if (player != null) {
+            ExoPlayer previous = player;
+            player = null;
+            surface.setPlayer(null);
+            previous.release();
+        }
+        item = null;
+        failed = false;
+        surface.setVisibility(View.INVISIBLE);
+        activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (!keepSettings) {
+            fullscreen(false);
+            main.removeCallbacks(sleepTask);
+            sleepOption = "off";
+            sleepDeadline = 0;
+        }
+    }
+
+    void release() {
+        stop(false);
+        main.removeCallbacksAndMessages(null);
+    }
+}

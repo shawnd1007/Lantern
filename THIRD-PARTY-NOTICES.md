@@ -7,6 +7,8 @@ Lantern Player derives its interface and client code from VortX, licensed under 
 - [mpv source at the packaged runtime revision](https://github.com/mpv-player/mpv/tree/33b4c0511)
 - [mpv Windows build pipeline for the pinned runtime](https://github.com/mpv-player/mpv/actions/runs/46143193469)
 
+Lantern for Android uses [AndroidX Media3 1.6.1](https://github.com/androidx/media/tree/1.6.1) and [AndroidX WebKit 1.13.0](https://developer.android.com/jetpack/androidx/releases/webkit#1.13.0), both licensed under the Apache License 2.0.
+
 ## Upstream VortX notices
 
 VortX builds on the components below. Each is owned by its respective authors and used under its own license. VortX claims no ownership of any of them.

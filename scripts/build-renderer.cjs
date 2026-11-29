@@ -11,7 +11,7 @@ for (const name of ["typescript", "vite"]) {
   }
   const { bin } = require(manifest);
   const executable = typeof bin === "string" ? bin : bin[name === "typescript" ? "tsc" : "vite"];
-  const args = name === "vite" ? ["build"] : [];
+  const args = name === "vite" ? ["build", ...process.argv.slice(2)] : [];
   const compiled = spawnSync(process.execPath, [path.join(path.dirname(manifest), executable), ...args], {
     cwd: webapp, stdio: "inherit"
   });

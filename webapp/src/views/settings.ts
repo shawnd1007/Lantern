@@ -111,7 +111,7 @@ export function renderSettings(target: HTMLElement): void {
       ${audioSubtitlesSection(s.audioLang, s.subtitleLang, s.subtitlesMode)}
       ${subtitleStyleSection(s.subtitleScale, s.subtitleFont, s.subtitleColor, s.subtitleEdge)}
       ${backupSection()}
-      ${globalThis.lantern ? updatesSection() : ""}
+      ${globalThis.lantern?.updateStatus ? updatesSection() : ""}
       ${aboutSection()}
     </div>`;
   wireSettings(target);
@@ -423,13 +423,13 @@ function updatesSection(): string {
 }
 
 function wireUpdates(target: HTMLElement): void {
-  const lantern = globalThis.lantern;
+  const { updateStatus, updateAction } = globalThis.lantern ?? {};
   const panel = target.querySelector<HTMLElement>("[data-windows-updates]");
   const button = panel?.querySelector<HTMLButtonElement>("button");
   const message = panel?.querySelector<HTMLElement>("[data-update-message]");
-  if (!lantern || !panel || !button || !message) return;
+  if (!updateStatus || !updateAction || !panel || !button || !message) return;
 
-  const render = (status: Awaited<ReturnType<typeof lantern.updateStatus>>) => {
+  const render = (status: Awaited<ReturnType<typeof updateStatus>>) => {
     if (!panel.isConnected) return;
     const labels = {
       idle: ["Check for updates", "Installed version " + status.version],
@@ -451,12 +451,12 @@ function wireUpdates(target: HTMLElement): void {
     if (waiting) window.setTimeout(refresh, 500);
   };
 
-  function refresh(): void {
-    if (panel?.isConnected) void lantern?.updateStatus().then(render).catch(() => {});
-  }
+  const refresh = (): void => {
+    if (panel.isConnected) void updateStatus().then(render).catch(() => {});
+  };
   button.onclick = () => {
     button.disabled = true;
-    void lantern.updateAction().then(render).catch(() => {
+    void updateAction().then(render).catch(() => {
       button.disabled = false;
       message.textContent = "The update service is unavailable.";
     });
@@ -466,7 +466,7 @@ function wireUpdates(target: HTMLElement): void {
 
 function aboutSection(): string {
   const body =
-    row("Player", `<span class="settings-row-sub">mpv · Windows</span>`) +
+    row("Player", `<span class="settings-row-sub">${globalThis.lantern?.platform === "android" ? "Media3 · Android" : "mpv · Windows"}</span>`) +
     row("Upstream project", `<a class="inline-link" href="https://vortx.tv" target="_blank" rel="noopener">vortx.tv</a>`);
   return group("About", body);
 }
@@ -679,7 +679,14 @@ function moveSource(type: SourceType, dir: number): boolean {
 
 /** Download the local data as a JSON file (Backup). */
 function downloadBackup(): void {
-  const blob = new Blob([exportBackup()], { type: "application/json" });
+  const json = exportBackup();
+  if (globalThis.lantern?.saveBackup) {
+    void globalThis.lantern.saveBackup(json).then((opened) => {
+      if (!opened) window.alert("The backup could not be saved.");
+    }).catch(() => window.alert("The backup could not be saved."));
+    return;
+  }
+  const blob = new Blob([json], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -730,6 +737,7 @@ function wireSettings(target: HTMLElement): void {
       if (importBackup(String(reader.result))) location.reload();
       else flashImportError(importInput);
     };
+    reader.onerror = () => flashImportError(importInput);
     reader.readAsText(file);
   });
 }

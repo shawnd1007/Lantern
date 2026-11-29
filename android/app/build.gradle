@@ -1,0 +1,54 @@
+plugins {
+    id 'com.android.application' version '8.9.2'
+}
+
+android {
+    namespace 'org.lanternplayer.android'
+    compileSdk 35
+
+    defaultConfig {
+        applicationId 'org.lanternplayer.android'
+        minSdk 26
+        targetSdk 35
+        versionCode 2
+        versionName '0.5.0-android.2'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    sourceSets.main.assets.srcDir layout.buildDirectory.dir('generated/lanternAssets')
+}
+
+def projectRoot = rootProject.projectDir.parentFile
+def renderer = new File(projectRoot, 'webapp')
+def rendererOutput = layout.buildDirectory.dir('renderer')
+def buildRenderer = tasks.register('buildLanternRenderer', Exec) {
+    workingDir projectRoot
+    commandLine 'node', 'scripts/build-renderer.cjs',
+        '--outDir', rendererOutput.get().asFile.absolutePath, '--emptyOutDir'
+    inputs.files(new File(renderer, 'index.html'), new File(renderer, 'package.json'), new File(renderer, 'package-lock.json'),
+        new File(renderer, 'vite.config.ts'), new File(renderer, 'tsconfig.json'))
+    inputs.dir(new File(renderer, 'src'))
+    inputs.dir(new File(renderer, 'public'))
+    inputs.file(new File(projectRoot, 'scripts/build-renderer.cjs'))
+    outputs.dir(rendererOutput)
+}
+
+def packageRenderer = tasks.register('packageLanternRenderer', Sync) {
+    dependsOn buildRenderer
+    from(rendererOutput) { into 'web'; exclude '_*' }
+    from(projectRoot) { include 'LICENSE', 'THIRD-PARTY-NOTICES.md' }
+    into layout.buildDirectory.dir('generated/lanternAssets')
+}
+
+tasks.named('preBuild').configure { dependsOn packageRenderer }
+
+dependencies {
+    implementation 'androidx.webkit:webkit:1.13.0'
+    implementation 'androidx.media3:media3-exoplayer:1.6.1'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.6.1'
+    implementation 'androidx.media3:media3-ui:1.6.1'
+}

@@ -8,7 +8,9 @@ type UpdateStatus = { version: string; phase: "idle" | "uninstalled" | "checking
 
 declare global {
   var lantern: {
+    platform?: "android";
     guided?: boolean;
+    saveBackup?(json: string): Promise<boolean>;
     shouldOfferSetup?(): Promise<boolean>;
     requestAddon(url: string, timeoutMs?: number): Promise<unknown>;
     play(input: { url: string; start: number | null; title?: string; headers?: Record<string, string>;
@@ -16,8 +18,8 @@ declare global {
     stop(keepPlaybackSettings?: boolean): Promise<void>;
     status(): Promise<MpvStatus>;
     sleep(input: { option: SleepOption }): Promise<SleepStatus>;
-    updateStatus(): Promise<UpdateStatus>;
-    updateAction(): Promise<UpdateStatus>;
+    updateStatus?(): Promise<UpdateStatus>;
+    updateAction?(): Promise<UpdateStatus>;
     onSleepElapsed(callback: () => void): () => void;
     layoutVideo(rect: { left: number; top: number; right: number; bottom: number; scale: number }): Promise<boolean>;
     fullscreen(enabled: boolean): Promise<void>;

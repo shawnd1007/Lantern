@@ -1,5 +1,6 @@
 import "./styles/app.css";
 import "./styles/tv.css"; // 10-foot presentation; scoped under html.tv, inert unless the TV layer turns on
+import "./lib/androidBridge";
 
 import type { Addon } from "./lib/types";
 import { loadInstalledAddons } from "./lib/store";
