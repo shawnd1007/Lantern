@@ -49,7 +49,7 @@ test("TV reseating keeps focus inside the active Detail overlay instead of the b
   };
   globalThis.document = {
     body: {}, activeElement: null,
-    documentElement: { classList: { add() {} } },
+    documentElement: { classList: { add() {}, contains: () => false } },
     getElementById: (id) => id === "detail-host" ? detail : null,
     querySelector: (selector) => selector === ".tab.active" ? backgroundTab : null,
     addEventListener() {},

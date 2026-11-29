@@ -119,7 +119,7 @@ const addonHash = (event: Record<string, any>): string => canonicalJSONHashSync(
 const keys = (value: Record<string, any>, required: string[], optional: string[] = []): boolean =>
   required.every((key) => Object.prototype.hasOwnProperty.call(value, key)) && Object.keys(value).every((key) => required.includes(key) || optional.includes(key));
 const addonClock = (value: unknown): boolean => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= Number.MAX_SAFE_INTEGER - 1;
-const addonCounter = (value: unknown): value is string => typeof value === "string" && /^(0|[1-9][0-9]{0,19})$/.test(value) && BigInt(value) < 18446744073709551615n;
+const addonCounter = (value: unknown): value is string => typeof value === "string" && /^(0|[1-9][0-9]{0,19})$/.test(value) && BigInt(value) < BigInt("18446744073709551615");
 const addonID = (value: unknown): value is string => typeof value === "string" && /^[0-9a-f]{32}$/.test(value);
 function validateAddonURL(value: unknown): asserts value is string {
   const text = typeof value === "string" ? value : fail();
@@ -266,13 +266,13 @@ export function applyAddonEventIntent(doc: Record<string, any>, intent: AddonEve
   }
   const events = addonEvents(doc);
   if (!intent.event) {
-    let counter = events.reduce((maximum, event) => maximum > BigInt(event.counter) ? maximum : BigInt(event.counter), 0n);
+    let counter = events.reduce((maximum, event) => maximum > BigInt(event.counter) ? maximum : BigInt(event.counter), BigInt(0));
     for (const raw of Object.values(doc.nativeSync.websiteAddonReceipts ?? {})) {
       const receipt = obj(raw) ?? fail();
       if (receipt.schemaVersion !== 1 || !addonCounter(receipt.counter)) fail();
       counter = counter > BigInt(receipt.counter) ? counter : BigInt(receipt.counter);
     }
-    if (counter >= 18446744073709551614n) fail();
+    if (counter >= BigInt("18446744073709551614")) fail();
     const mutations = intent.mutations.map((mutation) => {
       const transportUrl = addonIdentity(mutation.url), prior = view.ownerAddonMembership.records?.[transportUrl]?.value;
       if (!mutation.added) {
@@ -284,7 +284,7 @@ export function applyAddonEventIntent(doc: Record<string, any>, intent: AddonEve
       const addon = { transportUrl, manifest: clone(manifest), flags: { official: prior?.flags?.official === true, protected: prior?.flags?.protected === true } };
       return { transportUrl, state: "present", addon };
     });
-    intent.event = { schemaVersion: 1, eventId: newProfileEditEventID().replace(/-/g, ""), counter: String(counter + 1n), wallTime: Date.now(),
+    intent.event = { schemaVersion: 1, eventId: newProfileEditEventID().replace(/-/g, ""), counter: String(counter + BigInt(1)), wallTime: Date.now(),
       scope: view.scope, ownerProfileId: view.ownerProfileId, profileId: profile.id, expectedBinding: clone(view.ownerAccountBinding),
       observed: clone(view.ownerAddonMembership), mutations };
     addonHash(intent.event);

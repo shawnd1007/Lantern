@@ -10,8 +10,8 @@ android {
         applicationId 'org.lanternplayer.android'
         minSdk 26
         targetSdk 35
-        versionCode 2
-        versionName '0.5.0-android.2'
+        versionCode 3
+        versionName '0.5.0-android.3'
     }
 
     compileOptions {
@@ -27,7 +27,7 @@ def renderer = new File(projectRoot, 'webapp')
 def rendererOutput = layout.buildDirectory.dir('renderer')
 def buildRenderer = tasks.register('buildLanternRenderer', Exec) {
     workingDir projectRoot
-    commandLine 'node', 'scripts/build-renderer.cjs',
+    commandLine 'node', 'scripts/build-renderer.cjs', '--mode', 'android',
         '--outDir', rendererOutput.get().asFile.absolutePath, '--emptyOutDir'
     inputs.files(new File(renderer, 'index.html'), new File(renderer, 'package.json'), new File(renderer, 'package-lock.json'),
         new File(renderer, 'vite.config.ts'), new File(renderer, 'tsconfig.json'))

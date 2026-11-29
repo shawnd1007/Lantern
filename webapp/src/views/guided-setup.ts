@@ -19,12 +19,19 @@ function setupInstructions(kind: GuidedAddon): string {
 
 function setupCard(kind: GuidedAddon, ready: boolean): string {
   const option = guidedOptions[kind];
+  const tv = document.documentElement.classList.contains("lantern-android-tv");
+  const tvInstructions = kind === "metadata"
+    ? "Choose your catalogs, save the setup, and copy the install link."
+    : "Enable your playback service and a source, then save and copy the manifest URL.";
   return `<section class="guided-card" aria-labelledby="guided-${kind}">
     <h2 id="guided-${kind}">${option.name}</h2>
-    <p>${kind === "metadata" ? "Catalogs, posters, descriptions, and episode details." : "Playback sources from one add-on connected to your debrid service."}</p>
+    ${tv ? "" : `<p>${kind === "metadata" ? "Catalogs, posters, descriptions, and episode details." :
+      "Playback sources from one add-on connected to your debrid service."}</p>`}
     ${ready ? `<p class="watched-badge" data-guided-ready="${kind}">${icon("check")}<span>Connected</span></p>` : `
-      ${setupInstructions(kind)}
-      <a class="chip" href="${option.configureUrl}" target="_blank" rel="noopener noreferrer">Open ${option.name} on ElfHosted</a>
+      ${tv ? `<div class="guided-tv-link"><img data-guided-qr="${kind}" width="106" height="106"
+        alt="QR code for ${option.name} setup" hidden /><div><strong>Open on your phone</strong>
+        <p>${tvInstructions}</p><span>${option.configureUrl}</span></div></div>` :
+        `${setupInstructions(kind)}<a class="chip" href="${option.configureUrl}" target="_blank" rel="noopener noreferrer">Open ${option.name} on ElfHosted</a>`}
       <form data-guided-form="${kind}">
         <label for="guided-${kind}-url">${option.name} install link</label>
         <div class="guided-input"><input class="search-input" id="guided-${kind}-url" type="password" inputmode="url"
@@ -37,15 +44,25 @@ function setupCard(kind: GuidedAddon, ready: boolean): string {
 
 export function renderGuidedSetup(host: HTMLElement, addons: Addon[], onInstalled: (addon: Addon) => void): void {
   const ready = steps.map((kind) => addons.some((addon) => !guidedAddonIssue(kind, addon)));
+  const tv = document.documentElement.classList.contains("lantern-android-tv");
   host.innerHTML = `<div class="guided-setup">
     <header><h1 class="page-title">Set up Lantern</h1>
-    <p>Connect two add-ons to start watching. Enter your key on ElfHosted and paste the install links here. Keep both private.</p></header>
+    <p>${tv ? "Scan both codes on your phone, then enter your install links here." :
+      "Connect two add-ons to start watching. Enter your key on ElfHosted and paste the install links here. Keep both private."}</p></header>
     <div class="guided-steps">${steps.map((kind, i) => setupCard(kind, ready[i])).join("")}</div>
     <footer class="guided-actions">
       <button type="button" class="chip" data-guided-later>Set up later</button>
       <button type="button" class="btn-primary" data-guided-finish ${ready.every(Boolean) ? "" : "disabled"}>Open Lantern</button>
     </footer>
   </div>`;
+  const codes = host.querySelectorAll<HTMLImageElement>("[data-guided-qr]");
+  if (codes.length) void import("qrcode").then(async ({ toDataURL }) => {
+    await Promise.all(Array.from(codes, async (code) => {
+      const kind = code.dataset.guidedQr as GuidedAddon;
+      code.src = await toDataURL(guidedOptions[kind].configureUrl, { width: 260, margin: 4 });
+      code.hidden = false;
+    }));
+  }).catch(() => {});
   for (const button of host.querySelectorAll<HTMLButtonElement>("[data-guided-finish], [data-guided-later]")) {
     button.onclick = () => {
       dismissGuidedSetup();

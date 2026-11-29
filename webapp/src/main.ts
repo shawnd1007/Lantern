@@ -1,3 +1,4 @@
+import "./lib/androidCompat";
 import "./styles/app.css";
 import "./styles/tv.css"; // 10-foot presentation; scoped under html.tv, inert unless the TV layer turns on
 import "./lib/androidBridge";
@@ -398,7 +399,7 @@ async function start(): Promise<void> {
   app.innerHTML = APP_SHELL;
   wireGlobalClicks();
   initCardMenu(); // right-click / long-press context menu on poster cards
-  initTvPlatform(); // D-pad + OK + BACK remote input on webOS/Tizen; no-op in the browser
+  initTvPlatform(); // Remote input on Android TV, webOS and Tizen.
 
   // Install receiving listeners before the first async load so a fast account GET cannot be missed.
   window.addEventListener("vortx:addons-changed", () => void reloadAddonsAndRender(true));

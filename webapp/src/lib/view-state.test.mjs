@@ -14,7 +14,9 @@ const values = new Map();
 globalThis.localStorage = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, String(value)), removeItem: (key) => values.delete(key) };
 const nodes = new Map(), intervals = new Map(), timeouts = new Map(); let timer = 0;
 const node = () => ({ innerHTML: "", hidden: false, classList: { add() {}, remove() {} }, addEventListener() {}, closest: () => ({ classList: { add() {} } }) });
-globalThis.document = { hidden: false, getElementById: (id) => nodes.get(id) ?? null, documentElement: { dataset: {}, style: { setProperty() {}, removeProperty() {} } } };
+globalThis.document = { hidden: false, getElementById: (id) => nodes.get(id) ?? null, documentElement: {
+  dataset: {}, classList: { contains: () => false }, style: { setProperty() {}, removeProperty() {} },
+} };
 globalThis.window = new EventTarget();
 Object.assign(window, { matchMedia: () => ({ matches: false }), setInterval: (fn) => { const id = ++timer; intervals.set(id, fn); return id; }, clearInterval: (id) => intervals.delete(id), setTimeout: (fn) => { const id = ++timer; timeouts.set(id, fn); return id; }, clearTimeout: (id) => timeouts.delete(id) });
 const look = { accentID: "vortx", background: "warm", textScale: 1, audioLang: "", subtitleLang: "", subtitlesMode: "always" };

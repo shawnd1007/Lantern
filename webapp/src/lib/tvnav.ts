@@ -1,4 +1,4 @@
-// 10-foot remote-input layer for the LG webOS + Samsung Tizen TV packages. This is ADDITIVE and inert
+// 10-foot remote-input layer for Android TV, LG webOS and Samsung Tizen. This is additive and inert
 // on the browser build: initTvPlatform() no-ops unless isTvPlatform() is true (a webOS/Tizen user agent,
 // the tizen/webOS globals, or an explicit `?tv=1` / localStorage override for desktop testing). So
 // web.vortx.tv behaves exactly as before; only a real TV (or a forced test session) turns this on.
@@ -38,10 +38,15 @@ interface TvGlobals {
 
 let active = false;
 
+function isAndroidTv(): boolean {
+  return document.documentElement.classList.contains("lantern-android-tv");
+}
+
 /** Whether we are running as a TV app (or a forced test session). Kept liberal on purpose: a false
  *  positive only means the TV focus layer turns on, which degrades gracefully with a mouse anyway. */
 export function isTvPlatform(): boolean {
   try {
+    if (isAndroidTv()) return true;
     const ua = navigator.userAgent || "";
     if (/web0s|webos|tizen|smart-?tv|netcast|nettv|hbbtv/i.test(ua)) return true;
     const w = window as unknown as TvGlobals;
@@ -71,6 +76,12 @@ function isTextInput(node: EventTarget | null): boolean {
  *  just the overlay (so the D-pad can't wander onto the surface behind it). Otherwise the persistent
  *  shell: brand, main content, and the tabbar. */
 function scopeRoots(): HTMLElement[] {
+  if (isAndroidTv()) {
+    const dialog = el("lantern-tv-link-dialog") ?? document.querySelector<HTMLElement>(".ctx-menu");
+    if (dialog) return [dialog];
+    const player = document.querySelector<HTMLElement>("#player:not(.hidden)");
+    if (player) return [player];
+  }
   if (isPlayerOpen()) return [];
   const detail = el("detail-host");
   if (detail && detail.classList.contains("active")) return [detail];
@@ -84,12 +95,12 @@ function scopeRoots(): HTMLElement[] {
   return roots;
 }
 
-const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 /** Is `node` laid out and not hidden? Rect-based so it also works for the position:fixed tabbar/brandbar
  *  (which have no offsetParent). Off-screen-but-scrollable rail cards intentionally still count. */
 function isDisplayed(node: HTMLElement): boolean {
-  if (node.hidden || node.closest("[hidden]")) return false;
+  if (node.hidden || node.closest("[hidden], [inert]")) return false;
   const r = node.getBoundingClientRect();
   if (r.width <= 0 || r.height <= 0) return false;
   return getComputedStyle(node).visibility !== "hidden";
@@ -137,12 +148,39 @@ function cost(a: DOMRect, b: DOMRect, dir: Dir): number {
 function focusEl(node: HTMLElement): void {
   node.focus({ preventScroll: true });
   node.scrollIntoView({ block: "nearest", inline: "nearest" });
+  if (!isAndroidTv() || !node.closest("#main, #detail-host")) return;
+  const nav = document.querySelector(".brandbar")?.getBoundingClientRect().bottom ?? 0;
+  const delta = nav - node.getBoundingClientRect().top + 12;
+  if (delta <= 0) return;
+  const detail = node.closest<HTMLElement>("#detail-host");
+  if (detail) detail.scrollTop -= delta;
+  else window.scrollBy(0, -delta);
 }
 
 /** A provisional seat is one we only land on because nothing better exists yet (the brand wordmark on the
  *  empty first-paint shell). queueReseat upgrades off it as soon as real content renders. */
 function isProvisional(node: HTMLElement | null): boolean {
-  return !!node && node.classList.contains("brand");
+  return !!node && (node.classList.contains("brand") || isAndroidTv() && !remoteMoved && node.classList.contains("tab"));
+}
+
+let remoteMoved = false;
+
+interface FocusSeat { scope: string; target: string }
+const focusSeats = new Map<string, FocusSeat>();
+
+function contextFocus(node: HTMLElement): FocusSeat | null {
+  const scope = node.closest("#detail-host") ? "detail" : node.closest("#main") ? "main" : "";
+  const key = node.id || node.getAttribute("href") || [node.dataset.action, node.dataset.id, node.dataset.page,
+    node.dataset.tier, node.dataset.base, node.dataset.streamIndex, node.dataset.streamingService].filter(Boolean).join("|");
+  return scope && key ? { scope, target: key } : null;
+}
+
+function rememberFocus(event: FocusEvent): void {
+  if (!(event.target instanceof HTMLElement)) return;
+  const seat = contextFocus(event.target);
+  if (!seat) return;
+  focusSeats.set(location.hash || "#/", seat);
+  if (focusSeats.size > 30) focusSeats.delete(focusSeats.keys().next().value!);
 }
 
 /** The element to seat focus on when nothing valid is focused. Prefers a natural 10-foot entry point -
@@ -157,6 +195,21 @@ function preferredFocus(roots: HTMLElement[]): HTMLElement | null {
     return null;
   };
   const detailActive = el("detail-host")?.classList.contains("active");
+  if (isAndroidTv()) {
+    const player = roots[0]?.id === "player";
+    if (player) return pick('[data-native-action="pause"]') ?? pick('[data-native-action="close"], [data-action="close-player"]');
+    const remembered = focusSeats.get(location.hash || "#/");
+    if (remembered) {
+      const match = focusablesIn(roots).find((node) => {
+        const seat = contextFocus(node);
+        return seat?.scope === remembered.scope && seat.target === remembered.target;
+      });
+      if (match) return match;
+    }
+    const primary = detailActive ? pick(".hero-actions .btn-primary:not(:disabled), .episode-row button:not(:disabled)") :
+      pick("[data-guided-finish]:not(:disabled)") ?? pick("[data-guided-later], #search-input, .addons-head a, .featured .btn-primary");
+    if (primary) return primary;
+  }
   if (!detailActive) {
     const entry = pick(".featured .btn-primary") ?? pick("a.poster");
     if (entry) return entry;
@@ -170,7 +223,7 @@ function preferredFocus(roots: HTMLElement[]): HTMLElement | null {
  *  Returns the currently focused element when it is still valid. */
 function ensureSeated(roots: HTMLElement[]): HTMLElement | null {
   const ae = document.activeElement as HTMLElement | null;
-  if (ae && ae !== document.body && roots.some((r) => r.contains(ae)) && isDisplayed(ae)) return ae;
+  if (ae && ae !== document.body && ae.matches(FOCUSABLE) && roots.some((r) => r.contains(ae)) && isDisplayed(ae)) return ae;
   const target = preferredFocus(roots);
   if (target) focusEl(target);
   return target;
@@ -184,10 +237,11 @@ function move(dir: Dir): void {
   if (!current) return;
   const from = current.getBoundingClientRect();
   const candidates = focusablesIn(roots);
+  const rail = isAndroidTv() && (dir === "left" || dir === "right") ? current.closest(".rail, .tabbar") : null;
   let best: HTMLElement | null = null;
   let bestCost = Infinity;
   for (const cand of candidates) {
-    if (cand === current) continue;
+    if (cand === current || rail && !rail.contains(cand)) continue;
     const c = cost(from, cand.getBoundingClientRect(), dir);
     if (c < bestCost) {
       bestCost = c;
@@ -236,8 +290,32 @@ function exitApp(): void {
 }
 
 function onKeydown(e: KeyboardEvent): void {
-  if (!active) return;
+  if (!active || e.isComposing) return;
   const editing = isTextInput(document.activeElement);
+  const androidTv = isAndroidTv();
+  if (androidTv) remoteMoved = true;
+  if (androidTv && document.querySelector("#player.lantern-playback.lantern-controls-hidden:not(.hidden)")) {
+    const action = e.key === "ArrowLeft" ? "rewind" : e.key === "ArrowRight" ? "forward" :
+      e.key === "Enter" ? "playpause" : "";
+    if (action) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      if (action === "playpause") {
+        if (e.repeat) return;
+        document.dispatchEvent(new CustomEvent("lantern-android-remote", { detail: "menu" }));
+      }
+      document.dispatchEvent(new CustomEvent("lantern-android-remote", { detail: action }));
+      return;
+    }
+  }
+  if (androidTv && e.key === "Escape" && document.querySelector(".ctx-menu, #lantern-tv-link-dialog")) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const modal = document.querySelector<HTMLButtonElement>("#lantern-tv-link-dialog button");
+    if (modal) modal.click();
+    else closeRemoteMenu();
+    return;
+  }
 
   // BACK first, on every surface (including over the player).
   if (
@@ -255,31 +333,61 @@ function onKeydown(e: KeyboardEvent): void {
   }
 
   // While the player is open it owns the arrows / OK (seek, volume, play-pause); we only kept BACK above.
-  if (isPlayerOpen()) return;
+  if (!androidTv && isPlayerOpen()) return;
+
+  const target = document.activeElement;
+  if (androidTv && target instanceof HTMLInputElement && target.type === "range" &&
+    (e.key === "ArrowLeft" || e.key === "ArrowRight")) return;
 
   switch (e.key) {
     case "ArrowUp":
     case "ArrowDown":
       e.preventDefault();
-      e.stopPropagation();
+      e.stopImmediatePropagation();
+      if (androidTv && editing && e.key === "ArrowDown" && target instanceof HTMLInputElement) {
+        const submit = target.form?.querySelector<HTMLElement>('button[type="submit"]:not([disabled])');
+        if (submit && isDisplayed(submit)) { focusEl(submit); return; }
+      }
       move(e.key === "ArrowUp" ? "up" : "down");
       return;
     case "ArrowLeft":
     case "ArrowRight":
       if (editing) return; // caret movement inside the field
       e.preventDefault();
-      e.stopPropagation();
+      e.stopImmediatePropagation();
       move(e.key === "ArrowLeft" ? "left" : "right");
       return;
     case "Enter":
-      if (editing) return; // native submit / on-screen keyboard
+      if (editing || androidTv && target instanceof HTMLSelectElement) return;
       e.preventDefault();
-      e.stopPropagation();
-      (document.activeElement as HTMLElement | null)?.click();
+      e.stopImmediatePropagation();
+      if (!e.repeat) ensureSeated(scopeRoots())?.click();
       return;
     default:
       return;
   }
+}
+
+let remoteMenuAnchor: HTMLElement | null = null;
+
+function closeRemoteMenu(): void {
+  if (remoteMenuAnchor?.isConnected) focusEl(remoteMenuAnchor);
+  remoteMenuAnchor = null;
+  document.body.click();
+}
+
+function onAndroidRemote(event: Event): void {
+  const action = (event as CustomEvent<string>).detail;
+  if (isPlayerOpen()) return;
+  if (action !== "menu") return;
+  if (document.querySelector(".ctx-menu")) { closeRemoteMenu(); return; }
+  const poster = document.activeElement?.closest<HTMLElement>(".poster");
+  if (!poster) return;
+  const bounds = poster.getBoundingClientRect();
+  poster.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: bounds.left, clientY: bounds.top }));
+  remoteMenuAnchor = poster;
+  const first = document.querySelector<HTMLElement>(".ctx-menu button");
+  if (first) first.focus({ preventScroll: true });
 }
 
 /** Re-seat focus after a surface re-render tore the focused node out of the DOM. Debounced to a frame so
@@ -293,7 +401,8 @@ function queueReseat(): void {
     const roots = scopeRoots();
     if (!roots.length) return; // player owns focus
     const ae = document.activeElement as HTMLElement | null;
-    const valid = ae && ae !== document.body && ae.isConnected && roots.some((r) => r.contains(ae)) && isDisplayed(ae);
+    const valid = ae && ae !== document.body && ae.isConnected && ae.matches(FOCUSABLE) &&
+      roots.some((r) => r.contains(ae)) && isDisplayed(ae);
     // Keep a user-chosen focus, but upgrade off a provisional brand seat once real content has rendered.
     if (valid && !isProvisional(ae)) return;
     const target = preferredFocus(roots);
@@ -313,9 +422,18 @@ export function initTvPlatform(): void {
 
   // Re-seat focus when a surface repaints (route change) or the Detail overlay opens/closes.
   const observed = [el("main"), el("detail-host")].filter((n): n is HTMLElement => !!n);
+  if (isAndroidTv()) {
+    const player = el("player");
+    if (player) observed.push(player);
+    document.addEventListener("focusin", rememberFocus);
+    document.addEventListener("lantern-android-remote", onAndroidRemote);
+  }
   const mo = new MutationObserver(queueReseat);
-  for (const node of observed) mo.observe(node, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
-  window.addEventListener("hashchange", queueReseat);
+  for (const node of observed) mo.observe(node, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "disabled", "hidden"] });
+  window.addEventListener("hashchange", () => {
+    if (isAndroidTv()) remoteMoved = false;
+    queueReseat();
+  });
 
   // Seat an initial focus once the shell has painted.
   queueReseat();

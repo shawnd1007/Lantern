@@ -5,11 +5,11 @@ import { defineConfig } from "vite";
 // dependency. hls.js is dynamically imported in src/lib/player.ts, so the bundler already emits it as
 // its own lazily-loaded chunk - the Board and Detail surfaces never pay for the player library until
 // the user actually plays something. No manual chunking needed.
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   build: {
-    target: "es2021",
+    target: mode === "android" ? "chrome66" : "es2021",
     outDir: "dist",
     emptyOutDir: true,
     sourcemap: false,
   },
-});
+}));

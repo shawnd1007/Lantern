@@ -1,11 +1,15 @@
 package org.lanternplayer.android;
 
 import android.app.Activity;
+import android.media.MediaMetadata;
+import android.media.session.MediaSession;
+import android.media.session.PlaybackState;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
 import android.view.Gravity;
 import android.view.View;
+import android.view.ViewGroup;
 import android.view.WindowManager;
 import android.widget.FrameLayout;
 import androidx.media3.common.AudioAttributes;
@@ -49,6 +53,7 @@ final class MediaPlayback {
                     "payment_required|store_limit_exceeded|unavailable_for_legal_reasons)\\.mp4$", Pattern.CASE_INSENSITIVE);
     private final Activity activity;
     private final PlayerView surface;
+    private final MediaSession tvSession;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable sleepElapsed;
     private final Runnable sleepTask = this::finishForSleep;
@@ -62,13 +67,28 @@ final class MediaPlayback {
     private String sleepOption = "off";
     private long sleepDeadline;
 
-    MediaPlayback(Activity activity, FrameLayout root, Runnable videoTap, Runnable sleepElapsed) {
+    MediaPlayback(Activity activity, FrameLayout root, boolean television, Consumer<String> remote,
+                  Runnable videoTap, Runnable sleepElapsed) {
         this.activity = activity;
         this.sleepElapsed = sleepElapsed;
         surface = (PlayerView) activity.getLayoutInflater().inflate(R.layout.lantern_video, root, false);
         surface.setVisibility(View.INVISIBLE);
         surface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         surface.setOnClickListener(view -> videoTap.run());
+        if (television) {
+            // Keep the remote on the browser's player controls while the video view is visible.
+            surface.setFocusable(false);
+            surface.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
+            tvSession = new MediaSession(activity, "LanternPlayer");
+            tvSession.setCallback(new MediaSession.Callback() {
+                @Override public void onPlay() { remote.accept("play"); }
+                @Override public void onPause() { remote.accept("pause"); }
+                @Override public void onRewind() { remote.accept("rewind"); }
+                @Override public void onFastForward() { remote.accept("forward"); }
+            });
+        } else {
+            tvSession = null;
+        }
         root.addView(surface, paramsFor(0, 0, 1, 1));
     }
 
@@ -95,6 +115,11 @@ final class MediaPlayback {
             setSubtitleScale(input.optDouble("subtitleScale", 1));
             startResult = result;
             ExoPlayer session = player;
+            if (tvSession != null) {
+                tvSession.setMetadata(new MediaMetadata.Builder()
+                        .putString(MediaMetadata.METADATA_KEY_TITLE, input.optString("title"))
+                        .build());
+            }
             boolean live = input.optBoolean("live");
             boolean longForm = input.optBoolean("longForm");
             player.addAnalyticsListener(new AnalyticsListener() {
@@ -119,10 +144,21 @@ final class MediaPlayback {
                         settleStart(true);
                     }
                     if (state == Player.STATE_ENDED && live) { failed(); return; }
+                    refreshTvSession();
                     if (state == Player.STATE_ENDED && "end".equals(sleepOption)) {
                         // Give the renderer's status poll time to save the final position.
                         main.postDelayed(sleepTask, 800);
                     }
+                }
+
+                @Override
+                public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
+                    if (player == session) refreshTvSession();
+                }
+
+                @Override
+                public void onPositionDiscontinuity(Player.PositionInfo oldPosition, Player.PositionInfo newPosition, int reason) {
+                    if (player == session) refreshTvSession();
                 }
 
                 @Override
@@ -362,7 +398,33 @@ final class MediaPlayback {
         failed = true;
         surface.setVisibility(View.INVISIBLE);
         activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        refreshTvSession();
         settleStart(false);
+    }
+
+    private void refreshTvSession() {
+        if (tvSession == null) return;
+        ExoPlayer current = player;
+        if (current == null || failed || current.getPlaybackState() == Player.STATE_IDLE
+                || current.getPlaybackState() == Player.STATE_ENDED) {
+            tvSession.setActive(false);
+            activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            return;
+        }
+        boolean playing = current.getPlayWhenReady();
+        int state = !playing ? PlaybackState.STATE_PAUSED
+                : current.getPlaybackState() == Player.STATE_BUFFERING ? PlaybackState.STATE_BUFFERING
+                : PlaybackState.STATE_PLAYING;
+        long actions = PlaybackState.ACTION_PLAY | PlaybackState.ACTION_PAUSE | PlaybackState.ACTION_PLAY_PAUSE;
+        if (current.isCurrentMediaItemSeekable()) {
+            actions |= PlaybackState.ACTION_REWIND | PlaybackState.ACTION_FAST_FORWARD;
+        }
+        tvSession.setPlaybackState(new PlaybackState.Builder().setActions(actions)
+                .setState(state, current.getCurrentPosition(), state == PlaybackState.STATE_PLAYING ? 1 : 0)
+                .build());
+        tvSession.setActive(true);
+        if (playing) activity.getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        else activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
     }
 
     @SuppressWarnings("deprecation")
@@ -388,6 +450,7 @@ final class MediaPlayback {
         failed = false;
         surface.setVisibility(View.INVISIBLE);
         activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        refreshTvSession();
         if (!keepSettings) {
             fullscreen(false);
             main.removeCallbacks(sleepTask);
@@ -398,6 +461,7 @@ final class MediaPlayback {
 
     void release() {
         stop(false);
+        if (tvSession != null) tvSession.release();
         main.removeCallbacksAndMessages(null);
     }
 }

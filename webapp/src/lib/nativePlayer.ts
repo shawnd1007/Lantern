@@ -49,6 +49,7 @@ let unlisten: (() => void) | null = null;
 let unlistenSleep: (() => void) | null = null;
 let statusTimer: ReturnType<typeof setInterval> | null = null;
 let keyHandler: ((event: KeyboardEvent) => void) | null = null;
+let remoteHandler: ((event: Event) => void) | null = null;
 
 function render(host: HTMLElement, title: string): void {
   host.innerHTML = `
@@ -76,6 +77,8 @@ function teardown(): void {
   statusTimer = null;
   if (keyHandler) document.removeEventListener("keydown", keyHandler, true);
   keyHandler = null;
+  if (remoteHandler) document.removeEventListener("lantern-android-remote", remoteHandler);
+  remoteHandler = null;
   windowsPlayer?.dispose();
   windowsPlayer = null;
   paused = false;
@@ -109,8 +112,8 @@ export async function closeNative(): Promise<void> {
   closed?.();
 }
 
-async function togglePause(host: HTMLElement): Promise<void> {
-  paused = !paused;
+async function togglePause(host: HTMLElement, target = !paused): Promise<void> {
+  paused = target;
   await setNativePaused(paused);
   const button = host.querySelector<HTMLButtonElement>('[data-native-action="pause"]');
   if (windowsPlayer) {
@@ -149,6 +152,22 @@ function wireControls(host: HTMLElement, mine: number, skip: number, nextSource:
     event.stopImmediatePropagation();
   };
   document.addEventListener("keydown", keyHandler, true);
+  if (document.documentElement.classList.contains("lantern-android-tv")) {
+    remoteHandler = (event) => {
+      if (mine !== session) return;
+      switch ((event as CustomEvent<string>).detail) {
+        case "menu": windowsPlayer?.showControlsForRemote(); break;
+        case "playpause": void togglePause(host); break;
+        case "play": void togglePause(host, false); break;
+        case "pause": void togglePause(host, true); break;
+        case "rewind":
+        case "previous": void seekNative(-skip); break;
+        case "forward": void seekNative(skip); break;
+        case "next": nextSource(); break;
+      }
+    };
+    document.addEventListener("lantern-android-remote", remoteHandler);
+  }
 }
 
 /** Start with the selected stream. Keep separately authenticated variants of the same URL. */

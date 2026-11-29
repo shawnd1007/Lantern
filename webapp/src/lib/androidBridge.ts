@@ -2,21 +2,51 @@ import type { MpvStatus, NativeProgress } from "./desktop";
 
 interface AndroidPort {
   postMessage(message: string): void;
-  onmessage: ((event: MessageEvent<string>) => void) | null;
+  onmessage: ((event: Pick<MessageEvent<string>, "data">) => void) | null;
 }
 
 type AndroidWindow = Window & {
   lanternAndroidNative?: AndroidPort;
-  lanternAndroidBack?: () => boolean;
+  lanternAndroidTvNative?: AndroidPort;
+  lanternAndroidBack?: () => boolean | "exit";
+  lanternAndroidRemote?: (action: string) => void;
   lanternAndroidVideoTap?: () => void;
   lanternAndroidSleepElapsed?: () => void;
 };
 
 const host = window as AndroidWindow;
-if (host.lanternAndroidNative) install(host, host.lanternAndroidNative);
+const tvPort = host.lanternAndroidTvNative ?? tvLegacyPort(host);
+const port = tvPort ?? host.lanternAndroidNative;
+if (port) install(host, port, !!tvPort);
 
-function install(host: AndroidWindow, port: AndroidPort): void {
+function tvLegacyPort(host: AndroidWindow): AndroidPort | undefined {
+  if (location.origin !== "https://appassets.androidplatform.net" ||
+    new URLSearchParams(location.search).get("lantern-tv-port") !== "1") return;
+  let channel: MessagePort | undefined;
+  const queued: string[] = [];
+  const bridge: AndroidPort = {
+    onmessage: null,
+    postMessage(message) {
+      if (channel) channel.postMessage(message);
+      else queued.push(message);
+    },
+  };
+  function connect(event: MessageEvent): void {
+    if (!event.isTrusted || event.data !== "LanternAndroidTvPort" || event.ports.length !== 1) return;
+    if (event.origin && event.origin !== "null" && event.origin !== location.origin) return;
+    host.removeEventListener("message", connect);
+    channel = event.ports[0];
+    channel.onmessage = (reply) => bridge.onmessage?.(reply);
+    channel.start();
+    for (const message of queued.splice(0)) channel.postMessage(message);
+  }
+  host.addEventListener("message", connect);
+  return bridge;
+}
+
+function install(host: AndroidWindow, port: AndroidPort, tv: boolean): void {
   document.documentElement.classList.add("lantern-android");
+  if (tv) document.documentElement.classList.add("lantern-android-tv");
   let requestId = 0;
   let progressAt = 0;
   let reportedEnd = false;
@@ -89,9 +119,22 @@ function install(host: AndroidWindow, port: AndroidPort): void {
   };
 
   host.lanternAndroidBack = () => {
+    const dismiss = document.querySelector<HTMLButtonElement>("#lantern-tv-link-dialog button");
+    if (dismiss) { dismiss.click(); return true; }
+    if (tv && !document.querySelector("#player:not(.hidden)")) {
+      if (document.querySelector(".ctx-menu")) {
+        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        return true;
+      }
+      if (document.querySelector("#detail-host.active") && history.length > 1) return false;
+      if (location.hash === "" || location.hash === "#/") return "exit";
+    }
     if (!document.querySelector("#player:not(.hidden), #detail-host.active")) return false;
     document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     return true;
+  };
+  if (tv) host.lanternAndroidRemote = (action) => {
+    document.dispatchEvent(new CustomEvent("lantern-android-remote", { detail: action }));
   };
   host.lanternAndroidVideoTap = () => document.querySelector("[data-native-video]")?.dispatchEvent(
     new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch" }),
@@ -100,8 +143,26 @@ function install(host: AndroidWindow, port: AndroidPort): void {
 
   document.addEventListener("click", (event) => {
     const link = (event.target as Element | null)?.closest<HTMLAnchorElement>("a[target=_blank][href]");
-    if (!event.isTrusted || !link || !/^https?:\/\//.test(link.href)) return;
+    if ((!event.isTrusted && !tv) || !link || !/^https?:\/\//.test(link.href)) return;
     event.preventDefault();
-    void request("openExternal", link.href).catch(() => undefined);
+    if (tv) showTvLink(link);
+    else void request("openExternal", link.href).catch(() => undefined);
   }, true);
+}
+
+function showTvLink(link: HTMLAnchorElement): void {
+  if (document.getElementById("lantern-tv-link-dialog")) return;
+  const dialog = document.createElement("section");
+  dialog.id = "lantern-tv-link-dialog";
+  dialog.setAttribute("role", "dialog");
+  dialog.setAttribute("aria-modal", "true");
+  dialog.setAttribute("aria-labelledby", "lantern-tv-link-title");
+  dialog.innerHTML = `<div class="surface-card"><h2 id="lantern-tv-link-title">Open on your phone</h2>
+    <p></p><button type="button" class="btn-primary">Done</button></div>`;
+  const host = new URL(link.href).hostname;
+  dialog.querySelector("p")!.textContent = `Open ${host} on your phone to continue.`;
+  const done = dialog.querySelector("button")!;
+  done.onclick = () => { dialog.remove(); link.focus({ preventScroll: true }); };
+  document.body.append(dialog);
+  done.focus({ preventScroll: true });
 }

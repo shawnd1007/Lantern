@@ -2,11 +2,17 @@
 
 Lantern Player is an open-source media player for Stremio add-ons. It brings VortX's catalog browsing and ranked Watch experience to Windows with mpv and Android with Media3.
 
-## Install on Android phones
+## Install on Android phones and TVs
 
-Lantern Player for Android requires Android 8.0 or later and an up-to-date Android System WebView. Get the signed APK from [the Android preview release](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.5.0-preview.2), open it from Downloads, and allow installation when Android prompts you.
+Lantern Player for Android requires Android 8.0 or later and an up-to-date Android WebView. Open the signed APK from Downloads and allow installation when Android prompts you. The same APK includes a remote-friendly layout for Android TV, including NVIDIA Shield TV and compatible Android-based Fire TV devices. The TV edition starts with version `0.5.0-android.3`.
 
 The Android preview opens with guided setup for AIOMetadata and AIOStreams. You can connect your own add-ons or select **Set up later** to browse public Cinemeta and Streaming Services catalogs. Paste a Stremio manifest link under **Add-ons** or import a Lantern backup under **Settings → Backup & Restore** at any time.
+
+On a TV, open **Lantern Player** from your apps after sideloading. Use the directional pad to browse and the center button to select. In guided setup, scan the QR codes with your phone to open the public configuration pages. Use the TV keyboard or a paired keyboard to enter the resulting manifest links.
+
+For Fire TV, check the operating system and Android level for your exact model in [Amazon’s device list](https://developer.amazon.com/docs/fire-tv/identify-amazon-fire-tv-devices.html). Choose an Android-based Fire TV with Fire OS 7 or later. Vega OS devices use a separate app format.
+
+To sideload with ADB, connect to the TV and run `adb install -r Lantern-Player-0.5.0-android.3.apk`. TV verification covers Android TV 9, 11, and 16 emulators. [Amazon’s ADB installation guide](https://developer.amazon.com/docs/fire-tv/installing-and-running-your-app.html)
 
 ### Build the Android APK
 

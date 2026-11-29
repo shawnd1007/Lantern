@@ -4,6 +4,7 @@ import { getSettings, SUB_MIN, SUB_MAX, updateSettings } from "./settings";
 import type { MpvStatus } from "./desktop";
 
 const FULLSCREEN_CONTROLS_IDLE_MS = 3000;
+const TV_CONTROLS_IDLE_MS = 5000;
 
 function time(seconds: number): string {
   const whole = Math.max(0, Math.floor(seconds));
@@ -28,6 +29,7 @@ export class WindowsPlayback {
   private readonly subtitleSize: HTMLInputElement;
   private readonly sleepRemaining: HTMLElement;
   private readonly observer: ResizeObserver;
+  private readonly tv = document.documentElement.classList.contains("lantern-android-tv");
   private dpi: MediaQueryList | null = null;
   private trackList = "";
   private fullscreen = false;
@@ -87,16 +89,22 @@ export class WindowsPlayback {
     window.addEventListener("resize", this.layout);
     host.addEventListener("pointermove", this.revealControls);
     host.addEventListener("pointerdown", this.revealControls);
-    window.addEventListener("keydown", this.revealControls, true);
+    window.addEventListener("keydown", this.revealFromKey, true);
     this.watchDpi();
   }
 
   private watchDpi = () => {
-    this.dpi?.removeEventListener("change", this.watchDpi);
+    this.unwatchDpi();
     this.dpi = window.matchMedia("(resolution: " + window.devicePixelRatio + "dppx)");
-    this.dpi.addEventListener("change", this.watchDpi);
+    if (this.dpi.addEventListener) this.dpi.addEventListener("change", this.watchDpi);
+    else this.dpi.addListener(this.watchDpi);
     void this.layout();
   };
+
+  private unwatchDpi(): void {
+    if (this.dpi?.removeEventListener) this.dpi.removeEventListener("change", this.watchDpi);
+    else this.dpi?.removeListener(this.watchDpi);
+  }
 
   layout = () => {
     const { left, top, right, bottom } = this.video.getBoundingClientRect();
@@ -108,14 +116,20 @@ export class WindowsPlayback {
     this.host.classList.remove("lantern-controls-hidden");
     this.host.removeEventListener("pointermove", this.revealControls);
     this.host.removeEventListener("pointerdown", this.revealControls);
-    window.removeEventListener("keydown", this.revealControls, true);
+    window.removeEventListener("keydown", this.revealFromKey, true);
     this.observer.disconnect();
     window.removeEventListener("resize", this.layout);
-    this.dpi?.removeEventListener("change", this.watchDpi);
+    this.unwatchDpi();
   }
 
   toggleFullscreen(): void {
     if (this.playing) this.setFullscreen(!this.fullscreen);
+  }
+
+  showControlsForRemote(): void {
+    const hidden = this.host.classList.contains("lantern-controls-hidden");
+    this.revealControls();
+    if (hidden && !this.pauseButton.disabled) this.pauseButton.focus({ preventScroll: true });
   }
 
   leaveFullscreen(): boolean {
@@ -141,12 +155,20 @@ export class WindowsPlayback {
   private revealControls = () => {
     clearTimeout(this.hideTimer);
     this.host.classList.remove("lantern-controls-hidden");
-    if (this.fullscreen && this.playing) this.hideTimer = setTimeout(this.hideControls, FULLSCREEN_CONTROLS_IDLE_MS);
+    if (this.fullscreen && this.playing) this.hideTimer = setTimeout(this.hideControls, this.tv ? TV_CONTROLS_IDLE_MS : FULLSCREEN_CONTROLS_IDLE_MS);
+  };
+
+  private revealFromKey = (event: KeyboardEvent) => {
+    if (this.tv && this.host.classList.contains("lantern-controls-hidden") &&
+      ["ArrowLeft", "ArrowRight", "Enter"].includes(event.key)) return;
+    this.revealControls();
   };
 
   private hideControls = () => {
-    if (this.dragging || this.host.querySelector("button:focus-visible, input:focus-visible, select:focus-visible, input:active, select:open")) {
-      this.hideTimer = setTimeout(this.hideControls, FULLSCREEN_CONTROLS_IDLE_MS);
+    const interactive = this.tv ? "select:focus, input:focus" : "button:focus-visible, input:focus-visible, select:focus-visible, input:active";
+    const selectOpen = !this.tv && CSS.supports("selector(select:open)") && this.host.querySelector("select:open");
+    if (this.dragging || selectOpen || this.host.querySelector(interactive)) {
+      this.hideTimer = setTimeout(this.hideControls, this.tv ? TV_CONTROLS_IDLE_MS : FULLSCREEN_CONTROLS_IDLE_MS);
       return;
     }
     this.host.classList.add("lantern-controls-hidden");
@@ -201,7 +223,8 @@ export class WindowsPlayback {
         choices.push(new Option(track.title || track.lang || "Track " + track.id, String(track.id)));
       }
       if (!choices.length) choices.push(new Option("—", ""));
-      select.replaceChildren(...choices);
+      select.length = 0;
+      for (const choice of choices) select.add(choice);
       const selected = available.find((track) => track.selected);
       if (selected) select.value = String(selected.id);
       select.disabled = !available.length;
@@ -224,6 +247,7 @@ export class WindowsPlayback {
 
   updatePause(paused: boolean): void {
     const label = paused ? "Play" : "Pause";
+    if (this.pauseButton.getAttribute("aria-label") === label && this.pauseButton.title) return;
     this.pauseButton.innerHTML = icon(paused ? "play" : "pause");
     this.pauseButton.setAttribute("aria-label", label);
     this.pauseButton.title = label + " (Space)";

@@ -297,13 +297,16 @@ function startHeroTimer(): void {
       disposeFeatured();
       return;
     }
+    if (document.documentElement.classList.contains("lantern-android-tv") && host.contains(document.activeElement)) return;
     heroIndex = (heroIndex + 1) % heroPool.length;
     const item = heroPool[heroIndex];
     host.classList.add("is-swapping");
     heroFadeTimer = window.setTimeout(() => {
       if (generation !== heroGeneration || document.getElementById("featured") !== host) return;
       heroFadeTimer = undefined;
-      host.innerHTML = featuredHero(item);
+      if (!document.documentElement.classList.contains("lantern-android-tv") || !host.contains(document.activeElement)) {
+        host.innerHTML = featuredHero(item);
+      }
       host.classList.remove("is-swapping");
     }, HERO_FADE_MS);
   }, HERO_ROTATE_MS);

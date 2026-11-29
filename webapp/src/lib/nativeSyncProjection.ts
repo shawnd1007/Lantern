@@ -74,10 +74,11 @@ export function isNativeAddonManifest(value: unknown): boolean {
 }
 
 function sourceKey(value: unknown): [number, bigint, string, string] {
-  if (value === undefined) return [1, 0n, "", ""]; // Native edits win a causal-clock tie.
+  // Keep BigInt arithmetic inside the sync path so older local-only TV WebViews can parse this module.
+  if (value === undefined) return [1, BigInt(0), "", ""]; // Native edits win a causal-clock tie.
   const source = object(value) ?? error();
   if (source.schemaVersion !== 1 || typeof source.counter !== "string" || !/^(0|[1-9][0-9]{0,19})$/.test(source.counter)
-    || BigInt(source.counter) >= 18446744073709551615n || typeof source.eventId !== "string" || !/^[0-9a-f]{32}$/.test(source.eventId)
+    || BigInt(source.counter) >= BigInt("18446744073709551615") || typeof source.eventId !== "string" || !/^[0-9a-f]{32}$/.test(source.eventId)
     || typeof source.fingerprint !== "string" || !/^[0-9a-f]{64}$/.test(source.fingerprint)) error();
   clock(source.observedClock);
   return [0, BigInt(source.counter), source.eventId, source.fingerprint];
