@@ -29,7 +29,7 @@ interface NativeItem {
 
 export interface NativePlayOptions {
   item?: NativeItem;
-  onNextEpisode?: () => void;
+  onNextEpisode?: (canContinue?: () => boolean) => void | Promise<void>;
   onClose?: () => void;
   subtitles?: Promise<SubtitleTrack[]>;
   fallbacks?: Stream[];
@@ -268,8 +268,18 @@ export async function playNative(stream: Stream, title: string, options: NativeP
         rememberPlayback(last, true);
         recordProgress(item, last.durationMs / 1000, last.durationMs / 1000, admitted);
       }
+      if (desktop && status.reason === "eof" && options.onNextEpisode) {
+        // Keep this session listening for sleep or Back while the next episode resolves its sources.
+        setStatus(host, "Loading next episode…");
+        try {
+          await options.onNextEpisode(() => mine === session);
+        } finally {
+          if (mine === session) await closeNative();
+        }
+        return;
+      }
       await closeNative();
-      if (finished && mine + 1 === session) options.onNextEpisode?.();
+      if (!desktop && finished && mine + 1 === session) await options.onNextEpisode?.();
     } catch {
       // Poll again if a status response was interrupted.
     } finally {
@@ -278,6 +288,9 @@ export async function playNative(stream: Stream, title: string, options: NativeP
   }
 
   wireControls(host, mine, skip, () => { if (playing && index + 1 < sources.length) void advance(); });
+  unlistenSleep = globalThis.lantern?.onSleepElapsed(() => {
+    if (mine === session) void closeNative();
+  }) ?? null;
   setStatus(host, "Preparing playback…");
   const laidOut = windowsPlayer ? await windowsPlayer.layout() : true;
   if (mine !== session) return;
@@ -297,9 +310,6 @@ export async function playNative(stream: Stream, title: string, options: NativeP
     return;
   }
   unlisten = stopListening;
-  unlistenSleep = globalThis.lantern?.onSleepElapsed(() => {
-    if (mine === session) void closeNative();
-  }) ?? null;
   statusTimer = setInterval(refreshStatus, desktop ? 350 : STATUS_POLL_MS);
   await advance();
 }

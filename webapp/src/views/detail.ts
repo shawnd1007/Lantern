@@ -815,14 +815,14 @@ function closeTrailer(): void {
 /** Play a stream, trying the chosen source before the remaining ranked alternatives. `stream` is the user's chosen source; the rest of
  *  the ranked pool becomes the ordered fallback chain the player auto-advances through on a decode /
  *  silent-audio failure (D6), with browser-decodable audio preferred. */
-async function playStream(stream: Stream): Promise<void> {
+async function playStream(stream: Stream, continuingNative = false): Promise<void> {
   const episode = state?.openEpisode ?? undefined;
   const title = episode
     ? `${state?.meta?.name ?? ""} · S${episode.season ?? 0}E${episode.episode ?? 0}`
     : state?.meta?.name ?? "Lantern Player";
   if (globalThis.lantern ? !!stream.url && /^https?:\/\//i.test(stream.url) : isDesktop() && isTorrent(stream)) {
     // One player at a time: the native session takes over the host from a running in-page player.
-    if (isPlayerOpen()) closePlayer();
+    if (!continuingNative && isPlayerOpen()) closePlayer();
     const native = episode ? nextEpisode(episode) : null;
     const detail = state;
     const nativeMeta = detail?.meta;
@@ -847,7 +847,7 @@ async function playStream(stream: Stream): Promise<void> {
             episode: episode ? `S${episode.season ?? 0}E${episode.episode ?? 0} · ${episode.title || episode.name || `Episode ${episode.episode ?? 0}`}` : undefined,
           }
         : undefined,
-      onNextEpisode: native ? () => void playEpisodeById(native.id) : undefined,
+      onNextEpisode: native ? (canContinue) => playEpisodeById(native.id, canContinue) : undefined,
       onClose: () => { if (state === detail) render(); },
       subtitles: globalThis.lantern && nativeMeta
         ? fetchSubtitles(addons, nativeMeta.type, episode?.id ?? nativeMeta.id)
@@ -916,7 +916,7 @@ function nextEpisode(current: Video): Video | null {
 
 /** Open an episode by id and immediately play its best source (used by the player's Next Episode action).
  *  Mirrors openEpisode's state setup, then auto-picks like the Watch button so playback is continuous. */
-async function playEpisodeById(videoId: string): Promise<void> {
+async function playEpisodeById(videoId: string, canContinue?: () => boolean): Promise<void> {
   if (!state?.meta) return;
   const episode = state.meta.videos?.find((v) => v.id === videoId);
   if (!episode) return;
@@ -927,8 +927,9 @@ async function playEpisodeById(videoId: string): Promise<void> {
   state.pickerTier = null;
   render();
   if (!await loadStreams(state.type, episode.id)) return;
+  if (canContinue && !canContinue()) return;
   const top = pickPreferred(rankedFiltered(), getSettings().preferredQuality);
-  if (top) await playStream(top);
+  if (top) await playStream(top, canContinue !== undefined);
 }
 
 async function playBest(): Promise<boolean> {

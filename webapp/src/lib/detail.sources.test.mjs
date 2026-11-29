@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { existsSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { SleepTimer } from "../../../desktop/sleep-timer.cjs";
 
 // Real detail rendering/actions/ranking/paging; only transport, storage and the video sink are fixtures.
 const mocks = {
@@ -11,9 +12,9 @@ const mocks = {
     export const fetchSimilar=async()=>[]; export const fetchSubtitles=async()=>[];`,
   "../lib/player": `export const play=async(url,title,options)=>{globalThis.detailFixture.played.push({url,title,options});};
     export const currentPlayToken=()=>1; export const setSkipSegments=()=>{};
-    export const close=()=>{}; export const isPlayerOpen=()=>false;`,
+    export const close=()=>globalThis.detailFixture.closePlayer?.();
+    export const isPlayerOpen=()=>globalThis.detailFixture.playerOpen?.() ?? false;`,
   "../lib/desktop": `export const isDesktop=()=>false; export const nativePlaybackOwned=()=>false;`,
-  "../lib/nativePlayer": `export const playNative=async()=>{}; export const releaseNative=()=>{};`,
   "../lib/store": `export const cwPosition=()=>0; export const cwProgress=()=>0; export const cwResumeId=()=>null;
     export const inLibrary=()=>false; export const toggleLibrary=()=>{};
     export const localPlaybackIdentity=(type,id)=>type+":"+id;
@@ -25,9 +26,22 @@ const mocks = {
   "../lib/skip": `export const fetchSkipSegments=async()=>[];`,
   "./board": `export const posterCard=()=>""; export const watchedBadge=()=>"Watched";`,
 };
+const nativeMocks = {
+  "./store": `export const cwPosition=()=>0; export const captureLocalPlayback=()=>()=>{};
+    export const captureProgressAdmission=()=>null; export const recordProgress=()=>{};`,
+  "./settings": `export const getSettings=()=>({skipStep:10,subtitleScale:1});`,
+  "./windowsPlayback": `export class WindowsPlayback {
+    async layout() { return true; }
+    dispose() {}
+    showSource() {}
+    sync() {}
+  }`,
+};
 registerHooks({ resolve(specifier, context, next) {
-  if (context.parentURL?.endsWith("/views/detail.ts") && mocks[specifier]) {
-    return { url: `data:text/javascript,${encodeURIComponent(mocks[specifier])}`, shortCircuit: true };
+  const mock = context.parentURL?.endsWith("/views/detail.ts") ? mocks[specifier]
+    : context.parentURL?.endsWith("/lib/nativePlayer.ts") ? nativeMocks[specifier] : undefined;
+  if (mock) {
+    return { url: `data:text/javascript,${encodeURIComponent(mock)}`, shortCircuit: true };
   }
   if (specifier.startsWith(".") && !/\.[a-z]+$/i.test(specifier) && context.parentURL) {
     const url = new URL(specifier + ".ts", context.parentURL);
@@ -43,8 +57,12 @@ class Element {
   querySelector() { return null; }
 }
 globalThis.HTMLElement = Element;
-globalThis.document = { title: "" };
+globalThis.document = {
+  title: "", addEventListener() {}, removeEventListener() {},
+  getElementById: () => globalThis.detailFixture?.playerHost ?? null,
+};
 const { openDetail, closeDetail, handleDetailClick } = await import("../views/detail.ts");
+const { closeNative } = await import("./nativePlayer.ts");
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const action = (name, data = {}) => handleDetailClick(new Element({ action: name, ...data }));
 const group = (base, count = 1) => ({ transportUrl: base, addonName: base,
@@ -120,4 +138,85 @@ test("closing an episode prevents late sources from appearing on the series over
   pending.resolve([group("late")]); await opening;
   assert.doesNotMatch(host.innerHTML, /data-action="play-best"|data-action="refresh-sources"/);
   closeDetail();
+});
+
+async function windowsSeries(t, streams = async id => [group(id)]) {
+  t.mock.timers.enable({ apis: ["setInterval"] });
+  const show = { ...series, videos: [...series.videos, { id: "tt123:2:1", season: 2, episode: 1 }] };
+  const f = fixture(() => show, streams);
+  const classes = new Set(["hidden"]);
+  f.playerHost = Object.assign(new Element(), {
+    classList: { add: name => classes.add(name), remove: name => classes.delete(name) },
+    setAttribute() {}, focus() {},
+  });
+  f.playerOpen = () => !classes.has("hidden");
+  f.closePlayer = closeNative;
+  let state = { state: "idle" };
+  let elapsed, progress;
+  const sleep = new SleepTimer(() => elapsed?.(), { now: () => 10000, schedule: () => 1, clear() {} });
+  globalThis.lantern = {
+    async stop(keepPlaybackSettings) {
+      if (!keepPlaybackSettings) sleep.cancel();
+      state = { state: "idle" };
+    },
+    async play(input) {
+      f.played.push(input);
+      state = { state: "playing" };
+      return true;
+    },
+    async status() { return { ...state, sleep: sleep.status() }; },
+    onProgress(handler) { progress = handler; return () => { progress = undefined; }; },
+    onSleepElapsed(handler) { elapsed = handler; return () => { elapsed = undefined; }; },
+    async subtitles() {},
+  };
+  t.after(async () => {
+    await closeNative();
+    delete globalThis.lantern;
+    closeDetail();
+  });
+  await openDetail(new Element(), [], "series", show.id);
+  await action("open-episode", { videoId: "tt123:1:2" });
+  await action("play-best");
+  return {
+    ...f, sleep,
+    async endEpisode() {
+      progress?.({ positionMs: 24000, durationMs: 24000 });
+      state = { state: "idle", reason: "eof" };
+      sleep.endVideo();
+      t.mock.timers.tick(350);
+      await flush();
+    },
+  };
+}
+
+test("Windows autoplay keeps the original sleep deadline across episodes and seasons", async t => {
+  const f = await windowsSeries(t);
+  const armed = f.sleep.set({ option: 15, action: "sleep-displays" });
+  await f.endEpisode();
+  assert.equal(f.played[1]?.title, "Series · S1E3");
+  assert.deepEqual(f.sleep.status(), armed);
+  await f.endEpisode();
+  assert.equal(f.played[2]?.title, "Series · S2E1");
+  assert.deepEqual(f.sleep.status(), armed);
+});
+
+test("end-of-video sleep wins over Windows episode autoplay", async t => {
+  const f = await windowsSeries(t);
+  f.sleep.set({ option: "end", action: "sleep-displays" });
+  await f.endEpisode();
+  assert.equal(f.played.length, 1);
+  assert.equal(f.playerOpen(), false);
+});
+
+test("an expiring Windows timer prevents a late next-episode source from starting", async t => {
+  const pending = deferred();
+  const f = await windowsSeries(t, async id => id === "tt123:1:3" ? pending.promise : [group(id)]);
+  f.sleep.set({ option: 15, action: "sleep-displays" });
+  await f.endEpisode();
+  assert.equal(f.playerOpen(), true);
+  f.sleep.finish();
+  pending.resolve([group("late")]);
+  await flush();
+  assert.equal(f.played.length, 1);
+  assert.equal(f.playerOpen(), false);
 });
