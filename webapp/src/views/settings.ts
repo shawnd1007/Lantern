@@ -111,9 +111,11 @@ export function renderSettings(target: HTMLElement): void {
       ${audioSubtitlesSection(s.audioLang, s.subtitleLang, s.subtitlesMode)}
       ${subtitleStyleSection(s.subtitleScale, s.subtitleFont, s.subtitleColor, s.subtitleEdge)}
       ${backupSection()}
+      ${globalThis.lantern ? updatesSection() : ""}
       ${aboutSection()}
     </div>`;
   wireSettings(target);
+  wireUpdates(target);
 }
 
 function group(eyebrow: string, body: string, footer?: string): string {
@@ -352,10 +354,14 @@ function audioSubtitlesSection(audioLang: string, subtitleLang: string, mode: Su
     { value: "always", label: "Always", on: mode === "always" },
   ], "subtitles-mode", "mode");
   const body =
-    row("Audio language", langSelect("audio-lang", audioLang, "Original")) +
+    row("Default audio", globalThis.lantern
+      ? '<span class="settings-row-sub">English when available</span>'
+      : langSelect("audio-lang", audioLang, "Original")) +
     row("Subtitle language", langSelect("subtitle-lang", subtitleLang, "None")) +
     row("Subtitles", subMode);
-  return group("Audio & Subtitles", body, "Preferred languages are requested when a source offers multiple tracks.");
+  return group("Audio & Subtitles", body, globalThis.lantern
+    ? "Choose a different track in the player while watching."
+    : "Preferred languages are requested when a source offers multiple tracks.");
 }
 
 function subtitleStyleSection(scale: number, font: SubtitleFont, color: SubtitleColor, edge: SubtitleEdge): string {
@@ -411,9 +417,56 @@ function backupSection(): string {
   );
 }
 
+function updatesSection(): string {
+  return group("Updates", '<div class="settings-actions" data-windows-updates><button class="chip" ' +
+    'type="button" disabled>Check for updates</button><p data-update-message role="status"></p></div>');
+}
+
+function wireUpdates(target: HTMLElement): void {
+  const lantern = globalThis.lantern;
+  const panel = target.querySelector<HTMLElement>("[data-windows-updates]");
+  const button = panel?.querySelector<HTMLButtonElement>("button");
+  const message = panel?.querySelector<HTMLElement>("[data-update-message]");
+  if (!lantern || !panel || !button || !message) return;
+
+  const render = (status: Awaited<ReturnType<typeof lantern.updateStatus>>) => {
+    if (!panel.isConnected) return;
+    const labels = {
+      idle: ["Check for updates", "Installed version " + status.version],
+      uninstalled: ["Check for updates", "Run the Windows installer once to enable in-app updates."],
+      checking: ["Checking…", "Checking Lantern’s GitHub releases."],
+      available: ["Download update", "Lantern " + status.latest + " is available."],
+      current: ["Check for updates", "Lantern " + status.version + " is up to date."],
+      downloading: ["Downloading…", (status.percent ?? 0) + "% downloaded"],
+      ready: ["Restart to update", "Lantern " + status.latest + " is ready to install."],
+      installing: ["Restarting…", "Applying the update."],
+      "no-release": ["Check for updates", "There’s no Windows release available on GitHub yet."],
+      error: ["Check again", "The update could not be checked or applied."],
+    };
+    const [label, description] = labels[status.phase];
+    button.textContent = label;
+    message.textContent = description;
+    const waiting = ["checking", "downloading", "installing"].includes(status.phase);
+    button.disabled = waiting || status.phase === "uninstalled";
+    if (waiting) window.setTimeout(refresh, 500);
+  };
+
+  function refresh(): void {
+    if (panel?.isConnected) void lantern?.updateStatus().then(render).catch(() => {});
+  }
+  button.onclick = () => {
+    button.disabled = true;
+    void lantern.updateAction().then(render).catch(() => {
+      button.disabled = false;
+      message.textContent = "The update service is unavailable.";
+    });
+  };
+  refresh();
+}
+
 function aboutSection(): string {
   const body =
-    row("Version", `<span class="settings-row-sub">Lantern Player · 0.2</span>`) +
+    row("Version", `<span class="settings-row-sub">Lantern Player · 0.3.1</span>`) +
     row("Player", `<span class="settings-row-sub">mpv · Windows</span>`) +
     row("Upstream project", `<a class="inline-link" href="https://vortx.tv" target="_blank" rel="noopener">vortx.tv</a>`);
   return group("About", body);

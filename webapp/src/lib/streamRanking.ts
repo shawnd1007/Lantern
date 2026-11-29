@@ -252,10 +252,19 @@ export function isWebReady(s: Stream): boolean {
  *  decodable 480p unnecessarily, and undecodable-audio sources stay as a last resort rather than vanishing
  *  (some browsers/OSes DO carry the codec, so they can still work). On mobile the mobile-friendly filter is
  *  applied to the decodable bucket first as well. */
-export function playbackFallbacks(groups: RankedGroup[]): Stream[] {
+export function playbackFallbacks(
+  groups: RankedGroup[],
+  native?: { maxResolution: number; keepAddonOrder: boolean },
+): Stream[] {
   const all = groups.flatMap((g) => g.streams).filter(isPlayable);
   if (!all.length) return [];
   const byScore = (a: Stream, b: Stream): number => score(b) - score(a);
+  if (native) {
+    const ordered = native.keepAddonOrder ? all : all.sort(byScore);
+    if (!native.maxResolution) return ordered;
+    const aboveCap = (stream: Stream) => (resolutionOf(stream) ?? 0) > native.maxResolution;
+    return [...ordered.filter((stream) => !aboveCap(stream)), ...ordered.filter(aboveCap)];
+  }
   const decodable = all.filter(hasDecodableAudio).sort(byScore);
   const undecodable = all.filter((s) => !hasDecodableAudio(s)).sort(byScore);
   // On mobile, float the mobile-friendly decodable sources to the very front (they also avoid MKV/HEVC),

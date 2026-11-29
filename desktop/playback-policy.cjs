@@ -1,0 +1,65 @@
+const STATIC_ERROR = /\/static\/(?:401|403|429|500|content_proxy_limit_reached|download_failed|downloading|no_matching_file|payment_required|store_limit_exceeded|unavailable_for_legal_reasons)\.mp4$/i;
+const UNAVAILABLE_LABEL = /^(?:(?:this )?(?:content|video|stream|source)(?: is)? (?:temporarily |currently )?(?:unavailable|not available)(?: right now)?|no matching file|download failed|playback error)$/i;
+
+function unavailableLabel(value) {
+  if (typeof value !== "string") return false;
+  return UNAVAILABLE_LABEL.test(value.trim().replace(/[\s_-]+/g, " ").replace(/[.!?]+$/, ""));
+}
+
+function isAddonErrorVideo(value) {
+  try {
+    const pathname = decodeURIComponent(new URL(value, "https://media.invalid").pathname);
+    return STATIC_ERROR.test(pathname) ||
+      /\.(?:mp4|mkv|webm|m3u8)$/i.test(pathname) &&
+      unavailableLabel(pathname.split("/").pop().replace(/\.[^.]+$/, ""));
+  } catch {
+    return false;
+  }
+}
+
+function isAddonErrorRequest(message) {
+  if (!/^(?:curl|ffmpeg)(?:\/|$)/.test(message?.prefix ?? "") || typeof message.text !== "string") return false;
+  if (/(?:^|\n)\s*<\s*HTTP\/\S+\s+(?:401|403|404|410|429|451|5\d\d)\b/.test(message.text)) return true;
+  const match = /(?:\bGET\s+([^\s]+)\s+HTTP\/|location:\s*([^\s]+)|\[:path:\s*([^\s\]]+)\])/i.exec(message.text);
+  return !!match && isAddonErrorVideo(match[1] ?? match[2] ?? match[3]);
+}
+
+function isUnavailableMedia({ title, metadata, format, duration, live = false, longForm = false }) {
+  const mediaTitle = Object.entries(metadata ?? {}).find(([key]) => key.toLowerCase() === "title")?.[1];
+  if (unavailableLabel(mediaTitle) && !unavailableLabel(title)) return true;
+  // A short file can be a provider notice for a live channel. HLS windows and TS segments can
+  // legitimately report short, moving durations, so do not use those for this check.
+  const progressive = /^(?:mov|mp4|matroska|webm|avi)(?:,|$)/i.test(format ?? "");
+  return Number.isFinite(duration) && duration > 0 && duration < 30 && (longForm || live && progressive);
+}
+
+function endedNormally(reason, { loaded, live, duration, position }) {
+  if (reason !== "eof" || !loaded || live) return false;
+  if (duration <= 0) return true;
+  return duration - position <= Math.min(8, Math.max(2, duration * 0.03));
+}
+
+function englishAudio(tracks) {
+  if (!Array.isArray(tracks)) return null;
+  let best = null;
+  let bestScore = -Infinity;
+  for (const track of tracks) {
+    if (track?.type !== "audio" || !Number.isInteger(track.id)) continue;
+    const language = String(track.lang ?? "").trim();
+    const title = String(track.title ?? "");
+    const tagged = /^(?:en|eng|english)(?:[-_][a-z0-9]+)*$/i.test(language);
+    const named = (!language || /^(?:und|unknown|mul)$/i.test(language)) &&
+      /^\s*(?:\[\s*)?(?:English|ENG)\b/i.test(title);
+    if (!tagged && !named) continue;
+    const alternate = track["visual-impaired"] || track["hearing-impaired"] ||
+      /\b(?:commentary|descriptive|described|description|directors commentary)\b/i.test(title);
+    const score = (alternate ? 0 : 10) + (tagged ? 2 : 0) + (track.default ? 1 : 0);
+    if (score > bestScore) {
+      best = track;
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
+module.exports = { isAddonErrorVideo, isAddonErrorRequest, isUnavailableMedia, endedNormally, englishAudio };

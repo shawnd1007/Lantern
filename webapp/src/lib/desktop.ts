@@ -35,7 +35,7 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
   const lantern = globalThis.lantern;
   if (lantern) {
     switch (command) {
-      case "mpv_stop": return (await lantern.stop()) as T;
+      case "mpv_stop": return (await lantern.stop(args?.keepPlaybackSettings === true)) as T;
       case "mpv_status": return (await lantern.status()) as T;
       case "mpv_set_paused": return (await lantern.pause(args?.paused === true)) as T;
       case "mpv_seek_relative": return (await lantern.seek(Number(args?.seconds))) as T;
@@ -130,6 +130,7 @@ export interface MpvStatus {
   state: "playing" | "idle" | "failed";
   reason?: string;
   fullscreen?: boolean;
+  sleep?: { option: "off" | "end" | 15 | 30 | 60 | 90 | 120; deadline?: number };
   paused?: boolean;
   volume?: number;
   positionMs?: number;
@@ -163,19 +164,21 @@ export function nativePlaybackOwned(): boolean {
 
 /** Play a desktop source in mpv, optionally resuming at `startSeconds`. Resolves true once mpv owns
  *  playback, false when this request was superseded or the source cannot be played natively. */
-export function playTorrent(stream: Stream, startSeconds = 0, title?: string): Promise<boolean> {
+export function playTorrent(
+  stream: Stream, startSeconds = 0, title?: string, media?: { longForm?: boolean; live?: boolean; subtitleScale?: number },
+): Promise<boolean> {
   const generation = ++requestedGeneration;
   pendingGeneration = generation;
   let started = false;
   return queue(async () => {
-    await stopNative();
+    await stopNative(true);
     activeGeneration = null;
     const lantern = globalThis.lantern;
     const url = lantern ? stream.url : torrentUrl(stream);
     if (!url || generation !== requestedGeneration) return;
     const start = Number.isFinite(startSeconds) && startSeconds > 0 ? startSeconds : null;
     if (lantern) {
-      await lantern.play({ url, start, title, headers: stream.behaviorHints?.proxyHeaders?.request });
+      if (!(await lantern.play({ url, start, title, ...media, headers: stream.behaviorHints?.proxyHeaders?.request }))) return;
     } else {
       await prepareTorrent(stream, stream.infoHash!.toLowerCase());
       if (generation !== requestedGeneration) return;
@@ -193,18 +196,20 @@ export function playTorrent(stream: Stream, startSeconds = 0, title?: string): P
 }
 
 /** Stop native playback in the same ordered lane as play requests. */
-export function stopTorrent(): Promise<void> {
+export function stopTorrent(keepPlaybackSettings = false): Promise<void> {
   ++requestedGeneration;
   pendingGeneration = null;
+  const immediate = globalThis.lantern ? stopNative(keepPlaybackSettings) : null;
   return queue(async () => {
-    await stopNative();
+    await (immediate ?? stopNative());
     activeGeneration = null;
   });
 }
 
-async function stopNative(): Promise<void> {
+async function stopNative(keepPlaybackSettings = false): Promise<void> {
   try {
-    await call("mpv_stop");
+    if (globalThis.lantern) await call("mpv_stop", { keepPlaybackSettings });
+    else await call("mpv_stop");
   } catch {
     // Nothing was playing.
   }

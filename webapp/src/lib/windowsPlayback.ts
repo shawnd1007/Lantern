@@ -1,5 +1,6 @@
 import { escapeHtml } from "./dom";
 import { icon } from "./icons";
+import { getSettings, SUB_MIN, SUB_MAX, updateSettings } from "./settings";
 import type { MpvStatus } from "./desktop";
 
 function time(seconds: number): string {
@@ -20,6 +21,9 @@ export class WindowsPlayback {
   private readonly subtitles: HTMLSelectElement;
   private readonly fullscreenButton: HTMLButtonElement;
   private readonly pauseButton: HTMLButtonElement;
+  private readonly sleepTimer: HTMLSelectElement;
+  private readonly subtitleSize: HTMLInputElement;
+  private readonly sleepRemaining: HTMLElement;
   private readonly observer: ResizeObserver;
   private dpi: MediaQueryList | null = null;
   private trackList = "";
@@ -39,6 +43,28 @@ export class WindowsPlayback {
     this.subtitles = host.querySelector<HTMLSelectElement>("[data-native-subtitles]")!;
     this.fullscreenButton = host.querySelector<HTMLButtonElement>("[data-native-action=fullscreen]")!;
     this.pauseButton = host.querySelector<HTMLButtonElement>("[data-native-action=pause]")!;
+    this.sleepTimer = host.querySelector<HTMLSelectElement>("[data-native-sleep]")!;
+    this.subtitleSize = host.querySelector<HTMLInputElement>("[data-native-subtitle-size]")!;
+    const sizeOutput = host.querySelector<HTMLOutputElement>("[data-native-subtitle-size-output]")!;
+    const showScale = () => {
+      const percent = Math.round(this.subtitleSize.valueAsNumber * 100) + "%";
+      sizeOutput.value = percent;
+      this.subtitleSize.setAttribute("aria-valuetext", percent);
+    };
+    this.subtitleSize.value = String(getSettings().subtitleScale);
+    showScale();
+    this.subtitleSize.oninput = () => {
+      showScale();
+      void globalThis.lantern?.subtitleScale(this.subtitleSize.valueAsNumber);
+    };
+    this.subtitleSize.onchange = () => updateSettings({ subtitleScale: this.subtitleSize.valueAsNumber });
+    this.sleepRemaining = host.querySelector<HTMLElement>("[data-native-sleep-remaining]")!;
+    const setSleep = () => {
+      const value = this.sleepTimer.value;
+      const option = value === "off" || value === "end" ? value : Number(value) as 15 | 30 | 60 | 90 | 120;
+      void globalThis.lantern?.sleep({ option });
+    };
+    this.sleepTimer.onchange = setSleep;
     this.timeline.onpointerdown = () => { this.dragging = true; };
     this.timeline.onpointerup = this.timeline.onpointercancel = () => { this.dragging = false; };
     this.timeline.oninput = () => { this.position.textContent = time(this.timeline.valueAsNumber); };
@@ -100,6 +126,14 @@ export class WindowsPlayback {
     this.fullscreenButton.title = this.fullscreen ? "Exit fullscreen (F)" : "Fullscreen (F)";
     this.pauseButton.disabled = this.fullscreenButton.disabled = this.volume.disabled = !this.playing;
     this.updatePause(status.paused === true);
+    if (status.sleep) {
+      this.sleepTimer.value = String(status.sleep.option);
+      this.sleepRemaining.textContent = status.sleep.deadline
+        ? time(Math.ceil((status.sleep.deadline - Date.now()) / 1000))
+        : status.sleep.option === "end" ? "Closes at end" : "";
+    }
+    this.sleepTimer.disabled = !this.playing && this.sleepTimer.value === "off";
+    this.subtitleSize.disabled = !this.playing;
 
     const duration = (status.durationMs ?? 0) / 1000;
     const position = (status.positionMs ?? 0) / 1000;
@@ -109,6 +143,10 @@ export class WindowsPlayback {
       this.timeline.value = String(Math.min(duration, position));
       this.timeline.setAttribute("aria-valuetext", time(position) + " of " + time(duration));
       this.position.textContent = time(position);
+    }
+    if (duration <= 0) {
+      this.position.textContent = "0:00";
+      this.timeline.value = "0";
     }
     this.duration.textContent = duration > 0 ? time(duration) : "—";
     if (this.volume !== document.activeElement && status.volume !== undefined) this.volume.value = String(status.volume);
@@ -131,6 +169,20 @@ export class WindowsPlayback {
     }
   }
 
+  showSource(index: number, total: number, opening: boolean): void {
+    const source = this.video.parentElement?.querySelector<HTMLElement>("[data-native-source]");
+    const next = this.video.parentElement?.querySelector<HTMLButtonElement>("[data-native-action=next-source]");
+    if (source) {
+      source.hidden = total <= 1;
+      source.textContent = "Source " + index + " of " + total;
+    }
+    if (next) {
+      next.hidden = total <= 1;
+      next.disabled = opening || index >= total;
+    }
+    if (opening) this.sync({ state: "idle", fullscreen: this.fullscreen });
+  }
+
   updatePause(paused: boolean): void {
     const label = paused ? "Play" : "Pause";
     this.pauseButton.innerHTML = icon(paused ? "play" : "pause");
@@ -143,6 +195,7 @@ function markup(title: string, skip: number): string {
   return `
   <header class="lantern-playback-header">
     <button class="lantern-playback-back" data-native-action="close">${icon("back")} Back</button>
+    <span class="lantern-source-counter" data-native-source hidden></span>
     <h1>${escapeHtml(title)}</h1>
   </header>
   <div class="lantern-video" data-native-video aria-label="Video"></div>
@@ -160,9 +213,22 @@ function markup(title: string, skip: number): string {
         <button data-native-action="fwd10" aria-label="Forward ${skip} seconds" title="Forward ${skip} seconds">${icon("fast-forward")}<small>${skip}</small></button>
       </div>
       <div class="lantern-player-settings">
+        <button class="lantern-next-source" data-native-action="next-source" hidden>Next source</button>
+        <label>Sleep timer
+          <select data-native-sleep aria-label="Sleep timer" disabled>
+            <option value="off">Off</option><option value="15">15 min</option><option value="30">30 min</option>
+            <option value="60">1 hour</option><option value="90">90 min</option><option value="120">2 hours</option>
+            <option value="end">End of video</option>
+          </select>
+        </label>
+        <span class="lantern-source-counter lantern-sleep-remaining" data-native-sleep-remaining></span>
         <label class="lantern-player-volume">${icon("volume-2")}<input type="range" min="0" max="100" value="100" data-native-volume aria-label="Volume" disabled></label>
         <label>Audio <select data-native-audio aria-label="Audio track" disabled><option>—</option></select></label>
         <label>Subtitles <select data-native-subtitles aria-label="Subtitles" disabled><option>Off</option></select></label>
+        <label class="lantern-subtitle-size">Subtitle size
+          <input type="range" min="${SUB_MIN}" max="${SUB_MAX}" step="0.05" value="1" data-native-subtitle-size aria-label="Subtitle size" disabled>
+          <output data-native-subtitle-size-output>100%</output>
+        </label>
         <button data-native-action="fullscreen" aria-label="Fullscreen" aria-pressed="false" title="Fullscreen (F)" disabled>${icon("fullscreen")}</button>
       </div>
     </div>

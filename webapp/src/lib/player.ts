@@ -590,7 +590,7 @@ function showError(host: HTMLElement, message: string): void {
 /** Tear down playback: destroy the hls.js instance (if any), stop the element, hide the overlay. Also ends a
  *  desktop native session, which shares this host, so route changes and Escape stop mpv too. */
 export function close(): void {
-  if (nativePlaybackOwned()) releaseNative();
+  if (nativePlaybackOwned() || el(PLAYER_HOST_ID)?.classList.contains("lantern-playback")) releaseNative();
   playToken++; // invalidate any play() still awaiting its hls.js import
   sessionFallbacks = [];
   sessionIndex = 0;

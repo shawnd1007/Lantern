@@ -796,8 +796,7 @@ function closeTrailer(): void {
 
 // ---- Playback wiring ---------------------------------------------------------------------------
 
-/** Play a stream: direct/debrid urls go straight to the player; inside the desktop shell a torrent plays in
- *  native mpv through the embedded VortX streaming server. `stream` is the user's chosen source; the rest of
+/** Play a stream, trying the chosen source before the remaining ranked alternatives. `stream` is the user's chosen source; the rest of
  *  the ranked pool becomes the ordered fallback chain the player auto-advances through on a decode /
  *  silent-audio failure (D6), with browser-decodable audio preferred. */
 async function playStream(stream: Stream): Promise<void> {
@@ -811,7 +810,17 @@ async function playStream(stream: Stream): Promise<void> {
     const native = episode ? nextEpisode(episode) : null;
     const detail = state;
     const nativeMeta = detail?.meta;
+    const playback = getSettings();
+    const runtimeMinutes = Number(/^(\d+)\s*min/i.exec(nativeMeta?.runtime ?? "")?.[1] ?? 0);
     await playNative(stream, title, {
+      fallbacks: globalThis.lantern ? playbackFallbacks(rankedFiltered(), {
+        maxResolution: playback.preferredQuality,
+        keepAddonOrder: playback.useAddonOrder,
+      }) : undefined,
+      media: {
+        longForm: (detail?.type === "movie" || !!episode) && runtimeMinutes >= 5,
+        live: detail?.type === "tv" || detail?.type === "channel",
+      },
       item: nativeMeta
         ? {
             id: nativeMeta.id,

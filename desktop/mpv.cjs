@@ -6,8 +6,10 @@ const net = require("node:net");
 const { createInterface } = require("node:readline");
 const { setTimeout: delay } = require("node:timers/promises");
 const { networkUrl } = require("./transport.cjs");
+const { isAddonErrorVideo, isAddonErrorRequest, isUnavailableMedia, endedNormally, englishAudio } = require("./playback-policy.cjs");
 
-const START_TIMEOUT = 20000;
+const START_TIMEOUT = 15000;
+const STALL_TIMEOUT = 15000;
 const END_TIMEOUT = 500;
 const SAFE_HEADERS = new Set(["referer", "origin", "user-agent"]);
 
@@ -38,15 +40,17 @@ async function connectPipe(name, processEnded) {
 }
 
 class MpvPlayer {
-  constructor(binary, onProgress = () => {}, muteOutput = false) {
+  constructor(binary, onProgress = () => {}, muteOutput = false, onEnded = () => {}) {
     this.binary = binary;
     this.onProgress = onProgress;
     this.muteOutput = muteOutput;
+    this.onEnded = onEnded;
     this.current = null;
   }
 
   async play(input, windowHandle) {
     const { url, headers, start, title } = playbackInput(input);
+    if (isAddonErrorVideo(url)) throw new Error("The add-on returned an unavailable video.");
     if (typeof windowHandle !== "string" || !/^[1-9]\d{0,9}$/.test(windowHandle) ||
       Number(windowHandle) > 0xffffffff) throw new Error("The in-app video surface is missing.");
     if (!existsSync(this.binary)) throw new Error("The bundled mpv player is missing.");
@@ -55,14 +59,17 @@ class MpvPlayer {
     const args = ["--no-config", "--no-terminal", "--idle=yes", "--no-ytdl", "--load-scripts=no",
       "--no-resume-playback", "--no-save-position-on-quit", "--load-unsafe-playlists=no", "--tls-verify=yes",
       "--input-ipc-server=" + pipe];
+    const scale = input.subtitleScale;
+    args.push("--alang=eng,en", "--network-timeout=10", "--sub-scale=" +
+      (Number.isFinite(scale) ? Math.min(1.8, Math.max(0.6, scale)) : 1));
     args.push("--wid=" + windowHandle, "--hwdec=auto-safe", "--no-osc", "--no-input-cursor",
       "--no-input-default-bindings", "--no-input-vo-keyboard", "--no-window-dragging", "--no-taskbar-progress");
     if (this.muteOutput) args.push("--ao=null");
     const child = spawn(this.binary, args, { stdio: "ignore", windowsHide: true, shell: false });
 
     const session = { child, conn: null, state: "playing", ended: false, stopped: false,
-      loaded: false, position: 0, duration: 0, paused: false, volume: this.volume ?? 100,
-      tracks: [], nextId: 10, requests: new Map() };
+      loaded: false, live: input.live === true, position: 0, duration: 0, paused: false, volume: this.volume ?? 100,
+      lastAdvance: performance.now(), reason: undefined, tracks: [], nextId: 10, requests: new Map() };
     this.current = session;
     let loaded;
     const ready = new Promise((resolve) => { loaded = resolve; });
@@ -70,20 +77,29 @@ class MpvPlayer {
       session.ended = true;
       session.state = state;
       session.conn?.destroy();
-      for (const resolve of session.requests.values()) resolve(false);
+      for (const resolve of session.requests.values()) resolve({ ok: false });
       session.requests.clear();
       loaded(false);
     };
     child.once("error", () => finish("failed"));
-    child.once("exit", (code) => finish(session.stopped || code === 0 ? session.state : "failed"));
-    const timeout = setTimeout(() => loaded(false), START_TIMEOUT);
+    child.once("exit", () => finish(session.stopped || session.state === "idle" ? session.state : "failed"));
+    const timeout = setTimeout(() => {
+      session.reason = "startup-timeout";
+      loaded(false);
+    }, START_TIMEOUT);
     try {
       const conn = await connectPipe(pipe, () => session.ended || session.stopped);
       session.conn = conn;
-      conn.on("error", () => {
-        if (!session.ended && !session.stopped) child.kill();
-      });
+      const pipeFailed = () => {
+        if (session.ended || session.stopped) return;
+        session.reason ??= "pipe-closed";
+        loaded(false);
+        child.kill();
+      };
+      conn.on("error", pipeFailed);
       const lines = createInterface({ input: conn });
+      // readline forwards input errors even when the socket has its own listener.
+      lines.on("error", pipeFailed);
       const report = () => {
         if (this.current === session && session.duration > 0) {
           this.onProgress({
@@ -99,15 +115,24 @@ class MpvPlayer {
         if (message.request_id && session.requests.has(message.request_id)) {
           const resolve = session.requests.get(message.request_id);
           session.requests.delete(message.request_id);
-          resolve(message.error === "success");
+          resolve({ ok: message.error === "success", data: message.data });
         }
         switch (message.event) {
-          case "file-loaded":
-            session.loaded = true;
+          case "playback-restart":
             loaded(true);
             break;
+          case "log-message":
+            // mpv sees the provider redirect during its own request. Match only known error assets.
+            if (!session.loaded && isAddonErrorRequest(message)) {
+              session.reason = "provider-error";
+              loaded(false);
+            }
+            break;
           case "property-change":
-            if (message.name === "pause" && typeof message.data === "boolean") session.paused = message.data;
+            if (message.name === "pause" && typeof message.data === "boolean") {
+              session.paused = message.data;
+              session.lastAdvance = performance.now();
+            }
             if (message.name === "volume" && Number.isFinite(message.data)) {
               this.volume = session.volume = message.data;
             }
@@ -120,7 +145,10 @@ class MpvPlayer {
               }));
             }
             if (!Number.isFinite(message.data)) break;
-            if (message.name === "time-pos") session.position = message.data;
+            if (message.name === "time-pos") {
+              if (message.data !== session.position) session.lastAdvance = performance.now();
+              session.position = message.data;
+            }
             if (message.name === "duration") session.duration = message.data;
             if (session.loaded && (message.name === "duration" ||
               session.position < (session.reportedAt ?? 0) || session.position - (session.reportedAt ?? 0) >= 1)) {
@@ -128,15 +156,21 @@ class MpvPlayer {
               report();
             }
             break;
-          case "end-file":
-            if (message.reason === "eof" && session.duration > 0) {
-              session.position = session.duration;
-              report();
+          case "end-file": {
+            const complete = endedNormally(message.reason, session);
+            session.state = complete ? "idle" : "failed";
+            session.reason = complete ? "eof" : session.reason ?? "stream-ended";
+            if (complete) {
+              if (session.duration > 0) {
+                session.position = session.duration;
+                report();
+              }
+              this.onEnded();
             }
-            session.state = message.reason === "error" ? "failed" : "idle";
             loaded(false);
-            void this.command(["quit"]);
+            if (!session.stopped) void this.command(["quit"]);
             break;
+          }
         }
       });
       await this.command(["set_property", "volume", session.volume]);
@@ -145,8 +179,29 @@ class MpvPlayer {
       if (title) await this.command(["set_property", "force-media-title", title]);
       if (headers.length) await this.command(["set_property", "http-header-fields", headers]);
       if (start > 0) await this.command(["set_property", "start", String(start)]);
+      await this.command(["request_log_messages", "trace"]);
       void this.command(["loadfile", url, "replace"]).then((ok) => { if (!ok) loaded(false); });
-      if (!(await ready) || session.stopped) throw new Error("mpv could not open the source.");
+      if (!(await ready) || session.stopped || session.ended || session.reason === "provider-error") {
+        throw new Error("mpv could not open the source.");
+      }
+      const [metadata, duration, format, tracks] = await Promise.all(
+        ["metadata", "duration", "file-format", "track-list"].map((property) => this.request(["get_property", property])));
+      if (session.reason === "provider-error" || isUnavailableMedia({
+        title, metadata: metadata.data, format: format.data,
+        duration: Number(duration.data ?? session.duration), live: session.live, longForm: input.longForm === true
+      })) {
+        session.reason = "provider-error";
+        throw new Error("The source is an unavailable video.");
+      }
+      if (session.stopped || session.ended || session.state !== "playing") throw new Error("The source stopped.");
+      const audio = englishAudio(tracks.data);
+      if (audio && !audio.selected) await this.command(["set_property", "aid", audio.id]);
+      if (session.stopped || session.ended || session.state !== "playing" || session.reason === "provider-error") {
+        throw new Error("The source stopped.");
+      }
+      void this.command(["request_log_messages", "no"]);
+      session.loaded = true;
+      session.lastAdvance = performance.now();
     } catch {
       if (this.current === session) {
         await this.stop();
@@ -159,27 +214,39 @@ class MpvPlayer {
   }
 
   command(command) {
+    return this.request(command).then((result) => result.ok);
+  }
+
+  request(command) {
     const session = this.current;
-    if (!session?.conn?.writable || session.stopped) return Promise.resolve(false);
+    if (!session?.conn?.writable || session.stopped) return Promise.resolve({ ok: false });
     const requestId = session.nextId++;
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         session.requests.delete(requestId);
-        resolve(false);
+        resolve({ ok: false });
       }, 2500);
-      session.requests.set(requestId, (ok) => {
+      session.requests.set(requestId, (result) => {
         clearTimeout(timer);
-        resolve(ok);
+        resolve(result);
       });
-      session.conn.write(JSON.stringify({ command, request_id: requestId }) + "\n");
+      session.conn.write(JSON.stringify({ command, request_id: requestId }) + "\n", (error) => {
+        if (!error) return;
+        session.requests.get(requestId)?.({ ok: false });
+        session.requests.delete(requestId);
+      });
     });
   }
 
   status() {
     const session = this.current;
     if (!session) return { state: "idle" };
-    if (session.ended && session.state === "playing") return { state: "idle" };
-    return { state: session.state, paused: session.paused, volume: session.volume,
+    if (session.loaded && session.state === "playing" && !session.paused &&
+      performance.now() - session.lastAdvance >= STALL_TIMEOUT) {
+      session.state = "failed";
+      session.reason = "stalled";
+    }
+    return { state: session.state, reason: session.reason, paused: session.paused, volume: session.volume,
       tracks: session.tracks, positionMs: Math.round(session.position * 1000),
       durationMs: Math.round(session.duration * 1000) };
   }
@@ -198,15 +265,22 @@ class MpvPlayer {
 
   async stop() {
     const session = this.current;
-    if (!session || session.stopped || session.ended) return;
-    if (session.position > 0 && session.duration > 0) {
+    if (!session || session.ended) return;
+    if (session.stopping) return session.stopping;
+    if (session.loaded && session.position > 0 && session.duration > 0) {
       this.onProgress({ positionMs: Math.round(session.position * 1000), durationMs: Math.round(session.duration * 1000) });
     }
-    if (session.conn?.writable) session.conn.write('{"command":["quit"]}\n');
     session.stopped = true;
     session.state = "idle";
-    const exited = await Promise.race([once(session.child, "exit").then(() => true, () => true), delay(END_TIMEOUT, false)]);
-    if (!exited) session.child.kill();
+    if (session.conn?.writable) session.conn.write('{"command":["quit"]}\n', (error) => {
+      if (error && !session.ended) session.child.kill();
+    });
+    session.stopping = Promise.race([
+      once(session.child, "exit").then(() => true, () => true), delay(END_TIMEOUT, false)
+    ]).then((exited) => {
+      if (!exited) session.child.kill();
+    });
+    return session.stopping;
   }
 }
 

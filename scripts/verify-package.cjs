@@ -32,8 +32,7 @@ async function verifyPlayback(evaluate, file) {
     const url = "http://127.0.0.1:" + server.address().port + "/fixture.mp4";
     const start = "(async () => {" +
       "await window.lantern.layoutVideo({left:20,top:70,right:innerWidth-20,bottom:innerHeight-110,scale:devicePixelRatio});" +
-      "await window.lantern.play({url:" + JSON.stringify(url) + ",start:0,title:'Packaged fixture'});" +
-      "return true; })()";
+      "return await window.lantern.play({url:" + JSON.stringify(url) + ",start:0,title:'Packaged fixture'}); })()";
     assert.equal(await evaluate(start), true);
     await waitFor(() => evaluate('window.lantern.status().then(s => s.state === "playing" && s.positionMs >= 500)'),
       "playback from the packaged native host");
@@ -106,6 +105,12 @@ async function verify() {
       'window.lantern.requestAddon("https://v3-cinemeta.strem.io/manifest.json").then(x => x.name === "Cinemeta")');
     assert.equal(online, true);
     console.log("Packaged x64 executable launched with real Cinemeta catalogs and artwork.");
+    if (await evaluate('typeof window.lantern.updateStatus === "function"')) {
+      await evaluate('document.querySelector("[data-nav=settings]").click(); true');
+      await waitFor(() => evaluate('document.querySelector("[data-update-message]")?.textContent.includes("installer once")'),
+        "Updates panel explains the installed-app requirement");
+      console.log("Packaged Updates panel is available in Settings.");
+    }
     if (process.argv[4]) await verifyPlayback(evaluate, process.argv[4]);
     await call("Browser.close").catch(() => {});
   } finally {

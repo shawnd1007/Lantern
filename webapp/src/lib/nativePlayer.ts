@@ -31,6 +31,8 @@ export interface NativePlayOptions {
   onNextEpisode?: () => void;
   onClose?: () => void;
   subtitles?: Promise<SubtitleTrack[]>;
+  fallbacks?: Stream[];
+  media?: { longForm: boolean; live: boolean };
 }
 
 const SEEK_STEP_SECONDS = 10;
@@ -43,6 +45,7 @@ let onClose: (() => void) | undefined;
 let paused = false;
 let windowsPlayer: WindowsPlayback | null = null;
 let unlisten: (() => void) | null = null;
+let unlistenSleep: (() => void) | null = null;
 let statusTimer: ReturnType<typeof setInterval> | null = null;
 let keyHandler: ((event: KeyboardEvent) => void) | null = null;
 
@@ -66,6 +69,8 @@ function setStatus(host: HTMLElement, text: string): void {
 function teardown(): void {
   unlisten?.();
   unlisten = null;
+  unlistenSleep?.();
+  unlistenSleep = null;
   if (statusTimer !== null) clearInterval(statusTimer);
   statusTimer = null;
   if (keyHandler) document.removeEventListener("keydown", keyHandler, true);
@@ -115,7 +120,7 @@ async function togglePause(host: HTMLElement): Promise<void> {
   }
 }
 
-function wireControls(host: HTMLElement, mine: number, skip: number): void {
+function wireControls(host: HTMLElement, mine: number, skip: number, nextSource: () => void): void {
   host.onclick = (event) => {
     if (mine !== session) return;
     const action = (event.target as HTMLElement | null)?.closest<HTMLElement>("[data-native-action]")?.dataset
@@ -125,6 +130,7 @@ function wireControls(host: HTMLElement, mine: number, skip: number): void {
     else if (action === "back10") void seekNative(-skip);
     else if (action === "fwd10") void seekNative(skip);
     else if (action === "fullscreen") windowsPlayer?.toggleFullscreen();
+    else if (action === "next-source") nextSource();
   };
   keyHandler = (event: KeyboardEvent) => {
     if (mine !== session) return;
@@ -144,52 +150,134 @@ function wireControls(host: HTMLElement, mine: number, skip: number): void {
   document.addEventListener("keydown", keyHandler, true);
 }
 
-/** Play a source in mpv and record its position for Continue Watching. */
+/** Start with the selected stream. Keep separately authenticated variants of the same URL. */
+function sourceQueue(first: Stream, fallbacks: Stream[]): Stream[] {
+  const seen = new Set<string>();
+  return [first, ...fallbacks].filter((stream) => {
+    if (!stream.url) return stream === first;
+    const headers = Object.entries(stream.behaviorHints?.proxyHeaders?.request ?? {})
+      .filter(([key, value]) => /^(referer|origin|user-agent)$/i.test(key) && typeof value === "string")
+      .map(([key, value]) => [key.toLowerCase(), value]).sort(([a], [b]) => a.localeCompare(b));
+    const key = JSON.stringify([stream.url, headers]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+/** Play one source at a time in mpv and switch on failure while retaining the title's playback position. */
 export async function playNative(stream: Stream, title: string, options: NativePlayOptions = {}): Promise<void> {
   teardown();
   const mine = ++session;
   onClose = options.onClose;
-  const host = el("player");
-  if (!host) return;
-  const skip = globalThis.lantern ? getSettings().skipStep : SEEK_STEP_SECONDS;
-  if (globalThis.lantern) windowsPlayer = new WindowsPlayback(host, title, skip);
+  const playerHost = el("player");
+  if (!playerHost) return;
+  const host = playerHost;
+  const desktop = !!globalThis.lantern;
+  const skip = desktop ? getSettings().skipStep : SEEK_STEP_SECONDS;
+  if (desktop) windowsPlayer = new WindowsPlayback(host, title, skip);
   else render(host, title);
   host.classList.remove("hidden");
   host.setAttribute("aria-hidden", "false");
-  setStatus(host, "Starting…");
-  wireControls(host, mine, skip);
-
-  const item = options.item;
-  const admitted = captureProgressAdmission();
-  const resume = item ? cwPosition(item.resumeId ?? item.id) : 0;
-  let started = false;
-  try {
-    const laidOut = windowsPlayer ? await windowsPlayer.layout() : true;
-    if (mine !== session) return;
-    if (laidOut) started = await playTorrent(stream, resume > 5 ? resume : 0, title);
-  } catch {
-    started = false;
-  }
-  if (mine !== session) return;
-  if (!started) {
-    setStatus(host, "This source could not be opened. Go back, refresh sources, or try another link.");
-    return;
-  }
-  setStatus(host, "");
   if (windowsPlayer) {
     host.tabIndex = -1;
     host.focus({ preventScroll: true });
   }
-  if (globalThis.lantern && options.subtitles) {
-    void options.subtitles.then((tracks) => {
-      if (mine === session) return globalThis.lantern?.subtitles(tracks);
-    }).catch(() => {});
+
+  const sources = sourceQueue(stream, options.fallbacks ?? []);
+  const item = options.item;
+  const admitted = captureProgressAdmission();
+  let resume = item ? cwPosition(item.resumeId ?? item.id) : 0;
+  let last: NativeProgress | null = null;
+  let index = -1;
+  let advancing = false;
+  let polling = false;
+  let playing = false;
+
+  async function advance(): Promise<void> {
+    if (mine !== session || advancing) return;
+    advancing = true;
+    playing = false;
+    try {
+      while (mine === session && index + 1 < sources.length) {
+        const attempt = ++index;
+        windowsPlayer?.showSource(attempt + 1, sources.length, true);
+        const opening = sources.length > 1
+          ? (attempt === 0 ? "Opening source " : "Trying source ") + (attempt + 1) + " of " + sources.length + "…"
+          : "Opening source…";
+        setStatus(host, opening);
+        let started = false;
+        try {
+          started = await playTorrent(sources[attempt], resume > 5 ? resume : 0, title,
+            desktop ? { ...options.media, subtitleScale: getSettings().subtitleScale } : options.media);
+        } catch {
+          // Invalid, unavailable, or timed-out sources all advance through the same queue.
+        }
+        if (mine !== session) return;
+        if (!started) continue;
+        playing = true;
+        setStatus(host, "");
+        windowsPlayer?.showSource(attempt + 1, sources.length, false);
+        if (desktop && options.subtitles) {
+          void options.subtitles.then((tracks) => {
+            if (mine === session && index === attempt && playing) return globalThis.lantern?.subtitles(tracks);
+          }).catch(() => {});
+        }
+        return;
+      }
+      if (mine !== session) return;
+      setStatus(host, sources.length === 1
+        ? "This source could not be played. Go back to refresh sources."
+        : "None of the " + sources.length + " sources could be played. Go back to refresh sources.");
+      windowsPlayer?.sync({ state: "failed" });
+      await stopTorrent(true);
+    } finally {
+      advancing = false;
+      if (mine === session && playing) void refreshStatus();
+    }
   }
 
-  let last: NativeProgress | null = null;
+  async function refreshStatus(): Promise<void> {
+    if (mine !== session || !playing || advancing || polling) return;
+    const attempt = index;
+    polling = true;
+    try {
+      const status = await nativeStatus();
+      if (mine !== session || index !== attempt || !playing || advancing) return;
+      windowsPlayer?.sync(status);
+      if (windowsPlayer) paused = status.paused === true;
+      if (status.state === "playing") return;
+      if (status.state === "failed") {
+        void advance();
+        return;
+      }
+      playing = false;
+      const finished = last && last.durationMs > 0 &&
+        (status.reason === "eof" || last.positionMs / last.durationMs >= FINISHED_FRACTION);
+      if (item && finished && last) {
+        recordProgress(item, last.durationMs / 1000, last.durationMs / 1000, admitted);
+      }
+      await closeNative();
+      if (finished && mine + 1 === session) options.onNextEpisode?.();
+    } catch {
+      // Poll again if a status response was interrupted.
+    } finally {
+      polling = false;
+    }
+  }
+
+  wireControls(host, mine, skip, () => { if (playing && index + 1 < sources.length) void advance(); });
+  setStatus(host, "Preparing playback…");
+  const laidOut = windowsPlayer ? await windowsPlayer.layout() : true;
+  if (mine !== session) return;
+  if (!laidOut) {
+    setStatus(host, "The in-app video surface could not be opened.");
+    return;
+  }
   const stopListening = await onNativeProgress((progress) => {
-    if (mine !== session || progress.durationMs <= 0) return;
+    if (mine !== session || !playing || advancing || progress.durationMs <= 0) return;
     last = progress;
+    if (!options.media?.live) resume = progress.positionMs / 1000;
     if (item) recordProgress(item, progress.positionMs / 1000, progress.durationMs / 1000, admitted);
   });
   if (mine !== session) {
@@ -197,31 +285,9 @@ export async function playNative(stream: Stream, title: string, options: NativeP
     return;
   }
   unlisten = stopListening;
-
-  const refreshStatus = () => {
-    void nativeStatus()
-      .then((status) => {
-        if (mine !== session) return;
-        windowsPlayer?.sync(status);
-        if (windowsPlayer) paused = status.paused === true;
-        if (status.state === "playing") return;
-        const progress = last as NativeProgress | null;
-        const finished =
-          !!progress && progress.durationMs > 0 && progress.positionMs / progress.durationMs >= FINISHED_FRACTION;
-        if (status.state === "failed") {
-          setStatus(host, "Playback stopped unexpectedly.");
-          teardown();
-          return;
-        }
-        if (item && finished && progress) {
-          recordProgress(item, progress.durationMs / 1000, progress.durationMs / 1000, admitted);
-        }
-        void closeNative().then(() => {
-          if (finished) options.onNextEpisode?.();
-        });
-      })
-      .catch(() => undefined);
-  };
-  refreshStatus();
-  statusTimer = setInterval(refreshStatus, windowsPlayer ? 350 : STATUS_POLL_MS);
+  unlistenSleep = globalThis.lantern?.onSleepElapsed(() => {
+    if (mine === session) void closeNative();
+  }) ?? null;
+  statusTimer = setInterval(refreshStatus, desktop ? 350 : STATUS_POLL_MS);
+  await advance();
 }

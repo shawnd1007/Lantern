@@ -1,5 +1,8 @@
 const { app, BrowserWindow, ipcMain, protocol, shell } = require("electron");
 const path = require("node:path");
+const { existsSync } = require("node:fs");
+const { SleepTimer } = require("./sleep-timer.cjs");
+const { createWindowsUpdates } = require("./updates.cjs");
 const { MpvPlayer } = require("./mpv.cjs");
 const { VideoSurface } = require("./video-surface.cjs");
 const { appUrl, requestAddon, serveRenderer } = require("./transport.cjs");
@@ -19,6 +22,25 @@ if (smoke) {
 app.setAppUserModelId("org.lanternplayer.windows");
 
 function addHandlers(window, player, video) {
+  let playbackRequest = 0;
+  const sleep = new SleepTimer(() => {
+    if (!window.isDestroyed()) window.webContents.send("lantern:sleep-elapsed");
+    void stopPlayback(false).finally(() => app.quit());
+  });
+  const installed = app.isPackaged && existsSync(path.join(path.dirname(process.execPath), "Uninstall Lantern Player.exe"));
+  const updates = createWindowsUpdates(installed ? require("electron-updater").autoUpdater : null,
+    { version: app.getVersion(), installed });
+
+  function stopPlayback(keepPlaybackSettings) {
+    ++playbackRequest;
+    video.hide();
+    if (keepPlaybackSettings !== true) {
+      sleep.cancel();
+      if (!window.isDestroyed() && window.isFullScreen()) window.setFullScreen(false);
+    }
+    return player.stop();
+  }
+
   function handle(channel, callback) {
     ipcMain.handle(channel, (event, input) => {
       if (event.sender !== window.webContents || event.senderFrame !== window.webContents.mainFrame ||
@@ -29,22 +51,28 @@ function addHandlers(window, player, video) {
   handle("lantern:addon", ({ url, timeoutMs }) => requestAddon(url, timeoutMs));
   handle("lantern:video-layout", (rect) => video.layout(rect));
   handle("lantern:play", async (input) => {
-    if (!video.bounds) throw new Error("The in-app video surface is not ready.");
-    const handle = await video.open();
+    if (!video.bounds) return false;
+    const playback = ++playbackRequest;
     try {
+      const handle = await video.open();
+      if (playback !== playbackRequest) return false;
       await player.play(input, handle);
+      if (playback !== playbackRequest) return false;
       video.show();
-    } catch (error) {
-      video.hide();
-      throw error;
+      return true;
+    } catch {
+      if (playback === playbackRequest) video.hide();
+      return false;
     }
   });
-  handle("lantern:stop", () => {
-    video.hide();
-    if (!window.isDestroyed() && window.isFullScreen()) window.setFullScreen(false);
-    return player.stop();
+  handle("lantern:stop", stopPlayback);
+  handle("lantern:status", () => ({ ...player.status(), fullscreen: window.isFullScreen(), sleep: sleep.status() }));
+  handle("lantern:sleep", (input) => {
+    if (input?.option === "off" || player.status().state === "playing") return sleep.set(input);
+    return sleep.status();
   });
-  handle("lantern:status", () => ({ ...player.status(), fullscreen: window.isFullScreen() }));
+  handle("lantern:update-status", updates.status);
+  handle("lantern:update-act", updates.act);
   handle("lantern:fullscreen", (enabled) => {
     if (typeof enabled === "boolean" && player.status().state === "playing") window.setFullScreen(enabled);
   });
@@ -66,12 +94,18 @@ function addHandlers(window, player, video) {
     }
   });
   handle("lantern:subtitles", (tracks) => player.subtitles(tracks));
+  handle("lantern:subtitle-scale", (scale) => {
+    if (Number.isFinite(scale) && scale >= 0.6 && scale <= 1.8) {
+      return player.command(["set_property", "sub-scale", scale]);
+    }
+  });
   handle("lantern:pause", (paused) => {
     if (typeof paused === "boolean") return player.command(["set_property", "pause", paused]);
   });
   handle("lantern:seek", (seconds) => {
     if (Number.isFinite(seconds) && Math.abs(seconds) <= 3600) return player.command(["seek", seconds, "relative"]);
   });
+  return sleep;
 }
 
 void app.whenReady().then(async () => {
@@ -114,16 +148,17 @@ void app.whenReady().then(async () => {
     : path.join(__dirname, "..", "vendor", "mpv", "mpv.exe");
   const player = new MpvPlayer(mpvPath, (progress) => {
     if (!window.isDestroyed()) window.webContents.send("lantern:progress", progress);
-  }, smoke);
+  }, smoke, () => sleep.endVideo());
   const hostPath = app.isPackaged
     ? path.join(process.resourcesPath, "window-host", "LanternVideoHost.exe")
     : path.join(__dirname, "..", "vendor", "window-host", "LanternVideoHost.exe");
   const video = new VideoSurface(hostPath, window.getNativeWindowHandle().readBigUInt64LE());
-  addHandlers(window, player, video);
+  const sleep = addHandlers(window, player, video);
   let playerClosed = false;
   app.on("before-quit", (event) => {
     if (playerClosed) return;
     event.preventDefault();
+    sleep.cancel();
     void player.stop().finally(() => {
       video.close();
       playerClosed = true;
@@ -135,7 +170,7 @@ void app.whenReady().then(async () => {
   await window.loadURL(ROOT_URL);
   if (smoke) {
     try {
-      await require("../scripts/smoke.cjs").run(window, player, video);
+      await require("../scripts/smoke.cjs").run(window, player, video, app);
       video.close();
       app.exit(0);
     } catch (error) {

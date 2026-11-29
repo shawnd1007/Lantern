@@ -6,8 +6,9 @@ Lantern Player is an open-source Windows media player for Stremio add-ons. It br
 
 - Browse movies and series with the built-in Cinemeta catalogs. Install add-ons to bring in more feeds under Home, Discover, and Live.
 - Paste a Stremio install link or an HTTPS manifest URL. Add-ons configured with a debrid provider can supply direct playback links.
-- Use **Watch** to play the highest-ranked compatible source, or pick one manually from **Sources**.
-- Play direct HTTP(S) and HLS streams with fullscreen, seeking, volume, audio tracks, and subtitles. The library and Continue Watching are stored on your device.
+- Use **Watch** to try ranked sources in order. Lantern advances past unavailable sources and can switch manually with **Next source**.
+- Set a sleep timer to close Lantern after a countdown or at the end of the current video.
+- Play direct HTTP(S) and HLS streams with fullscreen, seeking, volume, English audio by default when available, and adjustable text subtitles. The library and Continue Watching are stored on your device.
 
 The current preview targets Windows x64. Torrents, Usenet, Stremio account sync, and built-in debrid account management are outside its scope. Add-on requests use HTTPS or local loopback, and playback supports Referer, Origin, and User-Agent hints on HTTPS streams.
 
@@ -41,6 +42,10 @@ Run `npm test` for the desktop tests and `npm run test:renderer` for the rendere
 ```powershell
 .\scripts\Test-Smoke.ps1 -FfmpegPath 'C:\path\to\ffmpeg.exe'
 ```
+
+## Windows updates
+
+Use the Windows installer once, then open **Settings → Updates** to check for releases, download one, and restart into the updated app. Installed builds check this repository’s GitHub Releases. For each Windows release, publish the setup executable, its matching blockmap, and the generated `latest.yml` together. Keep the version and versioned artifact naming consistent so installed clients can download only the changed data when blockmaps are available.
 
 ## Upstream and license
 

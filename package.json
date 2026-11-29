@@ -1,7 +1,7 @@
 {
   "name": "lantern-player",
   "productName": "Lantern Player",
-  "version": "0.2.0",
+  "version": "0.3.1",
   "description": "An open-source Windows player for Stremio add-ons",
   "author": "Lantern Player contributors",
   "license": "GPL-3.0-only",
@@ -53,12 +53,24 @@
     "win": {
       "target": "nsis",
       "icon": "assets/lantern.ico",
-      "artifactName": "Lantern-Player-0.2.0-windows-x64-setup.exe"
+      "artifactName": "Lantern-Player-${version}-windows-${arch}-setup.${ext}"
     },
     "nsis": {
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true
-    }
+    },
+    "electronUpdaterCompatibility": ">=6.8.11",
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "shawnd1007",
+        "repo": "Lantern",
+        "releaseType": "release"
+      }
+    ]
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
   }
 }

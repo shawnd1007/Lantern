@@ -17,9 +17,10 @@ const fixture = {
   catalogs: [{ type: "movie", id: "matinee", name: "Test Matinee" }]
 };
 
-async function run(window, player, videoSurface) {
+async function run(window, player, videoSurface, app) {
   const fixtureDir = process.env.LANTERN_TEST_FIXTURE;
-  const video = await readFile(path.join(fixtureDir, "matinee.mp4"));
+  const goodVideo = await readFile(path.join(fixtureDir, "matinee.mp4"));
+  const notice = await readFile(path.join(fixtureDir, "provider-notice.mp4"));
   const requests = new Set();
   const expectedQuery = "?configuration=fixture";
   let local;
@@ -28,8 +29,19 @@ async function run(window, player, videoSurface) {
       const url = new URL(req.url, local);
       const item = { id: titleId, type: "movie", name: title, releaseInfo: "2026",
         description: "A locally generated test clip with color bars and an audio tone." };
-      if (url.pathname === "/media/matinee.mp4") {
-        requests.add("/media/matinee.mp4");
+      if (url.pathname === "/media/provider-redirect") {
+        requests.add(url.pathname);
+        res.writeHead(302, { location: "/static/no_matching_file.mp4" }).end();
+        return;
+      }
+      if (url.pathname === "/media/unavailable") {
+        requests.add(url.pathname);
+        res.writeHead(503).end("Content unavailable");
+        return;
+      }
+      if (["/media/matinee.mp4", "/static/no_matching_file.mp4", "/media/opaque.mp4"].includes(url.pathname)) {
+        const video = url.pathname === "/media/opaque.mp4" ? notice : goodVideo;
+        requests.add(url.pathname);
         const range = /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? "");
         if (range) {
           const start = Number(range[1]);
@@ -68,6 +80,9 @@ async function run(window, player, videoSurface) {
           case "/configured/meta/movie/" + titleId + ".json": data = { meta: item }; break;
           case "/configured/stream/movie/" + titleId + ".json":
             data = { streams: [
+              { name: "4K broken provider redirect", url: local + "/media/provider-redirect" },
+              { name: "1440p unavailable", url: local + "/media/unavailable" },
+              { name: "1440p provider response", url: local + "/media/opaque.mp4" },
               { name: "1080p MP4", url: local + "/media/matinee.mp4" },
               { name: "720p HLS", url: local + "/media/hls.m3u8" }
             ] };
@@ -114,7 +129,7 @@ async function run(window, player, videoSurface) {
     await evaluate('document.querySelector("[data-nav=home]").click()');
     await until("add-on catalog in Home", () => evaluate('!!Array.from(document.querySelectorAll("a")).find(a => a.href.includes("lantern-fixture"))'), 25000);
     await evaluate('Array.from(document.querySelectorAll("a")).find(a => a.href.includes("lantern-fixture")).click()');
-    await until("ranked Watch button", () => evaluate('!!document.querySelector("[data-action=play-best] span")?.textContent.includes("1080p")'));
+    await until("ranked Watch button", () => evaluate('!!document.querySelector("[data-action=play-best] span")?.textContent.includes("4K")'));
     assert.ok(requests.has("/configured/catalog/movie/matinee.json"));
     assert.ok(requests.has("/configured/meta/movie/" + titleId + ".json"));
     assert.ok(requests.has("/configured/stream/movie/" + titleId + ".json"));
@@ -124,7 +139,15 @@ async function run(window, player, videoSurface) {
 
     window.showInactive();
     await evaluate('document.querySelector("[data-action=play-best]").click()');
-    await until("ranked MP4 opened in mpv", () => evaluate('document.querySelector("[data-native-action=pause]")?.disabled === false'));
+    await until("ranked MP4 opened after the failed links and the playable Content unavailable notice", () => evaluate(
+      'document.querySelector("[data-native-action=pause]")?.disabled === false && ' +
+      'document.querySelector("[data-native-source]")?.textContent === "Source 4 of 5"'));
+    assert.ok(requests.has("/media/provider-redirect"));
+    assert.ok(requests.has("/media/unavailable"));
+    assert.ok(requests.has("/media/opaque.mp4"));
+    assert.ok(requests.has("/media/matinee.mp4"));
+    await until("English plays even though the French audio track is marked default", () =>
+      player.status().tracks.some(track => track.type === "audio" && track.lang === "eng" && track.selected));
     async function embeddedBounds() {
       const result = await videoSurface.inspect(player.current?.child.pid);
       if (!result.startsWith("visible ")) return null;
@@ -151,10 +174,12 @@ async function run(window, player, videoSurface) {
     assert.ok(await player.command(["screenshot-to-file", videoFrame, "video"]));
     const frame = await readFile(videoFrame);
     assert.ok(frame.length > 5000, "mpv wrote a decoded video frame");
-    await delay(300);
+    const chrome = await window.webContents.capturePage();
+    await writeFile(path.join(fixtureDir, "player-controls.png"), chrome.toPNG());
     const appFrame = path.join(fixtureDir, "embedded-player.png");
     window.setAlwaysOnTop(true);
     try {
+      await delay(600);
       const hwnd = window.getNativeWindowHandle().readBigUInt64LE();
       await runFile("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
         path.join(__dirname, "Capture-TestWindow.ps1"), "-WindowHandle", String(hwnd), "-OutputPath", appFrame],
@@ -168,6 +193,15 @@ async function run(window, player, videoSurface) {
       '!document.querySelector("[data-native-audio]").disabled && !document.querySelector("[data-native-subtitles]").disabled'));
     await evaluate('const s = document.querySelector("[data-native-subtitles]"); s.selectedIndex = 1; s.dispatchEvent(new Event("change")); true');
     await until("subtitle selection applies to mpv", () => player.status().tracks.some(t => t.type === "sub" && t.selected));
+    await evaluate('const size = document.querySelector("[data-native-subtitle-size]"); size.value = "1.4"; ' +
+      'size.dispatchEvent(new Event("input")); size.dispatchEvent(new Event("change")); true');
+    await until("subtitle size changes in mpv", async () => (await player.request(["get_property", "sub-scale"])).data === 1.4);
+    assert.equal(await evaluate('document.querySelector("[data-native-subtitle-size-output]").value'), "140%");
+    const french = player.status().tracks.find(track => track.type === "audio" && track.lang === "fra");
+    assert.ok(french, "alternate audio is present");
+    await evaluate('const a = document.querySelector("[data-native-audio]"); a.value = ' +
+      JSON.stringify(String(french.id)) + '; a.dispatchEvent(new Event("change")); true');
+    await until("manual audio selection still works", () => player.status().tracks.some(t => t.id === french.id && t.type === "audio" && t.selected));
     await evaluate('const v = document.querySelector("[data-native-volume]"); v.value = "72"; v.dispatchEvent(new Event("input")); true');
     await until("volume control applies to mpv", () => player.status().volume === 72);
     assert.ok(requests.has("/media/matinee.mp4"));
@@ -186,7 +220,15 @@ async function run(window, player, videoSurface) {
     await until("native child leaves after playback closes", async () => (await videoSurface.inspect(oldPid)) === "none");
     await until("resume action", () => evaluate('document.querySelector("[data-action=play-best]")?.textContent.includes("Resume")'));
     await evaluate('document.querySelector("[data-action=play-best]").click()');
-    await until("resumed MP4", () => player.current?.loaded && player.current?.position > 8);
+    await until("resumed MP4 and enabled Next source control", async () =>
+      player.current?.loaded && player.current?.position > 8 &&
+      await evaluate('document.querySelector("[data-native-action=next-source]")?.disabled === false'));
+    assert.equal((await player.request(["get_property", "sub-scale"])).data, 1.4, "subtitle size carries to the next playback");
+    await until("new playback returns to English", () =>
+      player.status().tracks.some(track => track.type === "audio" && track.lang === "eng" && track.selected));
+    player.current.child.kill();
+    await until("an unexpected mpv exit switches to HLS without a click", async () => player.current?.loaded &&
+      requests.has("/media/hls.m3u8") && await evaluate('document.querySelector("[data-native-source]").textContent === "Source 5 of 5"'));
     await evaluate('document.querySelector("[data-native-action=close]").click()');
     await until("return from resumed playback", () => evaluate('document.querySelector("#player").classList.contains("hidden")'));
 
@@ -196,9 +238,14 @@ async function run(window, player, videoSurface) {
     await until("HLS plays in the embedded child", async () =>
       player.current?.loaded && requests.has("/media/hls.m3u8") && !!(await embeddedBounds()));
     assert.ok([...requests].some((url) => /^\/media\/hls\d+\.ts$/.test(url)));
-    await player.stop();
+    await evaluate('const timer = document.querySelector("[data-native-sleep]"); timer.value = "end"; timer.dispatchEvent(new Event("change")); true');
+    await until("end-of-video sleep timer is armed", () => evaluate('window.lantern.status().then(s => s.sleep.option === "end")'));
+    const quit = once(app, "before-quit");
+    await evaluate('window.lantern.seekTo(22).then(() => true)');
+    await Promise.race([quit, delay(15000).then(() => { throw Error("The sleep option did not close Lantern."); })]);
+    assert.equal(player.status().state, "idle", "playback stops before the app starts quitting");
 
-    console.log("Windows smoke test passed: embedded MP4 and HLS, resize, fullscreen, subtitles, volume, pause, timeline, and resume.");
+    console.log("Windows smoke test passed: HTTP failure and playable notice skipped, interrupted playback switched automatically, English defaulted, subtitle size persisted, and the timer quit Lantern.");
   } finally {
     server.closeAllConnections();
     await new Promise((resolve) => server.close(resolve));

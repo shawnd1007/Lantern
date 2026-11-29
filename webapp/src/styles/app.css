@@ -2666,6 +2666,18 @@ html:has(.lantern-playback:not(.hidden)) { overflow: hidden; }
 .lantern-playback-back {
   justify-self: start;
 }
+.lantern-source-counter {
+  grid-area: 1 / 3;
+  justify-self: end;
+  color: #d5cfc8;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+}
+.lantern-playback [data-native-action="next-source"][hidden],
+.lantern-sleep-remaining:empty { display: none; }
+.lantern-sleep-remaining { font-size: 0.8rem; }
+.lantern-subtitle-size input { width: clamp(54px, 7vw, 88px); }
+.lantern-subtitle-size output { min-width: 3.2em; font-variant-numeric: tabular-nums; }
 .lantern-player-buttons .lantern-player-pause {
   border-color: #916333;
   background: #f0ac58;

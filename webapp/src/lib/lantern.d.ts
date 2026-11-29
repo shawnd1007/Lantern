@@ -1,12 +1,22 @@
 import type { MpvStatus, NativeProgress } from "./desktop";
 import type { SubtitleTrack } from "./addon";
 
+type SleepOption = "off" | "end" | 15 | 30 | 60 | 90 | 120;
+type SleepStatus = { option: SleepOption; deadline?: number };
+type UpdateStatus = { version: string; phase: "idle" | "uninstalled" | "checking" | "available" | "current" |
+  "downloading" | "ready" | "installing" | "no-release" | "error"; latest?: string; percent?: number };
+
 declare global {
   var lantern: {
     requestAddon(url: string, timeoutMs?: number): Promise<unknown>;
-    play(input: { url: string; start: number | null; title?: string; headers?: Record<string, string> }): Promise<void>;
-    stop(): Promise<void>;
+    play(input: { url: string; start: number | null; title?: string; headers?: Record<string, string>;
+      longForm?: boolean; live?: boolean; subtitleScale?: number }): Promise<boolean>;
+    stop(keepPlaybackSettings?: boolean): Promise<void>;
     status(): Promise<MpvStatus>;
+    sleep(input: { option: SleepOption }): Promise<SleepStatus>;
+    updateStatus(): Promise<UpdateStatus>;
+    updateAction(): Promise<UpdateStatus>;
+    onSleepElapsed(callback: () => void): () => void;
     layoutVideo(rect: { left: number; top: number; right: number; bottom: number; scale: number }): Promise<boolean>;
     fullscreen(enabled: boolean): Promise<void>;
     seekTo(seconds: number): Promise<void>;
@@ -15,6 +25,7 @@ declare global {
     pause(paused: boolean): Promise<void>;
     seek(seconds: number): Promise<void>;
     subtitles(tracks: SubtitleTrack[]): Promise<void>;
+    subtitleScale(scale: number): Promise<boolean>;
     onProgress(callback: (progress: NativeProgress) => void): () => void;
   } | undefined;
 }
