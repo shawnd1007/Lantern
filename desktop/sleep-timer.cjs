@@ -12,7 +12,8 @@ class SleepTimer {
     if (option !== "off" && option !== "end" && !MINUTES.has(option)) return this.status();
     this.cancel();
     if (option === "off") return this.status();
-    this.plan = { option };
+    const action = input?.action === "sleep-displays" ? "sleep-displays" : "close";
+    this.plan = { option, action };
     if (typeof option === "number") {
       const milliseconds = option * 60 * 1000;
       this.plan.deadline = this.clock.now() + milliseconds;
@@ -31,8 +32,9 @@ class SleepTimer {
 
   finish() {
     if (this.plan.option === "off") return;
+    const { action } = this.plan;
     this.cancel();
-    this.onElapsed();
+    this.onElapsed(action);
   }
 
   cancel() {

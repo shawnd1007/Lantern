@@ -44,6 +44,7 @@ export interface Settings {
   // Playback
   directLinksOnly: boolean; // hide torrent/magnet sources; only direct + debrid links play
   skipStep: number; // player skip granularity in seconds (10 | 15 | 30)
+  sleepDisplaysOnTimer: boolean; // Windows desktop only
   // Notifications
   episodeAlerts: boolean; // browser notification when a new episode of an opened series is about to air
   // Streams (filter + ranking, the web twin of iOSSettingsView's Streams group)
@@ -128,6 +129,7 @@ const DEFAULTS: Settings = {
   tmdbKey: "",
   directLinksOnly: false,
   skipStep: 10,
+  sleepDisplaysOnTimer: false,
   episodeAlerts: false,
   useAddonOrder: false,
   sourceOrder: ["debrid", "usenet", "torrent", "direct"],

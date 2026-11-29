@@ -55,7 +55,7 @@ test("English dialogue wins over default foreign audio and English commentary", 
   assert.equal(englishAudio([tracks[0]]), null);
 });
 
-test("sleep timer triggers close on schedule or at the end and cancels prior deadlines", () => {
+test("sleep timer runs the selected action on schedule or at the end and cancels prior deadlines", () => {
   const actions = [];
   const callbacks = new Map();
   const clock = {
@@ -63,20 +63,26 @@ test("sleep timer triggers close on schedule or at the end and cancels prior dea
     schedule: (callback, ms) => { callbacks.set(ms, callback); return ms; },
     clear: (id) => callbacks.delete(id)
   };
-  const sleep = new SleepTimer(() => actions.push("close"), clock);
-  assert.deepEqual(sleep.set({ option: 15 }), { option: 15, deadline: 906000 });
+  const sleep = new SleepTimer((action) => actions.push(action), clock);
+  assert.deepEqual(sleep.set({ option: 15 }), { option: 15, action: "close", deadline: 906000 });
   sleep.endVideo();
   assert.deepEqual(actions, []);
   callbacks.get(900000)();
   assert.deepEqual(actions, ["close"]);
-  sleep.set({ option: "end" });
+  sleep.set({ option: "end", action: "sleep-displays" });
   sleep.endVideo();
   sleep.endVideo();
-  assert.deepEqual(actions, ["close", "close"]);
+  assert.deepEqual(actions, ["close", "sleep-displays"]);
   sleep.set({ option: 30 });
+  assert.deepEqual(sleep.set({ option: 15, action: "sleep-displays" }),
+    { option: 15, action: "sleep-displays", deadline: 906000 });
+  assert.equal(callbacks.has(1800000), false);
+  callbacks.get(900000)();
+  sleep.set({ option: 30, action: "invalid" });
+  assert.equal(sleep.status().action, "close");
   sleep.cancel();
   assert.equal(callbacks.size, 0);
-  assert.deepEqual(actions, ["close", "close"]);
+  assert.deepEqual(actions, ["close", "sleep-displays", "sleep-displays"]);
 });
 
 test("Windows updates require an installed app and a user action at download and install", async () => {

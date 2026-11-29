@@ -341,12 +341,42 @@ async function run(window, player, videoSurface, app) {
     await evaluate('location.hash = "#/library"');
     await until("completed movie stays in history after leaving Continue Watching", () => evaluate(
       'document.querySelector(".playback-history .watched-badge") && !document.getElementById("rail-cw")'));
+    await evaluate('location.hash = "#/settings"');
+    await until("Windows sleep action defaults to closing Lantern", () => evaluate(
+      '!!document.querySelector("[data-timer-action=close].selected")'));
+    await evaluate('document.querySelector("[data-timer-action=sleep-displays]").click()');
+    window.webContents.reload();
+    await until("display sleep preference survives a reload", () => evaluate(
+      '!!document.querySelector("[data-timer-action=sleep-displays].selected")'));
+    await evaluate('location.hash = "#/library"');
+    await until("history is available after returning from Settings", () => evaluate('!!document.querySelector(".playback-history a")'));
     await evaluate('document.querySelector(".playback-history a").click()');
     await until("completed title can be replayed", () => evaluate('!!document.querySelector("[data-action=play-best]")'));
     await evaluate('document.querySelector("[data-action=play-best]").click()');
     await until("replay starts without a saved resume", () => player.current?.loaded && player.current.position < 5);
-    await evaluate('const timer = document.querySelector("[data-native-sleep]"); timer.value = "end"; timer.dispatchEvent(new Event("change")); true');
-    await until("end-of-video sleep timer is armed", () => evaluate('window.lantern.status().then(s => s.sleep.option === "end")'));
+    const armEndTimer = '(() => { const timer = document.querySelector("[data-native-sleep]"); ' +
+      'timer.value = "end"; return timer.dispatchEvent(new Event("change")); })()';
+    await evaluate(armEndTimer);
+    await until("end-of-video timer is armed to sleep displays", () => evaluate(
+      'window.lantern.status().then(s => s.sleep.option === "end" && s.sleep.action === "sleep-displays")'));
+    let displaySleepRequested = false;
+    videoSurface.sleepDisplays = () => {
+      displaySleepRequested = !player.current || player.current.ended;
+    };
+    await evaluate('window.lantern.seekTo(22).then(() => true)');
+    await until("display sleep follows playback shutdown and Lantern stays open", () => displaySleepRequested && evaluate(
+      'document.querySelector("#player").classList.contains("hidden")'));
+    await evaluate('location.hash = "#/settings"');
+    await until("close action is available", () => evaluate('!!document.querySelector("[data-timer-action=close]")'));
+    await evaluate('document.querySelector("[data-timer-action=close]").click(); location.hash = "#/library"');
+    await until("history is available again", () => evaluate('!!document.querySelector(".playback-history a")'));
+    await evaluate('document.querySelector(".playback-history a").click()');
+    await until("replay is available after display sleep", () => evaluate('!!document.querySelector("[data-action=play-best]")'));
+    await evaluate('document.querySelector("[data-action=play-best]").click()');
+    await until("replay starts after display sleep", () => player.current?.loaded && !player.current.ended);
+    await evaluate(armEndTimer);
+    await until("end-of-video timer is armed to close Lantern", () => evaluate(
+      'window.lantern.status().then(s => s.sleep.option === "end" && s.sleep.action === "close")'));
     const quit = once(app, "before-quit");
     await evaluate('window.lantern.seekTo(22).then(() => true)');
     await Promise.race([quit, delay(15000).then(() => { throw Error("The sleep option did not close Lantern."); })]);

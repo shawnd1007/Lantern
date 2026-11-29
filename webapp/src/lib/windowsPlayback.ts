@@ -68,7 +68,8 @@ export class WindowsPlayback {
     const setSleep = () => {
       const value = this.sleepTimer.value;
       const option = value === "off" || value === "end" ? value : Number(value) as 15 | 30 | 60 | 90 | 120;
-      void globalThis.lantern?.sleep({ option });
+      const action = getSettings().sleepDisplaysOnTimer === true ? "sleep-displays" : "close";
+      void globalThis.lantern?.sleep({ option, action });
     };
     this.sleepTimer.onchange = setSleep;
     this.timeline.onpointerdown = () => { this.dragging = true; };
@@ -169,7 +170,9 @@ export class WindowsPlayback {
       this.sleepTimer.value = String(status.sleep.option);
       this.sleepRemaining.textContent = status.sleep.deadline
         ? time(Math.ceil((status.sleep.deadline - Date.now()) / 1000))
-        : status.sleep.option === "end" ? "Closes at end" : "";
+        : status.sleep.option === "end"
+          ? status.sleep.action === "sleep-displays" ? "Displays sleep at end" : "Closes at end"
+          : "";
     }
     this.sleepTimer.disabled = !this.playing && this.sleepTimer.value === "off";
     this.subtitleSize.disabled = !this.playing;

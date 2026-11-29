@@ -1,8 +1,6 @@
-import type { MpvStatus, NativeProgress } from "./desktop";
+import type { MpvStatus, NativeProgress, SleepAction, SleepOption, SleepStatus } from "./desktop";
 import type { SubtitleTrack } from "./addon";
 
-type SleepOption = "off" | "end" | 15 | 30 | 60 | 90 | 120;
-type SleepStatus = { option: SleepOption; deadline?: number };
 type UpdateStatus = { version: string; phase: "idle" | "uninstalled" | "checking" | "available" | "current" |
   "downloading" | "ready" | "installing" | "no-release" | "error"; latest?: string; percent?: number };
 
@@ -15,7 +13,7 @@ declare global {
       longForm?: boolean; live?: boolean; subtitleScale?: number }): Promise<boolean>;
     stop(keepPlaybackSettings?: boolean): Promise<void>;
     status(): Promise<MpvStatus>;
-    sleep(input: { option: SleepOption }): Promise<SleepStatus>;
+    sleep(input: { option: SleepOption; action?: SleepAction }): Promise<SleepStatus>;
     updateStatus(): Promise<UpdateStatus>;
     updateAction(): Promise<UpdateStatus>;
     onSleepElapsed(callback: () => void): () => void;

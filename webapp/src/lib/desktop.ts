@@ -126,12 +126,16 @@ async function prepareTorrent(stream: Stream, hash: string): Promise<void> {
 // ---- Native mpv sessions ----------------------------------------------------------------------------
 
 /** mpv state reported by the shell (`mpv_status`). */
+export type SleepOption = "off" | "end" | 15 | 30 | 60 | 90 | 120;
+export type SleepAction = "close" | "sleep-displays";
+export type SleepStatus = { option: SleepOption; action?: SleepAction; deadline?: number };
+
 export interface MpvStatus {
   state: "playing" | "idle" | "failed";
   reason?: string;
   fullscreen?: boolean;
   pointer?: { x: number; y: number };
-  sleep?: { option: "off" | "end" | 15 | 30 | 60 | 90 | 120; deadline?: number };
+  sleep?: SleepStatus;
   paused?: boolean;
   volume?: number;
   positionMs?: number;

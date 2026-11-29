@@ -8,6 +8,9 @@ using System.Windows.Forms;
 internal sealed class VideoSurface : NativeWindow
 {
     private const int WorkMessage = 0x8001;
+    private const int SystemCommand = 0x0112;
+    private const int MonitorPower = 0xF170;
+    private const int MonitorOff = 2;
     private const int ChildWindow = 0x40000000;
     private const int Disabled = 0x08000000;
     private const int ClipSiblings = 0x04000000;
@@ -33,6 +36,7 @@ internal sealed class VideoSurface : NativeWindow
     [DllImport("user32.dll")] private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr window, out uint pid);
     [DllImport("user32.dll")] private static extern bool PostMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
+    [DllImport("user32.dll")] private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
     [DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr window, int command);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll")] private static extern bool EnumChildWindows(IntPtr window, ChildVisitor visitor, IntPtr state);
@@ -52,6 +56,18 @@ internal sealed class VideoSurface : NativeWindow
     [STAThread]
     private static int Main(string[] args)
     {
+        if (args.Length == 1 && args[0] == "--sleep-displays") {
+            var window = new NativeWindow();
+            window.CreateHandle(new CreateParams());
+            try {
+                // The default window procedure powers down the session's displays. Windows handles wake on input.
+                SendMessage(window.Handle, SystemCommand, new IntPtr(MonitorPower), new IntPtr(MonitorOff));
+            } finally {
+                window.DestroyHandle();
+            }
+            return 0;
+        }
+
         uint owner;
         uint actualOwner;
         long handle;

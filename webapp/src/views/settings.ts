@@ -104,7 +104,7 @@ export function renderSettings(target: HTMLElement): void {
       ${profilesSection()}
       ${globalThis.lantern ? "" : accountSection()}
       ${metadataSection(s.mdblistKey, s.tmdbKey)}
-      ${playbackSection(s.directLinksOnly, s.skipStep, s.preferredQuality, s.autoplayTrailers)}
+      ${playbackSection(s)}
       ${notificationsSection(s.episodeAlerts)}
       ${streamsSection(s)}
       ${appearanceSection(s.accentID, s.background, s.textScale, s.performance)}
@@ -216,12 +216,7 @@ function metadataSection(mdblistKey: string, tmdbKey: string): string {
   );
 }
 
-function playbackSection(
-  directLinksOnly: boolean,
-  skipStep: number,
-  preferredQuality: number,
-  autoplay: boolean,
-): string {
+function playbackSection({ directLinksOnly, skipStep, preferredQuality, autoplayTrailers, sleepDisplaysOnTimer }: Settings): string {
   const quality = segmented(
     [
       { value: "0", label: "Auto", on: preferredQuality === 0 },
@@ -238,11 +233,20 @@ function playbackSection(
     "set-skip",
     "skip",
   );
-  const body =
+  let body =
     row("Direct links only", toggle("toggle-direct", directLinksOnly), "Hide torrent and magnet sources; only direct and debrid links play") +
     row("Preferred quality", quality, "Auto-play the best source at or under this resolution") +
     row("Skip step", skip, "How far the player skip controls jump") +
-    row("Autoplay trailers", toggle("toggle-autoplay", autoplay), "Play a muted preview on the featured hero");
+    row("Autoplay trailers", toggle("toggle-autoplay", autoplayTrailers), "Play a muted preview on the featured hero");
+  if (globalThis.lantern) {
+    const sleepDisplays = sleepDisplaysOnTimer === true;
+    const timerAction = segmented([
+      { value: "close", label: "Close Lantern", on: !sleepDisplays },
+      { value: "sleep-displays", label: "Sleep displays", on: sleepDisplays },
+    ], "set-sleep-timer-action", "timer-action");
+    body += row("When the sleep timer ends", timerAction,
+      "Sleep displays stops playback and keeps Lantern open. Move the mouse or press a key to wake the displays.");
+  }
   return group("Playback", body);
 }
 
@@ -581,6 +585,8 @@ export function handleSettingsClick(target: EventTarget | null): boolean {
       return commit({ directLinksOnly: !getSettings().directLinksOnly });
     case "toggle-autoplay":
       return commit({ autoplayTrailers: !getSettings().autoplayTrailers });
+    case "set-sleep-timer-action":
+      return globalThis.lantern ? commit({ sleepDisplaysOnTimer: d.timerAction === "sleep-displays" }) : false;
     case "toggle-alerts":
       return toggleAlerts();
     case "source-move":

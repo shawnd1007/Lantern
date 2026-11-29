@@ -28,9 +28,13 @@ app.setAppUserModelId("org.lanternplayer.windows");
 
 function addHandlers(window, player, video) {
   let playbackRequest = 0;
-  const sleep = new SleepTimer(() => {
+  const sleep = new SleepTimer((action) => {
+    const stopped = stopPlayback(false);
     if (!window.isDestroyed()) window.webContents.send("lantern:sleep-elapsed");
-    void stopPlayback(false).finally(() => app.quit());
+    void stopped.finally(() => {
+      if (action === "close") app.quit();
+      else if (!window.isDestroyed()) video.sleepDisplays();
+    });
   });
   const installed = app.isPackaged && existsSync(path.join(path.dirname(process.execPath), `Uninstall ${productName}.exe`));
   const updates = createWindowsUpdates(installed ? require("electron-updater").autoUpdater : null,

@@ -1,4 +1,4 @@
-const { spawn } = require("node:child_process");
+const { execFile, spawn } = require("node:child_process");
 const { EventEmitter } = require("node:events");
 const { createInterface } = require("node:readline");
 
@@ -76,6 +76,12 @@ class VideoSurface {
 
   show() { this.send("show"); }
   hide() { this.send("hide"); }
+
+  sleepDisplays() {
+    execFile(this.binary, ["--sleep-displays"], { windowsHide: true, timeout: 3000 }, (error) => {
+      if (error) console.error("Lantern could not put the displays to sleep.", error.message);
+    });
+  }
 
   close() {
     const child = this.child;
