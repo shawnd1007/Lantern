@@ -8,6 +8,14 @@ Open [the latest Lantern release](https://github.com/shawnd1007/Lantern/releases
 
 If you already use Lantern Player, open **Settings → Updates → Check for updates**. Updates keep your add-ons, settings, Watchlist, and playback history and open Lantern normally.
 
+## Screenshots
+
+| Home | Discover |
+| --- | --- |
+| [![Lantern Home with a featured movie and streaming service catalogs](docs/screenshots/home.jpg)](docs/screenshots/home.jpg) | [![Discover with the Series filter selected and a grid of posters](docs/screenshots/discover.jpg)](docs/screenshots/discover.jpg) |
+| **Series details** | **Guided setup** |
+| [![Breaking Bad series details with playback and Watchlist controls](docs/screenshots/series-details.jpg)](docs/screenshots/series-details.jpg) | [![First-launch guide for connecting AIOMetadata and AIOStreams](docs/screenshots/guided-setup.png)](docs/screenshots/guided-setup.png) |
+
 ## First launch
 
 New profiles open a guide for two add-ons. You can use **Set up later** and return from **Add-ons → Guided setup**.
