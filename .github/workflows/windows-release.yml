@@ -48,7 +48,30 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npx --yes npm@12.2.0 --prefix webapp ci
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          .\scripts\Get-Mpv.ps1
+      - name: Extract the pinned mpv runtime
+        if: steps.release.outputs.build == 'True'
+        shell: pwsh
+        run: |
+          # The original upstream archive was removed from mpv's rolling release.
+          # Lantern 0.5.0 shipped the same verified runtime and license.
+          $cache = Join-Path $env:RUNNER_TEMP 'lantern-mpv'
+          New-Item -ItemType Directory -Force -Path $cache | Out-Null
+          $installer = Join-Path $cache 'Lantern-Player-0.5.0-windows-x64-setup.exe'
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest -Uri 'https://github.com/shawnd1007/Lantern/releases/download/v0.5.0/Lantern-Player-0.5.0-windows-x64-setup.exe' -OutFile $installer
+          if ((Get-FileHash -LiteralPath $installer).Hash -ne '0C31B6CC89F95C71F108F287E86ABFF7C347D178A80431044544911EBFA50884') {
+            throw "Lantern 0.5.0 installer checksum did not match."
+          }
+          $sevenZip = Join-Path $env:ProgramFiles '7-Zip\7z.exe'
+          & $sevenZip x $installer '$PLUGINSDIR\app-64.7z' "-o$cache" -y -bso0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $payload = Join-Path $cache '$PLUGINSDIR\app-64.7z'
+          $vendor = Join-Path $PWD 'vendor\mpv'
+          & $sevenZip e $payload '-i!resources\mpv\*' "-o$vendor" -y -bso0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-FileHash -LiteralPath (Join-Path $vendor 'mpv.exe')).Hash -ne '505ED0BDC398E234496B6D40993EB7FBDC11F37A7383B2FDD97577E06068895F') {
+            throw "mpv executable checksum did not match."
+          }
       - name: Test and package Windows
         if: steps.release.outputs.build == 'True'
         shell: pwsh
