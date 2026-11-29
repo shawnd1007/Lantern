@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { spawn } = require("node:child_process");
 const { once } = require("node:events");
-const { mkdtemp, readFile, writeFile } = require("node:fs/promises");
+const { mkdtemp, readFile, unlink, writeFile } = require("node:fs/promises");
 const path = require("node:path");
 const http = require("node:http");
 const { setTimeout: delay } = require("node:timers/promises");
@@ -44,10 +44,11 @@ async function verifyPlayback(evaluate, file) {
   }
 }
 
-async function verify() {
-  const app = path.resolve(process.argv[2]);
-  const directory = path.resolve(process.argv[3]);
-  const profile = await mkdtemp(path.join(directory, "package-profile-"));
+async function withPackagedApp(app, profile, run) {
+  const possibleProfiles = [profile, path.join(profile, "Lantern Player")];
+  await Promise.all(possibleProfiles.map((base) => unlink(path.join(base, "DevToolsActivePort")).catch((error) => {
+    if (error.code !== "ENOENT") throw error;
+  })));
   const child = spawn(app, ["--user-data-dir=" + profile, "--remote-debugging-port=0"], {
     stdio: "ignore", windowsHide: true, env: { ...process.env, APPDATA: profile }
   });
@@ -55,7 +56,7 @@ async function verify() {
   let socket;
   try {
     const port = await waitFor(async () => {
-      for (const base of [profile, path.join(profile, "Lantern Player")]) {
+      for (const base of possibleProfiles) {
         const contents = await readFile(path.join(base, "DevToolsActivePort"), "utf8").catch(() => "");
         const number = Number(contents.split(/\r?\n/)[0]);
         if (number > 0) return number;
@@ -91,7 +92,75 @@ async function verify() {
     }
     const evaluate = async (expression) =>
       (await call("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })).result.value;
-    await waitFor(() => evaluate("document.title === 'Lantern Player' && !!document.querySelector('[data-nav=home]')"),
+    await run(evaluate, call);
+  } finally {
+    if (child.exitCode === null && socket?.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ id: 0, method: "Browser.close" }));
+      await Promise.race([once(child, "exit"), delay(3000)]);
+    }
+    socket?.close();
+    if (child.exitCode === null) {
+      child.kill();
+      await Promise.race([once(child, "exit"), delay(2000)]);
+    }
+  }
+}
+
+async function verifyUpgrade(previous, app, directory) {
+  const profile = await mkdtemp(path.join(directory, "upgrade-profile-"));
+  const manifest = { id: "org.lantern.upgrade-fixture", name: "Legacy Fixture Add-on", version: "1.0.0",
+    types: ["movie"], resources: ["stream"] };
+  const server = http.createServer((_request, response) => {
+    response.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(manifest));
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const url = "http://127.0.0.1:" + server.address().port + "/manifest.json";
+  const saved = {
+    "vortx.web.addons.v1": JSON.stringify([url]),
+    "vortx.web.settings.v1": JSON.stringify({ skipStep: 30 }),
+    "vortx.web.library.v1": JSON.stringify([{ id: "fixture:legacy", type: "movie", name: "Legacy Fixture" }]),
+    "vortx.web.cw.v1": JSON.stringify([{ id: "fixture:legacy", type: "movie", name: "Legacy Fixture",
+      resumeId: "fixture:legacy", position: 32, duration: 210, updatedAt: 1770000000000 }]),
+    "lantern.playback-history.v1": JSON.stringify([{ id: "fixture:legacy", type: "movie", name: "Legacy Fixture",
+      resumeId: "fixture:legacy", playedAt: 1770000000000, watched: false }]),
+  };
+  const script = JSON.stringify(saved);
+  try {
+    await withPackagedApp(previous, profile, async (evaluate) => {
+      await waitFor(() => evaluate('!!document.querySelector("[data-nav=home]")'), "previous Lantern version");
+      assert.equal(await evaluate(`(() => { for (const [key, value] of Object.entries(${script})) localStorage.setItem(key, value); return true; })()`), true);
+    });
+    await withPackagedApp(app, profile, async (evaluate) => {
+      await waitFor(() => evaluate('!!document.querySelector("#streaming-services")'), "Home opens on the upgraded profile");
+      assert.equal(await evaluate('window.lantern.shouldOfferSetup()'), false);
+      assert.equal(await evaluate(`Object.entries(${script}).every(([key, value]) => localStorage.getItem(key) === value)`), true);
+      await evaluate('location.hash = "#/addons"; true');
+      await waitFor(() => evaluate('document.querySelector(".addon-list")?.textContent.includes("Legacy Fixture Add-on")'), "old add-on loads after upgrading");
+      await evaluate('document.querySelector(\'a[href="#/setup"]\').click(); true');
+      await waitFor(() => evaluate('!!document.querySelector(".guided-setup")'), "the guide can still be opened manually");
+      console.log("Upgrade verified: 0.4.1 profile opens normally, retains add-ons, settings, Watchlist and progress, and offers the guide on demand.");
+    });
+  } finally {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
+}
+
+async function verify() {
+  const app = path.resolve(process.argv[2]);
+  const directory = path.resolve(process.argv[3]);
+  const profile = await mkdtemp(path.join(directory, "package-profile-"));
+  await withPackagedApp(app, profile, async (evaluate, call) => {
+    const guided = await evaluate("window.lantern?.guided === true");
+    if (guided) {
+      await waitFor(() => evaluate('!!document.querySelector(".guided-setup [data-guided-later]")'), "first-run setup in a clean profile");
+      assert.equal(await evaluate('window.lantern.shouldOfferSetup()'), true);
+      const welcome = await call("Page.captureScreenshot", { format: "png" });
+      await writeFile(path.join(directory, "lantern-guided-setup.png"), Buffer.from(welcome.data, "base64"));
+      await evaluate('document.querySelector("[data-guided-later]").click(); true');
+    }
+    await waitFor(() => evaluate("location.hash === '#/' && !!document.querySelector('[data-nav=home]')"),
       "Home screen");
     await waitFor(() => evaluate('Array.from(document.querySelectorAll("img")).filter(img => img.complete && img.naturalWidth > 0 && img.src.startsWith("https://")).length >= 4'), "live Cinemeta artwork");
     assert.equal(await evaluate('typeof require === "undefined" && typeof window.lantern.play === "function"'), true);
@@ -126,14 +195,8 @@ async function verify() {
       console.log("Packaged Updates panel is available in Settings.");
     }
     if (process.argv[4]) await verifyPlayback(evaluate, process.argv[4]);
-    await call("Browser.close").catch(() => {});
-  } finally {
-    socket?.close();
-    if (child.exitCode === null) {
-      child.kill();
-      await Promise.race([once(child, "exit"), delay(2000)]);
-    }
-  }
+  });
+  if (process.argv[5]) await verifyUpgrade(path.resolve(process.argv[5]), app, directory);
 }
 
 verify().catch((error) => {

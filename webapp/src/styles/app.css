@@ -2606,6 +2606,24 @@ html:has(.lantern-playback:not(.hidden)) { overflow: hidden; }
 }
 .streaming-catalog-section + .streaming-catalog-section { margin-top: 1rem; }
 .streaming-catalog-section h3 { margin: 0 0 0.5rem; font-size: 1rem; }
+.guided-setup { max-width: 950px; margin: 0 auto; padding: 2rem clamp(1rem, 4vw, 2.5rem); }
+.guided-setup header p { max-width: 62ch; color: var(--muted); }
+.guided-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 290px), 1fr)); gap: 1rem; }
+.guided-card {
+  padding: 1.1rem;
+  border: 1px solid color-mix(in srgb, currentColor 17%, transparent);
+  border-radius: 14px;
+}
+.guided-card h2 { margin: 0 0 0.35rem; font-size: 1.18rem; }
+.guided-card p, .guided-card li { font-size: 0.91rem; line-height: 1.5; }
+.guided-card ol { padding-inline-start: 1.25rem; }
+.guided-card li + li { margin-top: 0.45rem; }
+.guided-card form { margin-top: 1rem; }
+.guided-card label { display: block; margin-bottom: 0.4rem; font-size: 0.88rem; }
+.guided-input { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.5rem; }
+.guided-input input { min-width: 0; width: 100%; }
+.guided-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.guided-setup footer { margin-top: 1rem; justify-content: flex-end; }
 .lantern-playback-header {
   display: grid;
   grid-template-columns: 1fr minmax(0, 3fr) 1fr;

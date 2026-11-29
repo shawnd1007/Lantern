@@ -2,6 +2,20 @@
 
 Lantern Player is an open-source Windows media player for Stremio add-ons. It brings VortX's catalog browsing and ranked Watch experience to a desktop app with mpv playback inside the Lantern window.
 
+## Download for Windows
+
+Open [the latest Lantern release](https://github.com/shawnd1007/Lantern/releases/latest) and download the Windows x64 `setup.exe` under **Assets**. This installer is unsigned.
+
+If you already use Lantern Player, open **Settings → Updates → Check for updates**. Updates keep your add-ons, settings, Watchlist, and playback history and open Lantern normally.
+
+## First launch
+
+New profiles open a guide for two add-ons. You can use **Set up later** and return from **Add-ons → Guided setup**.
+
+1. **AIOMetadata** supplies catalogs, posters, and episode details. Open [AIOMetadata on ElfHosted](https://aiometadata.elfhosted.com/configure), choose your catalogs, save your configuration, and copy the install link. Paste it into Lantern and select **Connect**.
+2. **AIOStreams** supplies playback sources. Open [AIOStreams on ElfHosted](https://aiostreams.elfhosted.com/stremio/configure), enter your own key under the supported service that issued it, and enable a source in **Add-ons**. Use **Save & Install** to copy the Stremio **Manifest URL**, then paste it into Lantern and select **Connect**.
+3. Select **Open Lantern**, choose a title, and press **Watch**. Cinemeta remains available as a built-in catalog fallback. Keep your key and personalized install links private.
+
 ## What you can do
 
 - Browse movies and series with the built-in Cinemeta catalogs. Install add-ons to bring in more feeds under Home, Discover, and Live.
@@ -47,7 +61,7 @@ Run `npm test` for the desktop tests and `npm run test:renderer` for the rendere
 
 ## Windows updates
 
-Use the Windows installer once, then open **Settings → Updates** to check for releases, download one, and restart into the updated app. Installed builds check this repository’s GitHub Releases. For each Windows release, publish the setup executable, its matching blockmap, and the generated `latest.yml` together. Keep the version and versioned artifact naming consistent so installed clients can download only the changed data when blockmaps are available.
+The installed Windows app checks this repository's stable GitHub Releases. To publish a Windows version, attach the setup executable, its matching blockmap, and the generated `latest.yml` to the release. Publish those files together so the in-app updater can resolve the installer and use differential downloads when available.
 
 ## Upstream and license
 

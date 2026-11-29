@@ -35,7 +35,10 @@ export function renderAddons(host: HTMLElement, addons: Addon[], onChange: () =>
     <div class="addons">
       <div class="addons-head">
         <h1 class="page-title">Add-ons</h1>
-        <button class="chip" data-action="recheck-health">Re-check all</button>
+        <div class="guided-actions">
+          ${globalThis.lantern?.guided ? '<a class="chip" href="#/setup">Guided setup</a>' : ""}
+          <button class="chip" data-action="recheck-health">Re-check all</button>
+        </div>
       </div>
       <p class="addon-intro">
         Paste the install link from a Stremio add-on. For debrid playback, configure your provider in the

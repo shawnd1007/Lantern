@@ -5,7 +5,8 @@ import type { Addon } from "./lib/types";
 import { loadInstalledAddons } from "./lib/store";
 import { actionOf, el } from "./lib/dom";
 import { clearProgress, removeFromLibrary, hideRail, clearHiddenRails, hiddenRailCount, setAccountWatchlist, nativeWatchlistItems } from "./lib/store";
-import { navigate, onRouteChange, parseRoute, type Route } from "./lib/router";
+import { hashFor, navigate, onRouteChange, parseRoute, type Route } from "./lib/router";
+import { needsGuidedSetup, prioritizeGuidedMetadata } from "./lib/guided-setup";
 import { close as closePlayer, isPlayerOpen } from "./lib/player";
 import { isDesktop, primeTorrentServer } from "./lib/desktop";
 import { icon } from "./lib/icons";
@@ -20,6 +21,7 @@ import {
 } from "./views/discover";
 import { loadMoreSearch, loadSearch, renderSearchShell, updateSearchSuggestions, hideSuggestions } from "./views/search";
 import { renderAddons, wireAddons } from "./views/addons";
+import { renderGuidedSetup } from "./views/guided-setup";
 import { renderLibrary } from "./views/library";
 import { loadLive, renderLive } from "./views/live";
 import { closeDetail, handleDetailClick, openDetail } from "./views/detail";
@@ -39,6 +41,8 @@ import { initTvPlatform } from "./lib/tvnav";
 
 let addons: Addon[] = [];
 let addonReloadGeneration = 0;
+let newLanternProfile = false;
+const orderedAddons = (list: Addon[]) => newLanternProfile ? prioritizeGuidedMetadata(list) : list;
 
 const APP_SHELL = `
   <a class="skip-link" href="#main">Skip to content</a>
@@ -70,7 +74,7 @@ function markActiveNav(route: Route): void {
       ? "discover"
       : route.name === "search"
         ? "search"
-        : route.name === "addons"
+        : route.name === "addons" || route.name === "setup"
           ? "addons"
           : route.name === "library"
             ? "library"
@@ -109,6 +113,8 @@ function pageTitle(route: Route): string {
       return "Library · Lantern Player";
     case "addons":
       return "Add-ons · Lantern Player";
+    case "setup":
+      return "Setup · Lantern Player";
     default:
       return "Lantern Player";
   }
@@ -157,6 +163,13 @@ async function renderRoute(route: Route): Promise<void> {
       wireAddons(host);
       return;
     }
+    case "setup": {
+      if (!globalThis.lantern?.guided) { navigate({ name: "addons" }); return; }
+      renderGuidedSetup(mainHost(), addons, (addon) => {
+        addons = orderedAddons([...addons.filter((entry) => entry.transportUrl !== addon.transportUrl), addon]);
+      });
+      return;
+    }
     case "library": {
       renderLibrary(mainHost());
       return;
@@ -197,7 +210,7 @@ async function reloadAddonsAndRender(preservePlayback = false): Promise<void> {
   const generation = ++addonReloadGeneration;
   const loaded = await loadInstalledAddons();
   if (generation !== addonReloadGeneration) return;
-  addons = loaded;
+  addons = orderedAddons(loaded);
   if (preservePlayback && isPlayerOpen()) return;
   await renderRoute(parseRoute());
 }
@@ -401,9 +414,14 @@ async function start(): Promise<void> {
   // are playable on the first render. A browser skips this entirely.
   const torrentServer = isDesktop() ? primeTorrentServer() : Promise.resolve(false);
   const generation = ++addonReloadGeneration;
-  const initialAddons = await loadInstalledAddons();
+  const [initialAddons, firstRun] = await Promise.all([
+    loadInstalledAddons(),
+    globalThis.lantern?.shouldOfferSetup?.().catch(() => false) ?? false,
+  ]);
+  newLanternProfile = firstRun;
   await torrentServer;
-  if (generation === addonReloadGeneration) addons = initialAddons;
+  if (generation === addonReloadGeneration) addons = orderedAddons(initialAddons);
+  if (newLanternProfile && needsGuidedSetup()) history.replaceState(null, "", hashFor({ name: "setup" }));
   // Registering routing immediately emits the current route. A newer sync reload may already
   // have rendered it and started playback while the original boot load was pending.
   let initialRouteNotification = true;

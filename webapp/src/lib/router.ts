@@ -9,6 +9,7 @@ export type Route =
   | { name: "search"; query: string }
   | { name: "detail"; type: string; id: string; videoId?: string }
   | { name: "addons" }
+  | { name: "setup" }
   | { name: "library" }
   | { name: "live" }
   | { name: "settings" }
@@ -45,6 +46,8 @@ function parseHash(rawHash: string): Route {
     }
     case "addons":
       return { name: "addons" };
+    case "setup":
+      return { name: "setup" };
     case "library":
       return { name: "library" };
     case "live":
@@ -74,6 +77,8 @@ export function hashFor(route: Route): string {
         (route.videoId ? `?episode=${encodeURIComponent(route.videoId)}` : "");
     case "addons":
       return "#/addons";
+    case "setup":
+      return "#/setup";
     case "library":
       return "#/library";
     case "live":
