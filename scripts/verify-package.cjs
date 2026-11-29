@@ -91,7 +91,14 @@ async function verify() {
     }
     const evaluate = async (expression) =>
       (await call("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })).result.value;
-    await waitFor(() => evaluate("document.title === 'Lantern Player' && !!document.querySelector('[data-nav=home]')"),
+    const guided = await evaluate("window.lantern?.guided === true");
+    if (guided) {
+      await waitFor(() => evaluate('!!document.querySelector(".guided-setup [data-guided-later]")'), "first-run setup in a clean Guided profile");
+      const welcome = await call("Page.captureScreenshot", { format: "png" });
+      await writeFile(path.join(directory, "lantern-guided-setup.png"), Buffer.from(welcome.data, "base64"));
+      await evaluate('document.querySelector("[data-guided-later]").click(); true');
+    }
+    await waitFor(() => evaluate("location.hash === '#/' && !!document.querySelector('[data-nav=home]')"),
       "Home screen");
     await waitFor(() => evaluate('Array.from(document.querySelectorAll("img")).filter(img => img.complete && img.naturalWidth > 0 && img.src.startsWith("https://")).length >= 4'), "live Cinemeta artwork");
     assert.equal(await evaluate('typeof require === "undefined" && typeof window.lantern.play === "function"'), true);

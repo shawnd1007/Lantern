@@ -1,7 +1,7 @@
 {
-  "name": "lantern-player",
-  "productName": "Lantern Player",
-  "version": "0.4.1",
+  "name": "lantern-player-guided",
+  "productName": "Lantern Player Guided",
+  "version": "0.1.0",
   "description": "An open-source Windows player for Stremio add-ons",
   "author": "Lantern Player contributors",
   "license": "GPL-3.0-only",
@@ -19,7 +19,7 @@
     "electron-builder": "26.18.0"
   },
   "build": {
-    "appId": "org.lanternplayer.windows",
+    "appId": "org.lanternplayer.guided.windows",
     "directories": {
       "output": "release"
     },
@@ -53,20 +53,18 @@
     "win": {
       "target": "nsis",
       "icon": "assets/lantern.ico",
-      "artifactName": "Lantern-Player-${version}-windows-${arch}-setup.${ext}"
+      "artifactName": "Lantern-Player-Guided-${version}-windows-${arch}-setup.${ext}"
     },
     "nsis": {
       "oneClick": false,
       "perMachine": false,
-      "allowToChangeInstallationDirectory": true
+      "allowToChangeInstallationDirectory": false
     },
     "electronUpdaterCompatibility": ">=6.8.11",
     "publish": [
       {
-        "provider": "github",
-        "owner": "shawnd1007",
-        "repo": "Lantern",
-        "releaseType": "release"
+        "provider": "generic",
+        "url": "https://github.com/shawnd1007/Lantern/releases/download/guided-preview/"
       }
     ]
   },

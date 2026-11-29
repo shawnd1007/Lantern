@@ -466,7 +466,7 @@ function wireUpdates(target: HTMLElement): void {
 
 function aboutSection(): string {
   const body =
-    row("Version", `<span class="settings-row-sub">Lantern Player · 0.3.1</span>`) +
+    row("Edition", `<span class="settings-row-sub">${globalThis.lantern?.guided ? "Lantern Player Guided" : "Lantern Player"}</span>`) +
     row("Player", `<span class="settings-row-sub">mpv · Windows</span>`) +
     row("Upstream project", `<a class="inline-link" href="https://vortx.tv" target="_blank" rel="noopener">vortx.tv</a>`);
   return group("About", body);

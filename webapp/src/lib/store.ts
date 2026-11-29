@@ -171,12 +171,14 @@ export function registerAddonsSyncPusher(fn: ((hint?: AddonSyncHint) => void) | 
 
 /** Add a stream/catalog add-on by transport URL. Validates the manifest before persisting; returns
  *  the resolved Addon so the caller can refresh the UI. Throws if the URL is not a valid add-on. */
-export async function addAddon(transportUrl: string, isCurrent: () => boolean = () => true): Promise<Addon> {
+export async function addAddon(transportUrl: string, isCurrent: () => boolean = () => true,
+  validate?: (addon: Addon) => void): Promise<Addon> {
   if (!isCurrent()) throw new Error("Account changed while loading this add-on. Please try again.");
   const admitted = addonAdmission?.();
   const addon = await loadAddon(transportUrl.trim()); // validates scheme (https-only) + normalizes
   if (nativeBlockedScope) throw new Error("Account native data is unavailable; retry after a compatible account update.");
   if (!isCurrent() || (admitted && !admitted())) throw new Error("Account changed while loading this add-on. Please try again.");
+  validate?.(addon);
   rememberNativeAddonEdit(addon.transportUrl, true);
   persist([...installedUrls(), addon.transportUrl]); // store exactly the normalized URL that loaded
   addonsSyncPusher?.({ added: addon.transportUrl, descriptor: addon });

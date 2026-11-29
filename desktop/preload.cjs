@@ -1,6 +1,7 @@
 const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("lantern", {
+  guided: true,
   requestAddon: (url, timeoutMs) => ipcRenderer.invoke("lantern:addon", { url, timeoutMs }),
   play: (input) => ipcRenderer.invoke("lantern:play", input),
   stop: (keepPlaybackSettings) => ipcRenderer.invoke("lantern:stop", keepPlaybackSettings),

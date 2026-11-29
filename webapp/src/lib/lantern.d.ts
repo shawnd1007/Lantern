@@ -8,6 +8,7 @@ type UpdateStatus = { version: string; phase: "idle" | "uninstalled" | "checking
 
 declare global {
   var lantern: {
+    guided?: boolean;
     requestAddon(url: string, timeoutMs?: number): Promise<unknown>;
     play(input: { url: string; start: number | null; title?: string; headers?: Record<string, string>;
       longForm?: boolean; live?: boolean; subtitleScale?: number }): Promise<boolean>;

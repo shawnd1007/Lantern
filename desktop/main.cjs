@@ -1,13 +1,14 @@
 const { app, BrowserWindow, ipcMain, protocol, screen, shell } = require("electron");
 const path = require("node:path");
-const { existsSync } = require("node:fs");
+const { existsSync, mkdirSync } = require("node:fs");
 const { SleepTimer } = require("./sleep-timer.cjs");
 const { createWindowsUpdates } = require("./updates.cjs");
 const { MpvPlayer } = require("./mpv.cjs");
 const { VideoSurface } = require("./video-surface.cjs");
 const { appUrl, requestAddon, serveRenderer } = require("./transport.cjs");
 
-app.setName("Lantern Player");
+const { productName } = require("../package.json");
+app.setName(productName);
 const ROOT_URL = "lantern://app/";
 const smoke = !app.isPackaged && process.argv.includes("--smoke-test");
 const renderer = path.join(__dirname, "..", "webapp", "dist");
@@ -16,10 +17,12 @@ protocol.registerSchemesAsPrivileged([{
   scheme: "lantern",
   privileges: { standard: true, secure: true, supportFetchAPI: true, corsEnabled: true }
 }]);
-if (smoke) {
-  app.setPath("userData", process.env.LANTERN_TEST_PROFILE);
-}
-app.setAppUserModelId("org.lanternplayer.windows");
+const profile = smoke ? process.env.LANTERN_TEST_PROFILE :
+  app.commandLine.getSwitchValue("user-data-dir") || path.join(app.getPath("appData"), productName);
+mkdirSync(profile, { recursive: true });
+app.setPath("userData", profile);
+app.setPath("sessionData", profile);
+app.setAppUserModelId("org.lanternplayer.guided.windows");
 
 function addHandlers(window, player, video) {
   let playbackRequest = 0;
@@ -27,7 +30,7 @@ function addHandlers(window, player, video) {
     if (!window.isDestroyed()) window.webContents.send("lantern:sleep-elapsed");
     void stopPlayback(false).finally(() => app.quit());
   });
-  const installed = app.isPackaged && existsSync(path.join(path.dirname(process.execPath), "Uninstall Lantern Player.exe"));
+  const installed = app.isPackaged && existsSync(path.join(path.dirname(process.execPath), `Uninstall ${productName}.exe`));
   const updates = createWindowsUpdates(installed ? require("electron-updater").autoUpdater : null,
     { version: app.getVersion(), installed });
 
@@ -122,7 +125,7 @@ function addHandlers(window, player, video) {
 void app.whenReady().then(async () => {
   protocol.handle("lantern", (request) => serveRenderer(request, renderer));
   const window = new BrowserWindow({
-    title: "Lantern Player",
+    title: productName,
     backgroundColor: "#15120e",
     width: 1360,
     height: 860,
@@ -192,7 +195,7 @@ void app.whenReady().then(async () => {
     }
   }
 }).catch(() => {
-  console.error("Lantern Player could not load its interface.");
+  console.error(productName + " could not load its interface.");
   app.exit(1);
 });
 

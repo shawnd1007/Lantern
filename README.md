@@ -1,6 +1,8 @@
-# Lantern Player
+# Lantern Player Guided
 
 Lantern Player is an open-source Windows media player for Stremio add-ons. It brings VortX's catalog browsing and ranked Watch experience to a desktop app with mpv playback inside the Lantern window.
+
+Guided is a separate Windows edition with its own installer, profile, and update feed. On first launch it walks you through AIOMetadata and AIOStreams on ElfHosted. Use the key issued by your debrid service on the AIOStreams setup page, then paste the generated Stremio manifest URL into Lantern. Cinemeta is available as a built-in fallback. Reopen the guide from **Add-ons → Guided setup**.
 
 ## What you can do
 
@@ -47,7 +49,7 @@ Run `npm test` for the desktop tests and `npm run test:renderer` for the rendere
 
 ## Windows updates
 
-Use the Windows installer once, then open **Settings → Updates** to check for releases, download one, and restart into the updated app. Installed builds check this repository’s GitHub Releases. For each Windows release, publish the setup executable, its matching blockmap, and the generated `latest.yml` together. Keep the version and versioned artifact naming consistent so installed clients can download only the changed data when blockmaps are available.
+Use the Guided Windows installer once, then open **Settings → Updates** to check for Guided releases. Guided builds use the `guided-preview` GitHub prerelease assets as their update feed. Upload each versioned setup executable and its blockmap before replacing the Guided feed's `latest.yml`. Keep the regular Lantern releases on their stable feed.
 
 ## Upstream and license
 
