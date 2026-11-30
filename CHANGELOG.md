@@ -1,0 +1,27 @@
+# Changelog
+
+User-visible changes in recent Lantern Player releases. When publishing a build, add its features and fixes here and include the same highlights in the GitHub release notes.
+
+## [Android 0.6.0 Preview 6](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.0-preview.6) · 2026-11-30
+
+- Added **Aspect ratio** to the playback controls. Choose Fit, Zoom, Stretch, 16:9, or 4:3. Lantern saves your choice on the device.
+- Added **External player** to title pages and playback controls. Open direct streams in an installed player such as VLC. Use Lantern’s built-in player for sources that require custom request headers.
+- On TV, the remote can select an installed player or cancel the chooser and return to the same Lantern control.
+
+## [Android 0.6.0 Preview 5](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.0-preview.5) · 2026-11-29
+
+- Added **Genres** and expanded streaming-service catalogs with title search, filters for movies and series, release decades, and a newest-first sort.
+- Added TV remote menus for jumping to genres and changing filters. Back restores focus to the control or poster you came from.
+- Added IMDb ratings to catalog cards when available and a QR code for opening IMDb user reviews from the TV.
+- Fixed catalog pagination when pages overlap, prevented the TV keyboard from opening before you select Search, and refreshed regional listings for HBO Max, Paramount+, Prime Video, and Peacock.
+
+## [Windows 0.6.0](https://github.com/shawnd1007/Lantern/releases/tag/v0.6.0) · 2026-11-29
+
+- Replaced the **Live** tab with **Genres**. Browse by genre and pick a streaming service for each row.
+- Added **See more** on streaming-service rows. Open the full catalog to search by title, filter by genre, movies or series, and release decade, and sort by newest.
+- Catalog cards show release years and IMDb ratings when available. Title pages link to IMDb user reviews.
+
+## [Android 0.5.0 Preview 4](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.5.0-preview.4) · 2026-11-29
+
+- TV playback starts fullscreen. The player controls appear when you use the remote.
+- Replaced the TV audio and subtitle dropdowns with D-pad menus. Back closes the menu and restores focus to its button.
