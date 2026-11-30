@@ -9,6 +9,8 @@ Lantern Player is an open-source media player for Stremio add-ons on Windows, An
 | Windows x64 | [Latest stable Windows release](https://github.com/shawnd1007/Lantern/releases/latest) |
 | Android phones, tablets, and TVs | [Signed Android APK](https://github.com/shawnd1007/Lantern/releases/download/android-v0.6.0-preview.6/Lantern-Player-0.6.0-android.6.apk) · [Android preview release notes](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.0-preview.6) |
 
+See the [changelog](CHANGELOG.md) for new features and fixes in each recent Windows and Android release.
+
 ### Windows x64
 
 Download the Windows x64 `setup.exe` under **Assets** and run it. This installer is unsigned.
