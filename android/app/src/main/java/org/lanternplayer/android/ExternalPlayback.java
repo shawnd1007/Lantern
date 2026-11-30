@@ -110,7 +110,7 @@ final class ExternalPlayback {
 
     private String start(Intent playback, ComponentName target) {
         try {
-            activity.startActivity(new Intent(playback).setComponent(target));
+            activity.startActivity(new Intent(playback).setComponent(target).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
             return "launched";
         } catch (ActivityNotFoundException | SecurityException unavailable) {
             return "failed";
