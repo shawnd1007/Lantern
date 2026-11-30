@@ -3,6 +3,19 @@
 // link restores the same view. Hash routing keeps Cloudflare Pages config trivial (no SPA rewrite
 // needed for navigation, only the index fallback for deep links - see public/_redirects).
 
+import type { OnDemandType } from "./genre-catalogs";
+
+export interface CatalogRoute {
+  name: "catalog";
+  genre?: string;
+  service?: string;
+  type?: OnDemandType;
+  sort?: "newest";
+  decade?: number;
+  query?: string;
+  fromHome?: boolean;
+}
+
 export type Route =
   | { name: "home" }
   | { name: "discover"; type: string }
@@ -12,6 +25,8 @@ export type Route =
   | { name: "setup" }
   | { name: "library" }
   | { name: "live" }
+  | { name: "genres" }
+  | CatalogRoute
   | { name: "settings" }
   | { name: "login" }
   | { name: "approve" }; // QR device approval; ?c=&k= ride in the hash query, read by the approve view
@@ -52,6 +67,21 @@ function parseHash(rawHash: string): Route {
       return { name: "library" };
     case "live":
       return { name: "live" };
+    case "genres":
+      return { name: "genres" };
+    case "catalog": {
+      const query = new URLSearchParams(rawPath.split("?")[1]);
+      const type = query.get("type");
+      const decade = Number(query.get("decade"));
+      return {
+        name: "catalog", genre: query.get("genre") || undefined, service: query.get("service") || undefined,
+        type: type === "movie" || type === "series" ? type : undefined,
+        sort: query.get("sort") === "newest" ? "newest" : undefined,
+        decade: decade >= 1900 && decade <= 2100 && decade % 10 === 0 ? decade : undefined,
+        query: query.get("q")?.trim().slice(0, 120) || undefined,
+        fromHome: query.get("from") === "home" || undefined,
+      };
+    }
     case "settings":
       return { name: "settings" };
     case "login":
@@ -83,6 +113,19 @@ export function hashFor(route: Route): string {
       return "#/library";
     case "live":
       return "#/live";
+    case "genres":
+      return "#/genres";
+    case "catalog": {
+      const query = new URLSearchParams();
+      if (route.service) query.set("service", route.service);
+      if (route.genre) query.set("genre", route.genre);
+      if (route.type) query.set("type", route.type);
+      if (route.sort) query.set("sort", route.sort);
+      if (route.decade) query.set("decade", String(route.decade));
+      if (route.query) query.set("q", route.query);
+      if (route.fromHome) query.set("from", "home");
+      return "#/catalog?" + query;
+    }
     case "settings":
       return "#/settings";
     case "login":
@@ -93,8 +136,14 @@ export function hashFor(route: Route): string {
 }
 
 /** Navigate to a route (updates the hash, which triggers the onRouteChange listener). */
-export function navigate(route: Route): void {
-  location.hash = hashFor(route);
+export function navigate(route: Route, { replace = false } = {}): void {
+  const hash = hashFor(route);
+  if (!replace) {
+    location.hash = hash;
+  } else if (location.hash !== hash) {
+    history.replaceState(history.state, "", hash);
+    window.dispatchEvent(new Event("hashchange"));
+  }
 }
 
 /** Subscribe to route changes; fires once immediately with the current route. */

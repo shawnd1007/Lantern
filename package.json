@@ -1,7 +1,7 @@
 {
   "name": "lantern-player",
   "productName": "Lantern Player",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "description": "An open-source Windows player for Stremio add-ons",
   "author": "Lantern Player contributors",
   "license": "GPL-3.0-only",

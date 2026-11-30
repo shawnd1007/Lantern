@@ -8,7 +8,7 @@ type ServiceDefinition = {
   types?: ("movie" | "series")[];
 };
 
-export type StreamingService = { id: string; name: string; catalogs: CatalogRef[] };
+export type StreamingService = { id: string; name: string; catalogs: CatalogRef[]; availabilityId?: string };
 
 const publicCatalogAddon: Addon = {
   transportUrl: "https://7a82163c306e-stremio-netflix-catalog-addon.baby-beamup.club/manifest.json",
@@ -123,7 +123,7 @@ function providerFor(ref: CatalogRef): { id: string; name: string } | undefined 
 
 export function streamingServices(installed: CatalogRef[]): StreamingService[] {
   const groups = new Map<string, StreamingService>();
-  for (const provider of publicProviders) groups.set(provider.id, { id: provider.id, name: provider.name, catalogs: [] });
+  for (const provider of publicProviders) groups.set(provider.id, { id: provider.id, name: provider.name, catalogs: [], availabilityId: provider.id });
 
   for (const ref of installed) {
     if (!streamingMediaTypes.some((type) => type === ref.def.type)) continue;

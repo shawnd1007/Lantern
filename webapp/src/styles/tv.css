@@ -160,6 +160,10 @@ html.lantern-android-tv {
 }
 
 .lantern-android-tv .featured-content { padding-left: var(--tv-edge); padding-right: var(--tv-edge); }
+.lantern-android-tv .featured-meta,
+.lantern-android-tv .featured-rating { gap: 0; }
+.lantern-android-tv .featured-meta .featured-rating { margin-right: 1.1rem; }
+.lantern-android-tv .featured-rating .ico { margin-right: .35rem; }
 .lantern-android-tv .featured-bg { animation: none; }
 .lantern-android-tv .featured-bg,
 .lantern-android-tv .featured-scrim,
@@ -182,14 +186,138 @@ html.lantern-android-tv {
 .lantern-android-tv .rail-hide:focus,
 .lantern-android-tv .card-wrap:focus-within button { opacity: 1; }
 
+.lantern-android-tv .genre-board-head {
+  position: sticky;
+  top: var(--tv-nav-height);
+  z-index: 4;
+  justify-content: space-between;
+  margin: 0;
+  padding: .48rem .25rem .6rem;
+  background: var(--bg);
+}
+
+.lantern-android-tv .genre-board-head .page-title { margin: 0; }
+.lantern-android-tv .genre-section { scroll-margin-top: calc(var(--tv-nav-height) + 4rem); }
+.lantern-android-tv .catalog-rail-head { align-items: center; }
+.lantern-android-tv .catalog-rail-head .rail-title { margin: 0; }
+.lantern-android-tv .catalog-page .catalog-filters { margin: 0 -.24rem; }
+.lantern-android-tv .streaming-service-picker { gap: 0; }
+.lantern-android-tv .streaming-service-picker > .chip,
+.lantern-android-tv .catalog-filters > .chip { margin: .26rem .24rem; }
+.lantern-android-tv .catalog-page .catalog-title-search { max-width: 37rem; }
+.lantern-android-tv .catalog-tv-search { display: flex; align-items: center; flex-wrap: wrap; }
+.lantern-android-tv .catalog-tv-search #catalog-search-tv { max-width: 100%; overflow-wrap: anywhere; word-break: break-word; }
+.lantern-android-tv .catalog-tv-search #catalog-clear { margin: .25rem .4rem; }
+.lantern-android-tv .catalog-card-meta { font-size: .79rem; }
+.lantern-android-tv .catalog-page .grid { grid-template-columns: repeat(auto-fill, minmax(8.1rem, 1fr)); }
+.lantern-android-tv .tv-catalog-native-field { display: none; }
+
+.lantern-android-tv .tv-catalog-picker-button {
+  display: inline-flex;
+  align-items: center;
+  text-align: left;
+  white-space: normal;
+}
+
+.lantern-android-tv .tv-catalog-picker-value {
+  margin-left: .52rem;
+  color: var(--accent-bright);
+  font-weight: 600;
+}
+
+.lantern-android-tv [data-tv-catalog-picker] {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 51;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 7vh var(--tv-edge);
+  background: rgba(11, 9, 7, .85);
+}
+
+.lantern-android-tv .tv-catalog-picker-panel {
+  display: flex;
+  flex-direction: column;
+  width: 37rem;
+  max-width: 100%;
+  max-height: 100%;
+  padding: 1rem;
+  background: #211c16;
+  border: 1px solid #594534;
+  border-radius: var(--radius-card);
+  box-shadow: var(--elev-rest);
+}
+
+.lantern-android-tv .tv-catalog-picker-panel header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-shrink: 0;
+  padding: .25rem .3rem .7rem;
+}
+
+.lantern-android-tv .tv-catalog-picker-panel h2 { margin: 0; font-size: 1.25rem; }
+.lantern-android-tv .tv-catalog-search-form {
+  align-items: center;
+  max-width: none;
+  margin: 0;
+  padding: .4rem .3rem;
+  gap: 0;
+}
+.lantern-android-tv .tv-catalog-search-form .search-input { min-width: 0; min-height: 2.7rem; margin-right: .6rem; }
+.lantern-android-tv .tv-catalog-picker-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-gap: .45rem;
+  min-height: 0;
+  padding: .45rem;
+  overflow: auto;
+}
+
+.lantern-android-tv .tv-catalog-picker-panel button {
+  min-height: 2.7rem;
+  scroll-margin: .35rem;
+}
+
+.lantern-android-tv .tv-catalog-picker-list button { justify-content: flex-start; white-space: normal; }
+.lantern-android-tv .tv-catalog-picker-list button[aria-pressed="true"] {
+  box-shadow: inset 0 0 0 1px var(--accent);
+  color: var(--accent-bright);
+  background: var(--accent-soft);
+}
+
+@media (max-width: 710px) {
+  .lantern-android-tv .tv-catalog-picker-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 .lantern-android-tv .detail-body {
   padding: 39vh var(--tv-edge) 5vh;
-  padding: clamp(13rem, 39vh, 22rem) var(--tv-edge) 5vh;
+}
+@supports (padding-top: clamp(13rem, 39vh, 22rem)) {
+  .lantern-android-tv .detail-body { padding-top: clamp(13rem, 39vh, 22rem); }
 }
 
 .lantern-android-tv .detail-bg,
 .lantern-android-tv .detail-scrim { height: 78vh; }
 .lantern-android-tv .detail > .back { top: var(--tv-nav-height); left: var(--tv-edge); }
+.lantern-android-tv .detail-page-back {
+  position: absolute;
+  top: calc(var(--tv-nav-height) + .3rem);
+  left: var(--tv-edge);
+  margin: 0;
+}
+.lantern-android-tv .detail-page-back-episode { display: none; }
+.lantern-android-tv .detail-titleblock,
+.lantern-android-tv .meta-row { gap: 0; }
+.lantern-android-tv .detail-titleblock > * + * { margin-top: .5rem; }
+.lantern-android-tv .meta-row .rating { margin-right: .6rem; }
+.lantern-android-tv .hero-actions { gap: 0; }
+.lantern-android-tv .hero-actions > * { margin: .15rem .38rem .15rem 0; }
+.lantern-android-tv .detail-reviews { align-self: flex-start; }
 .lantern-android-tv .detail .stream-panel { min-width: 64%; }
 
 .lantern-android-tv .addons,
@@ -273,6 +401,15 @@ html.lantern-android-tv {
 }
 
 .lantern-android-tv #lantern-tv-link-dialog .surface-card { padding: 1.6rem 2rem; }
+.lantern-android-tv .lantern-tv-link-qr {
+  display: block;
+  width: 10rem;
+  max-width: 100%;
+  max-height: 36vh;
+  height: auto;
+  object-fit: contain;
+  margin: .7rem auto 1rem;
+}
 .lantern-android-tv .lantern-playback-header,
 .lantern-android-tv .lantern-player-controls {
   padding-left: var(--tv-edge);

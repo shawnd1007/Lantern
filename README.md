@@ -7,7 +7,7 @@ Lantern Player is an open-source media player for Stremio add-ons on Windows, An
 | Platform | Download |
 | --- | --- |
 | Windows x64 | [Latest stable Windows release](https://github.com/shawnd1007/Lantern/releases/latest) |
-| Android phones, tablets, and TVs | [Signed Android APK](https://github.com/shawnd1007/Lantern/releases/download/android-v0.5.0-preview.4/Lantern-Player-0.5.0-android.4.apk) · [Android preview release notes](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.5.0-preview.4) |
+| Android phones, tablets, and TVs | [Signed Android APK](https://github.com/shawnd1007/Lantern/releases/download/android-v0.6.0-preview.5/Lantern-Player-0.6.0-android.5.apk) · [Android preview release notes](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.0-preview.5) |
 
 ### Windows x64
 
@@ -19,11 +19,11 @@ If you already use Lantern Player, open **Settings → Updates → Check for upd
 
 Lantern Player requires Android 8.0 or later and an up-to-date Android WebView. On a phone or tablet, open the signed APK from Downloads and allow installation when Android prompts you. The same APK includes the TV layout.
 
-On a TV, open **Lantern Player** from your apps after sideloading. Use the directional pad to browse and the center button to select. In guided setup, scan the QR codes with your phone to open the public configuration pages, then enter the install links with the TV keyboard or a paired keyboard.
+On a TV, open **Lantern Player** from your apps after sideloading. Use the directional pad to browse and the center button to select. Use **Genres → Jump to genre** to skip to a row, or choose **See more** for catalog filters. Press **Back** to close a filter menu and return to its button. In guided setup, scan the QR codes with your phone to open the public configuration pages, then enter the install links with the TV keyboard or a paired keyboard.
 
 For Fire TV, choose an Android-based device running Fire OS 7 or later. Vega OS devices use a separate app format. [Amazon’s device list](https://developer.amazon.com/docs/fire-tv/identify-amazon-fire-tv-devices.html)
 
-To sideload with ADB, connect to the TV and run `adb install -r Lantern-Player-0.5.0-android.4.apk`. Install the new APK over your existing copy to keep your add-ons and settings. [Amazon’s ADB installation guide](https://developer.amazon.com/docs/fire-tv/installing-and-running-your-app.html)
+To sideload with ADB, connect to the TV and run `adb install -r Lantern-Player-0.6.0-android.5.apk`. Install the new APK over your existing copy to keep your add-ons and settings. [Amazon’s ADB installation guide](https://developer.amazon.com/docs/fire-tv/installing-and-running-your-app.html)
 
 TV verification covers Android TV 9, 11, and 16 emulators.
 
@@ -45,8 +45,8 @@ New profiles open a guide for two add-ons. Select **Set up later** to browse pub
 
 ## What you can do
 
-- Browse movies and series with the built-in Cinemeta catalogs. Install add-ons to bring in more feeds under Home, Discover, and Live.
-- Browse Netflix, HBO Max, Disney+, Paramount+ / CBS, Peacock, Hulu, and more under **Streaming Services** on Home. **All services** lists 37 built-in services and provider feeds recognized from your installed add-ons. The [Streaming Catalogs add-on](https://github.com/rleroi/Stremio-Streaming-Catalogs-Addon) supplies the default listings. Playback uses the sources already installed in Lantern.
+- Browse movies and series by genre and streaming service. Open **See more** for more titles, filter by type, or search within a service and narrow results by release decade. Catalog cards show release years and IMDb ratings when available.
+- Browse Netflix, HBO Max, Disney+, Paramount+ / CBS, Peacock, Hulu, and more under **Streaming Services** on Home. **All services** lists the built-in services and provider feeds recognized from your installed add-ons. Regional availability listings come from JustWatch, with Cinemeta or the Streaming Catalogs add-on as fallback where available. Playback uses the sources already installed in Lantern. [Streaming Catalogs add-on](https://github.com/rleroi/Stremio-Streaming-Catalogs-Addon)
 - Paste a Stremio install link or an HTTPS manifest URL. Add-ons configured with a debrid provider can supply direct playback links.
 - Use **Watch** to try ranked sources in order. Lantern advances past unavailable sources and can switch manually with **Next source**.
 - Set a sleep timer to close Lantern after a countdown or at the end of the current video.
@@ -60,7 +60,7 @@ Torrents, Usenet, Stremio account sync, and built-in debrid account management a
 1. Open **Add-ons** in Lantern.
 2. For a debrid-backed add-on, configure the provider on the add-on's own setup page.
 3. Paste the resulting Stremio install link or manifest URL and select **Install**.
-4. Open a title or channel from the catalog and choose **Watch** or **Sources**.
+4. Open a title from the catalog and choose **Watch** or **Sources**.
 
 Configured links and settings backups can contain credentials. Keep them private and use example URLs when reporting issues.
 
@@ -88,11 +88,11 @@ Run `npm test` for the desktop tests and `npm run test:renderer` for the rendere
 
 ## Build the Android APK
 
-Start from the `android-v0.5.0-preview.4` tag. In a Git checkout, run the following commands. You can also extract **Source code (zip)** from the Android preview release and open PowerShell in the extracted folder. [Android preview source](https://github.com/shawnd1007/Lantern/tree/android-v0.5.0-preview.4)
+Start from the `android-v0.6.0-preview.5` tag. In a Git checkout, run the following commands. You can also extract **Source code (zip)** from the Android preview release and open PowerShell in the extracted folder. [Android preview source](https://github.com/shawnd1007/Lantern/tree/android-v0.6.0-preview.5)
 
 ```powershell
-git fetch origin tag android-v0.5.0-preview.4
-git switch --detach android-v0.5.0-preview.4
+git fetch origin tag android-v0.6.0-preview.5
+git switch --detach android-v0.6.0-preview.5
 ```
 
 Use JDK 17 or later, Node.js, and Corepack. Install Android SDK Platform 35 and Build Tools 35.0.0 and set `ANDROID_HOME` to the SDK directory. Run these commands in PowerShell from the repository root.

@@ -10,6 +10,7 @@ import android.content.res.Configuration;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.webkit.ValueCallback;
@@ -31,9 +32,14 @@ import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -53,6 +59,8 @@ public final class MainActivity extends Activity {
     private static final int MAX_BACKUP_CHARS = 8 * 1024 * 1024;
 
     private final ExecutorService network = Executors.newFixedThreadPool(8);
+    private final ExecutorService catalogNetwork = new ThreadPoolExecutor(4, 4, 0, TimeUnit.MILLISECONDS,
+            new ArrayBlockingQueue<>(16));
     private WebView web;
     private MediaPlayback media;
     private ValueCallback<Uri[]> fileSelection;
@@ -176,6 +184,7 @@ public final class MainActivity extends Activity {
                         runOnUiThread(() -> send(reply, id, false, "The add-on did not return a valid response."));
                     }
                 });
+                case "requestServiceCatalog" -> requestServiceCatalog(args.optJSONObject(0), reply, id);
                 case "openExternal" -> send(reply, id, true, openExternal(args.optString(0)));
                 case "saveBackup" -> send(reply, id, true, chooseBackupDestination(args.getString(0)));
                 case "play" -> media.play(args.getJSONObject(0), started -> send(reply, id, true, started));
@@ -189,6 +198,28 @@ public final class MainActivity extends Activity {
             }
         } catch (JSONException invalid) {
             // Ignore messages that do not follow the renderer bridge contract.
+        }
+    }
+
+    private void requestServiceCatalog(JSONObject input, Consumer<String> reply, int id) {
+        String failureMessage = "The streaming catalog is unavailable.";
+        if (input == null) {
+            send(reply, id, false, failureMessage);
+            return;
+        }
+        Locale locale = getResources().getConfiguration().getLocales().get(0);
+        long queuedAt = SystemClock.elapsedRealtime();
+        try {
+            catalogNetwork.execute(() -> {
+                try {
+                    JSONObject page = ServiceCatalog.fetch(input, locale == null ? Locale.US : locale, queuedAt);
+                    runOnUiThread(() -> send(reply, id, true, page));
+                } catch (IOException | JSONException unavailable) {
+                    runOnUiThread(() -> send(reply, id, false, failureMessage));
+                }
+            });
+        } catch (RejectedExecutionException busy) {
+            send(reply, id, false, failureMessage);
         }
     }
 
@@ -315,6 +346,7 @@ public final class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         network.shutdownNow();
+        catalogNetwork.shutdownNow();
         if (media != null) media.release();
         closeLegacyTvPort();
         WebView oldWeb = web;

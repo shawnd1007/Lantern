@@ -86,6 +86,7 @@ function install(host: AndroidWindow, port: AndroidPort, tv: boolean): void {
     shouldOfferSetup: () => request("shouldOfferSetup"),
     saveBackup: (json) => request("saveBackup", json),
     requestAddon: async (url, timeout) => JSON.parse(await request<string>("requestAddon", url, timeout)) as unknown,
+    requestServiceCatalog: (input) => request("requestServiceCatalog", input),
     play: (input) => {
       progressAt = 0;
       reportedEnd = false;
@@ -119,7 +120,9 @@ function install(host: AndroidWindow, port: AndroidPort, tv: boolean): void {
   };
 
   host.lanternAndroidBack = () => {
-    const dismiss = document.querySelector<HTMLButtonElement>("#lantern-tv-link-dialog button");
+    const dismiss = document.querySelector<HTMLButtonElement>(
+      "#lantern-tv-link-dialog button, [data-tv-catalog-picker] [data-tv-catalog-done]",
+    );
     if (dismiss) { dismiss.click(); return true; }
     if (tv && !document.querySelector("#player:not(.hidden)")) {
       if (document.querySelector(".ctx-menu")) {
@@ -160,8 +163,24 @@ function showTvLink(link: HTMLAnchorElement): void {
   dialog.innerHTML = `<div class="surface-card"><h2 id="lantern-tv-link-title">Open on your phone</h2>
     <p></p><button type="button" class="btn-primary">Done</button></div>`;
   const host = new URL(link.href).hostname;
-  dialog.querySelector("p")!.textContent = `Open ${host} on your phone to continue.`;
+  const instruction = dialog.querySelector("p")!;
+  instruction.textContent = `Open ${host} on your phone to continue.`;
   const done = dialog.querySelector("button")!;
+  if (/^https:\/\/www\.imdb\.com\/title\/tt[0-9]+\/reviews\/$/.test(link.href)) {
+    const reviewUrl = link.href;
+    instruction.textContent = `On your phone, visit ${reviewUrl.slice("https://".length)}`;
+    void import("qrcode").then(({ toDataURL }) => toDataURL(reviewUrl, { width: 208, margin: 4 })).then((data) => {
+      if (!dialog.isConnected) return;
+      const code = document.createElement("img");
+      code.className = "lantern-tv-link-qr";
+      code.width = 208;
+      code.height = 208;
+      code.alt = "QR code for IMDb user reviews";
+      code.src = data;
+      done.before(code);
+      instruction.textContent = "Scan to open IMDb user reviews on your phone.";
+    }).catch(() => undefined);
+  }
   done.onclick = () => { dialog.remove(); link.focus({ preventScroll: true }); };
   document.body.append(dialog);
   done.focus({ preventScroll: true });

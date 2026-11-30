@@ -77,7 +77,9 @@ function isTextInput(node: EventTarget | null): boolean {
  *  shell: brand, main content, and the tabbar. */
 function scopeRoots(): HTMLElement[] {
   if (isAndroidTv()) {
-    const dialog = el("lantern-tv-link-dialog") ?? document.querySelector<HTMLElement>(".ctx-menu, [data-tv-options-dialog]:not([hidden])");
+    const dialog = el("lantern-tv-link-dialog") ?? document.querySelector<HTMLElement>(
+      ".ctx-menu, [data-tv-options-dialog]:not([hidden]), [data-tv-catalog-picker]:not([hidden])",
+    );
     if (dialog) return [dialog];
     const player = document.querySelector<HTMLElement>("#player:not(.hidden)");
     if (player) return [player];
@@ -89,7 +91,7 @@ function scopeRoots(): HTMLElement[] {
   const brand = document.querySelector<HTMLElement>(".brandbar");
   const main = el("main");
   const tabbar = document.querySelector<HTMLElement>(".tabbar");
-  if (brand) roots.push(brand);
+  if (brand && !isAndroidTv()) roots.push(brand);
   if (main) roots.push(main);
   if (tabbar) roots.push(tabbar);
   return roots;
@@ -149,8 +151,10 @@ function focusEl(node: HTMLElement): void {
   node.focus({ preventScroll: true });
   node.scrollIntoView({ block: "nearest", inline: "nearest" });
   if (!isAndroidTv() || !node.closest("#main, #detail-host")) return;
-  const nav = document.querySelector(".brandbar")?.getBoundingClientRect().bottom ?? 0;
-  const delta = nav - node.getBoundingClientRect().top + 12;
+  const navBottom = document.querySelector(".brandbar")?.getBoundingClientRect().bottom ?? 0;
+  const genreHead = node.closest(".genre-section") && document.querySelector(".genre-board-head");
+  const topEdge = Math.max(navBottom, genreHead ? genreHead.getBoundingClientRect().bottom : 0);
+  const delta = topEdge - node.getBoundingClientRect().top + 12;
   if (delta <= 0) return;
   const detail = node.closest<HTMLElement>("#detail-host");
   if (detail) detail.scrollTop -= delta;
@@ -164,19 +168,24 @@ function isProvisional(node: HTMLElement | null): boolean {
 }
 
 let remoteMoved = false;
+let imeTrigger: HTMLElement | null = null;
 
 interface FocusSeat { scope: string; target: string }
 const focusSeats = new Map<string, FocusSeat>();
 
 function contextFocus(node: HTMLElement): FocusSeat | null {
   const scope = node.closest("#detail-host") ? "detail" : node.closest("#main") ? "main" : "";
-  const key = node.id || node.getAttribute("href") || [node.dataset.action, node.dataset.id, node.dataset.page,
+  const rail = node.closest<HTMLElement>(".rail, .rail-section");
+  const group = rail?.id || rail?.closest<HTMLElement>(".rail-section")?.id || rail?.getAttribute("aria-label") || "";
+  const href = node.getAttribute("href");
+  const key = node.dataset.tvKey || node.id || (href && group ? `${group}|${href}` : href) || [node.dataset.action, node.dataset.id, node.dataset.page,
     node.dataset.tier, node.dataset.base, node.dataset.streamIndex, node.dataset.streamingService].filter(Boolean).join("|");
   return scope && key ? { scope, target: key } : null;
 }
 
 function rememberFocus(event: FocusEvent): void {
   if (!(event.target instanceof HTMLElement)) return;
+  if (event.target.closest("[data-tv-catalog-picker]")) return;
   const seat = contextFocus(event.target);
   if (!seat) return;
   focusSeats.set(location.hash || "#/", seat);
@@ -206,8 +215,10 @@ function preferredFocus(roots: HTMLElement[]): HTMLElement | null {
       });
       if (match) return match;
     }
-    const primary = detailActive ? pick(".hero-actions .btn-primary:not(:disabled), .episode-row button:not(:disabled)") :
-      pick("[data-guided-finish]:not(:disabled)") ?? pick("[data-guided-later], #search-input, .addons-head a, .featured .btn-primary");
+    const primary = detailActive ? pick(".hero-actions .btn-primary:not(:disabled), .episode-row button:not(:disabled)")
+      ?? pick(".hero-actions button:not(:disabled)") :
+      pick("[data-guided-finish]:not(:disabled)") ?? pick("[data-guided-later], #search-input, .addons-head a, .featured .btn-primary")
+        ?? pick('.genre-board [data-tv-key="genre-jump"], .catalog-page [data-tv-key="catalog-service"]');
     if (primary) return primary;
   }
   if (!detailActive) {
@@ -254,6 +265,7 @@ function move(dir: Dir): void {
 /** BACK: close the player, else leave Detail, else head to Home, else exit to the launcher. Mirrors the
  *  Escape handling in main.ts, extended with the top-level exit a TV Back button needs. */
 function back(): void {
+  if (isAndroidTv() && dismissCatalogPicker()) return;
   if (isPlayerOpen()) {
     closePlayer();
     return;
@@ -268,6 +280,13 @@ function back(): void {
     return;
   }
   exitApp();
+}
+
+function dismissCatalogPicker(): boolean {
+  const done = document.querySelector<HTMLButtonElement>("[data-tv-catalog-picker]:not([hidden]) [data-tv-catalog-done]");
+  if (!done) return false;
+  done.click();
+  return true;
 }
 
 /** Return to the platform launcher from Home. Each TV exposes its own exit; window.close() is the webOS
@@ -294,6 +313,11 @@ function onKeydown(e: KeyboardEvent): void {
   const editing = isTextInput(document.activeElement);
   const androidTv = isAndroidTv();
   if (androidTv) remoteMoved = true;
+  if (androidTv && e.key === "Escape" && dismissCatalogPicker()) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    return;
+  }
   if (androidTv && document.querySelector("#player.lantern-playback.lantern-controls-hidden:not(.hidden)")) {
     const action = e.key === "ArrowLeft" ? "rewind" : e.key === "ArrowRight" ? "forward" :
       e.key === "Enter" ? "playpause" : "";
@@ -354,15 +378,30 @@ function onKeydown(e: KeyboardEvent): void {
       e.stopImmediatePropagation();
       move(e.key === "ArrowLeft" ? "left" : "right");
       return;
-    case "Enter":
+    case "Enter": {
       if (editing || androidTv && target instanceof HTMLSelectElement) return;
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (!e.repeat) ensureSeated(scopeRoots())?.click();
+      if (e.repeat) return;
+      const focused = ensureSeated(scopeRoots());
+      // Opening a native TV keyboard while Select is still down can type its first key on release.
+      if (androidTv && focused?.hasAttribute("data-tv-open-ime")) imeTrigger = focused;
+      else focused?.click();
       return;
+    }
     default:
       return;
   }
+}
+
+function onKeyup(e: KeyboardEvent): void {
+  if (e.key !== "Enter" || !imeTrigger) return;
+  const trigger = imeTrigger;
+  imeTrigger = null;
+  if (document.activeElement !== trigger) return;
+  e.preventDefault();
+  e.stopImmediatePropagation();
+  trigger.click();
 }
 
 let remoteMenuAnchor: HTMLElement | null = null;
@@ -423,6 +462,7 @@ export function initTvPlatform(): void {
     const player = el("player");
     if (player) observed.push(player);
     document.addEventListener("focusin", rememberFocus);
+    document.addEventListener("keyup", onKeyup, true);
     document.addEventListener("lantern-android-remote", onAndroidRemote);
   }
   const mo = new MutationObserver(queueReseat);

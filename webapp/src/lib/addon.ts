@@ -135,20 +135,16 @@ export interface CatalogRef {
   def: AddonCatalogDef;
 }
 
-/** Every catalog across the installed add-ons, in install order (the Board renders one rail each). */
+/** Every declared catalog across the installed add-ons, in install order. */
+export function catalogDefinitions(addons: Addon[]): CatalogRef[] {
+  return addons.filter((addon) => resourceNames(addon.manifest).includes("catalog"))
+    .flatMap((addon) => (addon.manifest.catalogs ?? []).map((def) => ({ addon, def })));
+}
+
+/** Catalogs that can load as plain rails without required search terms or filters. */
 export function catalogRefs(addons: Addon[]): CatalogRef[] {
-  const refs: CatalogRef[] = [];
-  for (const addon of addons) {
-    if (!resourceNames(addon.manifest).includes("catalog")) continue;
-    for (const def of addon.manifest.catalogs ?? []) {
-      // Catalogs that REQUIRE extra props (search, genre) can't be loaded as a plain rail; skip them
-      // on the Board (search is handled separately).
-      const required = (def.extra ?? []).filter((e) => e.isRequired).length + (def.extraRequired?.length ?? 0);
-      if (required > 0) continue;
-      refs.push({ addon, def });
-    }
-  }
-  return refs;
+  return catalogDefinitions(addons).filter(({ def }) => !def.extra?.some((entry) => entry.isRequired)
+    && !def.extraRequired?.length);
 }
 
 /** Build the resource URL for a catalog page, with an optional `skip` for pagination. */
@@ -173,15 +169,23 @@ function validMetas(list: unknown): MetaItem[] {
   );
 }
 
+/** Fetch a catalog page while preserving the difference between exhaustion and a request failure. */
+export async function fetchCatalogPage(ref: CatalogRef, skip = 0, genre?: string) {
+  const extra: Record<string, string | number> = {};
+  if (genre) extra.genre = genre;
+  if (skip > 0) extra.skip = skip;
+  try {
+    const data = await fetchJson<CatalogResponse>(catalogUrl(ref, Object.keys(extra).length ? extra : undefined));
+    if (!Array.isArray(data?.metas)) return null;
+    return { items: validMetas(data.metas), count: data.metas.length };
+  } catch {
+    return null;
+  }
+}
+
 /** Fetch one catalog page's meta items (empty array on failure so one bad add-on never breaks Home). */
 export async function fetchCatalog(ref: CatalogRef, skip = 0): Promise<MetaItem[]> {
-  const url = catalogUrl(ref, skip > 0 ? { skip } : undefined);
-  try {
-    const data = await fetchJson<CatalogResponse>(url);
-    return validMetas(data.metas);
-  } catch {
-    return [];
-  }
+  return (await fetchCatalogPage(ref, skip))?.items ?? [];
 }
 
 /** "More Like This": Cinemeta's public `top` catalog filtered by the title's first genre. Keyless and
