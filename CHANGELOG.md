@@ -1,6 +1,6 @@
 # Changelog
 
-User-visible changes in recent Lantern Player releases. When publishing a build, add its features and fixes here and include the same highlights in the GitHub release notes.
+Record user-visible features and fixes here when pushing them to GitHub. When publishing a build, include the same highlights in its release notes.
 
 ## [Android 0.6.0 Preview 6](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.0-preview.6) · 2026-11-30
 
