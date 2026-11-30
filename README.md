@@ -29,11 +29,23 @@ TV verification covers Android TV 9, 11, and 16 emulators.
 
 ## Screenshots
 
-| Home | Discover |
+### Windows
+
+| Home | Streaming catalog |
 | --- | --- |
-| [![Lantern Home with a featured movie and streaming service catalogs](docs/screenshots/home.jpg)](docs/screenshots/home.jpg) | [![Discover with the Series filter selected and a grid of posters](docs/screenshots/discover.jpg)](docs/screenshots/discover.jpg) |
-| **Series details** | **Guided setup** |
-| [![Breaking Bad series details with playback and Watchlist controls](docs/screenshots/series-details.jpg)](docs/screenshots/series-details.jpg) | [![First-launch guide for connecting AIOMetadata and AIOStreams](docs/screenshots/guided-setup.png)](docs/screenshots/guided-setup.png) |
+| [![Lantern 0.6 Home with featured artwork and the Genres tab](docs/screenshots/windows-home.jpg)](docs/screenshots/windows-home.jpg) | [![Windows streaming catalog with service, genre, type, and release filters above the title grid](docs/screenshots/windows-streaming-catalog.jpg)](docs/screenshots/windows-streaming-catalog.jpg) |
+
+### Android TV and Fire TV
+
+| Genre browsing | Remote genre picker |
+| --- | --- |
+| [![Android TV Genres with streaming service buttons and See more outlined in orange](docs/screenshots/tv-genres.jpg)](docs/screenshots/tv-genres.jpg) | [![Android TV Jump to genre menu with large choices and a visible D-pad focus ring](docs/screenshots/tv-genre-picker.png)](docs/screenshots/tv-genre-picker.png) |
+
+### Android phone
+
+| Genres | Guided setup |
+| --- | --- |
+| <a href="docs/screenshots/android-genres.png"><img src="docs/screenshots/android-genres.png" width="220" alt="Android phone showing genre rows, streaming services, and title ratings"></a> | <a href="docs/screenshots/android-guided-setup.png"><img src="docs/screenshots/android-guided-setup.png" width="220" alt="Android phone showing the first-launch guide for AIOMetadata and AIOStreams"></a> |
 
 ## First launch
 
