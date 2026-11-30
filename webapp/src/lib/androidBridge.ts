@@ -66,7 +66,8 @@ function install(host: AndroidWindow, port: AndroidPort, tv: boolean): void {
   function request<T>(operation: string, ...args: unknown[]): Promise<T> {
     const id = ++requestId;
     return new Promise<T>((resolve, reject) => {
-      const timeout = setTimeout(() => {
+      // The external player picker stays open until the user selects an app or presses Back.
+      const timeout = operation === "playExternal" ? undefined : setTimeout(() => {
         pending.delete(id);
         reject(new Error("The Android request timed out."));
       }, operation === "requestAddon" ? Math.max(500, Math.min(Number(args[1]) || 12000, 15000)) + 1000 : 22000);
@@ -76,7 +77,13 @@ function install(host: AndroidWindow, port: AndroidPort, tv: boolean): void {
         if (reply.ok) resolve(reply.value as T);
         else reject(new Error(String(reply.value)));
       });
-      port.postMessage(JSON.stringify({ id, operation, args }));
+      try {
+        port.postMessage(JSON.stringify({ id, operation, args }));
+      } catch (error) {
+        clearTimeout(timeout);
+        pending.delete(id);
+        reject(error);
+      }
     });
   }
 
@@ -92,6 +99,8 @@ function install(host: AndroidWindow, port: AndroidPort, tv: boolean): void {
       reportedEnd = false;
       return request("play", input);
     },
+    playExternal: (input) => request("playExternal", input),
+    aspectRatio: (ratio) => request("aspectRatio", ratio),
     stop: (keep) => request("stop", keep),
     status: async () => {
       const status = await request<MpvStatus>("status");

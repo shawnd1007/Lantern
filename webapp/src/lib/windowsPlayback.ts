@@ -3,9 +3,32 @@ import { icon } from "./icons";
 import { getSettings, SUB_MIN, SUB_MAX, updateSettings } from "./settings";
 import type { MpvStatus } from "./desktop";
 import { TvPlaybackOptions } from "./tvPlaybackOptions";
+import type { AndroidAspectRatio } from "./lantern";
 
 const FULLSCREEN_CONTROLS_IDLE_MS = 3000;
 const TV_CONTROLS_IDLE_MS = 5000;
+const ASPECT_PREF = "lantern.android.aspect-ratio";
+const ASPECT_OPTIONS: ReadonlyArray<readonly [AndroidAspectRatio, string]> = [
+  ["fit", "Fit"], ["zoom", "Zoom"], ["stretch", "Stretch"], ["16:9", "16:9"], ["4:3", "4:3"],
+];
+
+function wireAspectRatio(field: HTMLSelectElement): void {
+  const apply = globalThis.lantern?.aspectRatio;
+  if (!apply) return;
+  let saved: string | null = null;
+  try { saved = localStorage.getItem(ASPECT_PREF); } catch { /* Playback still works without storage. */ }
+  field.value = ASPECT_OPTIONS.find(([ratio]) => ratio === saved)?.[0] ?? "fit";
+  function select(persist: boolean): void {
+    const ratio = ASPECT_OPTIONS.find(([id]) => id === field.value)?.[0];
+    if (!ratio) return;
+    if (persist) {
+      try { localStorage.setItem(ASPECT_PREF, ratio); } catch { /* Use this choice for the current playback. */ }
+    }
+    void apply!(ratio).catch(() => undefined);
+  }
+  field.onchange = () => select(true);
+  select(false);
+}
 
 function time(seconds: number): string {
   const whole = Math.max(0, Math.floor(seconds));
@@ -87,6 +110,8 @@ export class WindowsPlayback {
     this.audio.onchange = () => void globalThis.lantern?.track("audio", Number(this.audio.value));
     this.subtitles.onchange = () => void globalThis.lantern?.track("sub",
       this.subtitles.value === "no" ? "no" : Number(this.subtitles.value));
+    const aspect = host.querySelector<HTMLSelectElement>("[data-native-aspect]");
+    if (aspect) wireAspectRatio(aspect);
     this.tvOptions = this.tv ? new TvPlaybackOptions(host) : null;
     this.observer = new ResizeObserver(this.layout);
     this.observer.observe(this.video);
@@ -303,6 +328,8 @@ export class WindowsPlayback {
       next.disabled = opening || index >= total;
     }
     if (opening) this.sync({ state: "idle", fullscreen: this.fullscreen });
+    const external = this.host.querySelector<HTMLButtonElement>('[data-native-action="external"]');
+    if (external) external.disabled = opening;
   }
 
   updatePause(paused: boolean): void {
@@ -353,6 +380,10 @@ function markup(title: string, skip: number, tv: boolean): string {
           <input type="range" min="${SUB_MIN}" max="${SUB_MAX}" step="0.05" value="1" data-native-subtitle-size aria-label="Subtitle size" disabled>
           <output data-native-subtitle-size-output>100%</output>
         </label>
+        ${globalThis.lantern?.aspectRatio ? `<label>Aspect ratio <select data-native-aspect aria-label="Aspect ratio">
+          ${ASPECT_OPTIONS.map(([ratio, label]) => `<option value="${ratio}">${label}</option>`).join("")}
+        </select></label>` : ""}
+        ${globalThis.lantern?.playExternal ? '<button data-native-action="external" disabled>External player</button>' : ""}
         ${tv ? "" : `<button data-native-action="fullscreen" aria-label="Fullscreen" aria-pressed="false" title="Fullscreen (F)" disabled>${icon("fullscreen")}</button>`}
       </div>
     </div>

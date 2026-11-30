@@ -13,6 +13,7 @@ import {
 import type { Stream } from "./types";
 import { getSettings } from "./settings";
 import { WindowsPlayback } from "./windowsPlayback";
+import { externalPlaybackMessage, openInExternalPlayer } from "./androidExternal";
 
 // The desktop shell's native player chrome. mpv draws the video; this overlay (the same #player host the
 // in-page player uses) carries Back, pause/resume, seek and a status line, and records Continue Watching
@@ -124,7 +125,7 @@ async function togglePause(host: HTMLElement, target = !paused): Promise<void> {
   }
 }
 
-function wireControls(host: HTMLElement, mine: number, skip: number, nextSource: () => void): void {
+function wireControls(host: HTMLElement, mine: number, skip: number, nextSource: () => void, external: () => void): void {
   host.onclick = (event) => {
     if (mine !== session) return;
     const action = (event.target as HTMLElement | null)?.closest<HTMLElement>("[data-native-action]")?.dataset
@@ -135,6 +136,7 @@ function wireControls(host: HTMLElement, mine: number, skip: number, nextSource:
     else if (action === "fwd10") void seekNative(skip);
     else if (action === "fullscreen") windowsPlayer?.toggleFullscreen();
     else if (action === "next-source") nextSource();
+    else if (action === "external") external();
   };
   keyHandler = (event: KeyboardEvent) => {
     if (mine !== session) return;
@@ -222,6 +224,7 @@ export async function playNative(stream: Stream, title: string, options: NativeP
   let advancing = false;
   let polling = false;
   let playing = false;
+  let choosingPlayer = false;
 
   async function advance(): Promise<void> {
     if (mine !== session || advancing) return;
@@ -267,12 +270,12 @@ export async function playNative(stream: Stream, title: string, options: NativeP
   }
 
   async function refreshStatus(): Promise<void> {
-    if (mine !== session || !playing || advancing || polling) return;
+    if (mine !== session || !playing || advancing || polling || choosingPlayer) return;
     const attempt = index;
     polling = true;
     try {
       const status = await nativeStatus();
-      if (mine !== session || index !== attempt || !playing || advancing) return;
+      if (mine !== session || index !== attempt || !playing || advancing || choosingPlayer) return;
       windowsPlayer?.sync(status);
       if (windowsPlayer) paused = status.paused === true;
       if (status.state === "playing") return;
@@ -296,7 +299,33 @@ export async function playNative(stream: Stream, title: string, options: NativeP
     }
   }
 
-  wireControls(host, mine, skip, () => { if (playing && index + 1 < sources.length) void advance(); });
+  async function openExternal(): Promise<void> {
+    const current = sources[index];
+    if (!playing || !current || choosingPlayer) return;
+    choosingPlayer = true;
+    const result = await openInExternalPlayer(current, title);
+    choosingPlayer = false;
+    if (mine !== session) return;
+    if (result === "launched") {
+      await closeNative();
+      return;
+    }
+    if (!playing || current !== sources[index]) return;
+    windowsPlayer?.showControlsForRemote();
+    if (document.documentElement.classList.contains("lantern-android-tv")) {
+      host.querySelector<HTMLElement>('[data-native-action="external"]')?.focus({ preventScroll: true });
+    }
+    const message = externalPlaybackMessage(result);
+    if (!message) return;
+    setStatus(host, message);
+    setTimeout(() => {
+      const status = host.querySelector<HTMLElement>("[data-native-status]");
+      if (mine === session && status?.textContent === message) setStatus(host, "");
+    }, 5000);
+  }
+
+  wireControls(host, mine, skip, () => { if (playing && !choosingPlayer && index + 1 < sources.length) void advance(); },
+    () => void openExternal());
   setStatus(host, "Preparing playback…");
   windowsPlayer?.enterTvFullscreen();
   const laidOut = windowsPlayer ? await windowsPlayer.layout() : true;

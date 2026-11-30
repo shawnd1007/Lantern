@@ -23,6 +23,7 @@ import { icon } from "../lib/icons";
 import { play, setSkipSegments, currentPlayToken, close as closePlayer, isPlayerOpen } from "../lib/player";
 import { isDesktop, nativePlaybackOwned } from "../lib/desktop";
 import { playNative, releaseNative } from "../lib/nativePlayer";
+import { externalPlaybackMessage, openInExternalPlayer } from "../lib/androidExternal";
 import { cwPosition, cwProgress, cwResumeId, inLibrary, toggleLibrary, hasNativeAccountProjection, localPlaybackIdentity, localWatchedIds,
   canEditAccountWatchlist, inAccountWatchlist, setAccountWatchlist } from "../lib/store";
 import { getSettings } from "../lib/settings";
@@ -54,6 +55,8 @@ interface DetailState {
   ratings: Ratings | null; // MDBList IMDb/RT/TMDB, fetched async when an MDBList key is set
   similar: MetaItem[]; // "More Like This" - keyless Cinemeta genre catalog, fetched async
   trailerUrl: string | null; // resolved backend full-trailer mp4 url (trailer.vortx.tv), null until/if resolved
+  externalPending?: boolean;
+  externalNotice?: { episodeId?: string; message: string };
 }
 
 // Aborts the in-flight backend-trailer probe when the user navigates to another title.
@@ -216,6 +219,8 @@ export async function handleDetailClick(target: EventTarget | null): Promise<boo
   switch (hit.action) {
     case "play-best":
       return playBest();
+    case "play-external":
+      return playExternal();
     case "play-variant":
       return playVariant(hit.node);
     case "play-stream":
@@ -302,6 +307,7 @@ function renderMovie(host: HTMLElement, meta: MetaItem): void {
     "",
     `${titleBlock(meta, logo)}
      ${heroActions(groups, extra)}
+     ${externalPlayerStatus()}
      ${streamStatusNote(groups)}
      ${meta.description ? `<p class="desc t-body">${escapeHtml(meta.description)}</p>` : ""}
      ${streamPanel(groups)}
@@ -329,6 +335,7 @@ function renderSeries(host: HTMLElement, meta: MetaItem): void {
       `<button class="back" data-action="close-episode">${icon("back")}<span>Episodes</span></button>`,
       `${titleBlock(meta, logo, open)}
        ${heroActions(groups, "")}
+       ${externalPlayerStatus()}
        ${streamStatusNote(groups)}
        ${overview ? `<p class="desc t-body">${escapeHtml(overview)}</p>` : ""}
        ${streamPanel(groups)}`,
@@ -457,12 +464,20 @@ function heroActions(groups: RankedGroup[], extraActions: string): string {
     resumePos > 0 ? `Resume · ${formatTime(resumePos)}` : `Watch · ${escapeHtml(watchLabel(top))}`;
   return `<div class="hero-actions">
     <button class="btn-primary" data-action="play-best">${icon("play")}<span>${watchText}</span></button>
+    ${globalThis.lantern?.playExternal ? '<button class="chip" data-action="play-external">External player</button>' : ""}
     <button class="chip" data-action="toggle-picker" aria-expanded="${state.pickerOpen}">${icon("quality")}<span>Quality</span></button>
     <button class="chip${state.showAllSources ? " selected" : ""}" data-action="toggle-sources">${icon("sources")}<span>${
       state.showAllSources ? "Hide sources" : `Sources · ${streamCount}`
     }</span></button>
     <button class="chip" data-action="refresh-sources" ${state.streamsLoading ? "disabled" : ""}>Refresh sources</button>
     ${extraActions}</div>`;
+}
+
+function externalPlayerStatus(): string {
+  if (!globalThis.lantern?.playExternal) return "";
+  const notice = state?.externalNotice;
+  const message = notice && notice.episodeId === state?.openEpisode?.id ? notice.message : "";
+  return `<p role="status" class="stream-note external-player-status" data-external-player-status>${escapeHtml(message)}</p>`;
 }
 
 /** A slim status line under the actions: the "no playable web source" explainer, or "still finding more". */
@@ -825,9 +840,7 @@ function closeTrailer(): void {
  *  silent-audio failure (D6), with browser-decodable audio preferred. */
 async function playStream(stream: Stream): Promise<void> {
   const episode = state?.openEpisode ?? undefined;
-  const title = episode
-    ? `${state?.meta?.name ?? ""} · S${episode.season ?? 0}E${episode.episode ?? 0}`
-    : state?.meta?.name ?? "Lantern Player";
+  const title = playbackTitle(state);
   if (globalThis.lantern ? !!stream.url && /^https?:\/\//i.test(stream.url) : isDesktop() && isTorrent(stream)) {
     // One player at a time: the native session takes over the host from a running in-page player.
     if (isPlayerOpen()) closePlayer();
@@ -906,6 +919,31 @@ async function playStream(stream: Stream): Promise<void> {
   }
 
   await playing;
+}
+
+function playbackTitle(detail: DetailState | null): string {
+  const name = detail?.meta?.name ?? "Lantern Player";
+  const episode = detail?.openEpisode;
+  return episode ? `${name} · S${episode.season ?? 0}E${episode.episode ?? 0}` : name;
+}
+
+async function playExternal(): Promise<boolean> {
+  const detail = state;
+  if (!detail || detail.externalPending || !globalThis.lantern?.playExternal) return true;
+  const stream = pickPreferred(rankedFiltered(), getSettings().preferredQuality);
+  if (!stream) return true;
+  const episodeId = detail.openEpisode?.id;
+  const showNotice = (message: string) => {
+    detail.externalNotice = { episodeId, message };
+    const note = hostEl?.querySelector<HTMLElement>("[data-external-player-status]");
+    if (note) note.textContent = message;
+  };
+  detail.externalPending = true;
+  showNotice("");
+  const result = await openInExternalPlayer(stream, playbackTitle(detail));
+  detail.externalPending = false;
+  if (state === detail && detail.openEpisode?.id === episodeId) showNotice(externalPlaybackMessage(result));
+  return true;
 }
 
 /** The episode that follows `current` in play order (next episode this season, else first of the next

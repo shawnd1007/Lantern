@@ -1,12 +1,14 @@
 package org.lanternplayer.android;
 
 import android.app.Activity;
+import android.content.Context;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
 import android.media.session.PlaybackState;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.AttributeSet;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -29,6 +31,7 @@ import androidx.media3.exoplayer.analytics.AnalyticsListener;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.source.LoadEventInfo;
 import androidx.media3.exoplayer.source.MediaLoadData;
+import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
 import androidx.media3.ui.SubtitleView;
 import java.io.IOException;
@@ -47,12 +50,67 @@ import org.json.JSONObject;
 final class MediaPlayback {
     private record Track(Tracks.Group group, int index) {}
 
+    private enum PictureMode {
+        FIT(AspectRatioFrameLayout.RESIZE_MODE_FIT, 0),
+        ZOOM(AspectRatioFrameLayout.RESIZE_MODE_ZOOM, 0),
+        STRETCH(AspectRatioFrameLayout.RESIZE_MODE_FILL, 0),
+        WIDESCREEN(AspectRatioFrameLayout.RESIZE_MODE_FIT, 16f / 9),
+        STANDARD(AspectRatioFrameLayout.RESIZE_MODE_FIT, 4f / 3);
+
+        final int resizeMode;
+        final float forcedAspect;
+
+        PictureMode(int resizeMode, float forcedAspect) {
+            this.resizeMode = resizeMode;
+            this.forcedAspect = forcedAspect;
+        }
+    }
+
+    public static final class PictureView extends PlayerView {
+        private final AspectRatioFrameLayout contentFrame;
+        private PictureMode mode = PictureMode.FIT;
+        private float sourceAspect;
+
+        public PictureView(Context context, AttributeSet attrs) {
+            super(context, attrs);
+            contentFrame = findViewById(androidx.media3.ui.R.id.exo_content_frame);
+        }
+
+        @Override
+        protected void onContentAspectRatioChanged(AspectRatioFrameLayout frame, float aspect) {
+            sourceAspect = aspect;
+            super.onContentAspectRatioChanged(frame, displayAspect());
+        }
+
+        private float displayAspect() {
+            return mode == null || mode.forcedAspect == 0 ? sourceAspect : mode.forcedAspect;
+        }
+
+        private void setPictureMode(PictureMode next) {
+            if (mode == next) return;
+            mode = next;
+            setResizeMode(mode.resizeMode);
+            super.onContentAspectRatioChanged(contentFrame, displayAspect());
+
+            SubtitleView subtitles = getSubtitleView();
+            if (subtitles == null) return;
+            // Zoom can measure the content frame taller than the visible video viewport.
+            ViewGroup target = mode == PictureMode.ZOOM ? this : contentFrame;
+            ViewGroup parent = (ViewGroup) subtitles.getParent();
+            if (target != parent) {
+                parent.removeView(subtitles);
+                target.addView(subtitles, new FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            }
+        }
+    }
+
     private static final long START_TIMEOUT_MS = 20000;
     private static final Pattern ERROR_CLIP = Pattern.compile(
             "/static/(?:401|403|429|500|content_proxy_limit_reached|download_failed|downloading|no_matching_file|" +
                     "payment_required|store_limit_exceeded|unavailable_for_legal_reasons)\\.mp4$", Pattern.CASE_INSENSITIVE);
     private final Activity activity;
-    private final PlayerView surface;
+    private final PictureView surface;
     private final MediaSession tvSession;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final Runnable sleepElapsed;
@@ -71,7 +129,7 @@ final class MediaPlayback {
                   Runnable videoTap, Runnable sleepElapsed) {
         this.activity = activity;
         this.sleepElapsed = sleepElapsed;
-        surface = (PlayerView) activity.getLayoutInflater().inflate(R.layout.lantern_video, root, false);
+        surface = (PictureView) activity.getLayoutInflater().inflate(R.layout.lantern_video, root, false);
         surface.setVisibility(View.INVISIBLE);
         surface.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
         surface.setOnClickListener(view -> videoTap.run());
@@ -225,6 +283,7 @@ final class MediaPlayback {
         switch (operation) {
             case "shouldOfferSetup": return true;
             case "layoutVideo": return layout(args.getJSONObject(0));
+            case "aspectRatio": return setAspect(args.optString(0));
             case "status": return status();
             case "sleep": return setSleep(args.getJSONObject(0).optString("option"));
             case "fullscreen": fullscreen(args.optBoolean(0)); break;
@@ -242,6 +301,20 @@ final class MediaPlayback {
             default: throw new IllegalArgumentException("Unknown Android player action");
         }
         return null;
+    }
+
+    boolean setAspect(String choice) {
+        PictureMode mode = switch (choice) {
+            case "fit" -> PictureMode.FIT;
+            case "zoom" -> PictureMode.ZOOM;
+            case "stretch" -> PictureMode.STRETCH;
+            case "16:9" -> PictureMode.WIDESCREEN;
+            case "4:3" -> PictureMode.STANDARD;
+            default -> null;
+        };
+        if (mode == null) return false;
+        surface.setPictureMode(mode);
+        return true;
     }
 
     private boolean layout(JSONObject rectangle) {

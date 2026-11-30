@@ -61,6 +61,7 @@ public final class MainActivity extends Activity {
     private final ExecutorService network = Executors.newFixedThreadPool(8);
     private final ExecutorService catalogNetwork = new ThreadPoolExecutor(4, 4, 0, TimeUnit.MILLISECONDS,
             new ArrayBlockingQueue<>(16));
+    private final ExternalPlayback externalPlayback = new ExternalPlayback(this);
     private WebView web;
     private MediaPlayback media;
     private ValueCallback<Uri[]> fileSelection;
@@ -186,6 +187,7 @@ public final class MainActivity extends Activity {
                 });
                 case "requestServiceCatalog" -> requestServiceCatalog(args.optJSONObject(0), reply, id);
                 case "openExternal" -> send(reply, id, true, openExternal(args.optString(0)));
+                case "playExternal" -> externalPlayback.open(args.optJSONObject(0), result -> send(reply, id, true, result));
                 case "saveBackup" -> send(reply, id, true, chooseBackupDestination(args.getString(0)));
                 case "play" -> media.play(args.getJSONObject(0), started -> send(reply, id, true, started));
                 default -> {
@@ -345,6 +347,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        externalPlayback.close();
         network.shutdownNow();
         catalogNetwork.shutdownNow();
         if (media != null) media.release();

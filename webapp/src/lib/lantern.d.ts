@@ -1,8 +1,10 @@
 import type { MpvStatus, NativeProgress } from "./desktop";
 import type { SubtitleTrack } from "./addon";
 import type { ServiceCatalogPage, ServiceCatalogRequest } from "./genre-catalogs";
+import type { ExternalPlaybackResult } from "./androidExternal";
 
 type SleepOption = "off" | "end" | 15 | 30 | 60 | 90 | 120;
+export type AndroidAspectRatio = "fit" | "zoom" | "stretch" | "16:9" | "4:3";
 type SleepStatus = { option: SleepOption; deadline?: number };
 type UpdateStatus = { version: string; phase: "idle" | "uninstalled" | "checking" | "available" | "current" |
   "downloading" | "ready" | "installing" | "no-release" | "error"; latest?: string; percent?: number };
@@ -17,6 +19,8 @@ declare global {
     requestServiceCatalog?(input: ServiceCatalogRequest): Promise<ServiceCatalogPage>;
     play(input: { url: string; start: number | null; title?: string; headers?: Record<string, string>;
       longForm?: boolean; live?: boolean; subtitleScale?: number }): Promise<boolean>;
+    playExternal?(input: { url: string; title: string; headers?: Record<string, string> }): Promise<ExternalPlaybackResult>;
+    aspectRatio?(ratio: AndroidAspectRatio): Promise<boolean>;
     stop(keepPlaybackSettings?: boolean): Promise<void>;
     status(): Promise<MpvStatus>;
     sleep(input: { option: SleepOption }): Promise<SleepStatus>;

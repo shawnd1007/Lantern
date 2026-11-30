@@ -2618,6 +2618,7 @@ html:has(.lantern-playback:not(.hidden)) { overflow: hidden; }
 .catalog-status { min-height: 1.4em; margin-block: 1rem; }
 .catalog-card-meta { display: block; color: var(--muted); font-size: 0.78rem; }
 .detail-page-back { align-self: start; margin-bottom: 0.9rem; }
+.external-player-status:empty { display: none; }
 .detail-reviews { margin-top: 0.55rem; }
 .guided-setup { max-width: 950px; margin: 0 auto; padding: 2rem clamp(1rem, 4vw, 2.5rem); }
 .guided-setup header p { max-width: 62ch; color: var(--muted); }

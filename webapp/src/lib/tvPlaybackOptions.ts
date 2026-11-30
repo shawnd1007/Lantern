@@ -18,6 +18,7 @@ const OPTIONS = [
   ["[data-native-audio]", "Audio track"],
   ["[data-native-subtitles]", "Subtitles"],
   ["[data-native-subtitle-size]", "Subtitle size"],
+  ["[data-native-aspect]", "Aspect ratio"],
 ] as const;
 
 function percent(value: string | number, multiplier: number): string {
@@ -84,7 +85,8 @@ export class TvPlaybackOptions {
     host.querySelector(".lantern-player-controls")!.append(this.dialog);
 
     for (const [selector, title] of OPTIONS) {
-      const field = host.querySelector<Field>(selector)!;
+      const field = host.querySelector<Field>(selector);
+      if (!field) continue;
       const button = document.createElement("button");
       button.type = "button";
       button.className = "lantern-tv-playback-option";
