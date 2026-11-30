@@ -139,7 +139,7 @@ function wireControls(host: HTMLElement, mine: number, skip: number, nextSource:
   keyHandler = (event: KeyboardEvent) => {
     if (mine !== session) return;
     if (event.key === "Escape") {
-      if (!windowsPlayer?.leaveFullscreen()) void closeNative();
+      if (!windowsPlayer?.dismissControlsForBack()) void closeNative();
     } else {
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
       if (event.key === " " && !(event.target instanceof HTMLButtonElement)) void togglePause(host);
@@ -155,8 +155,8 @@ function wireControls(host: HTMLElement, mine: number, skip: number, nextSource:
   if (document.documentElement.classList.contains("lantern-android-tv")) {
     remoteHandler = (event) => {
       if (mine !== session) return;
+      windowsPlayer?.showControlsForRemote();
       switch ((event as CustomEvent<string>).detail) {
-        case "menu": windowsPlayer?.showControlsForRemote(); break;
         case "playpause": void togglePause(host); break;
         case "play": void togglePause(host, false); break;
         case "pause": void togglePause(host, true); break;
@@ -298,6 +298,7 @@ export async function playNative(stream: Stream, title: string, options: NativeP
 
   wireControls(host, mine, skip, () => { if (playing && index + 1 < sources.length) void advance(); });
   setStatus(host, "Preparing playback…");
+  windowsPlayer?.enterTvFullscreen();
   const laidOut = windowsPlayer ? await windowsPlayer.layout() : true;
   if (mine !== session) return;
   if (!laidOut) {

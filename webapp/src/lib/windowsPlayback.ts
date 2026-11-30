@@ -2,6 +2,7 @@ import { escapeHtml } from "./dom";
 import { icon } from "./icons";
 import { getSettings, SUB_MIN, SUB_MAX, updateSettings } from "./settings";
 import type { MpvStatus } from "./desktop";
+import { TvPlaybackOptions } from "./tvPlaybackOptions";
 
 const FULLSCREEN_CONTROLS_IDLE_MS = 3000;
 const TV_CONTROLS_IDLE_MS = 5000;
@@ -23,13 +24,14 @@ export class WindowsPlayback {
   private readonly volume: HTMLInputElement;
   private readonly audio: HTMLSelectElement;
   private readonly subtitles: HTMLSelectElement;
-  private readonly fullscreenButton: HTMLButtonElement;
+  private readonly fullscreenButton: HTMLButtonElement | null;
   private readonly pauseButton: HTMLButtonElement;
   private readonly sleepTimer: HTMLSelectElement;
   private readonly subtitleSize: HTMLInputElement;
   private readonly sleepRemaining: HTMLElement;
   private readonly observer: ResizeObserver;
   private readonly tv = document.documentElement.classList.contains("lantern-android-tv");
+  private readonly tvOptions: TvPlaybackOptions | null;
   private dpi: MediaQueryList | null = null;
   private trackList = "";
   private fullscreen = false;
@@ -41,7 +43,8 @@ export class WindowsPlayback {
   constructor(host: HTMLElement, title: string, skip: number) {
     this.host = host;
     host.classList.add("lantern-playback");
-    host.innerHTML = markup(title, skip);
+    if (this.tv) host.classList.add("lantern-controls-hidden");
+    host.innerHTML = markup(title, skip, this.tv);
     this.video = host.querySelector<HTMLElement>("[data-native-video]")!;
     this.timeline = host.querySelector<HTMLInputElement>("[data-native-position]")!;
     this.position = host.querySelector<HTMLElement>("[data-native-elapsed]")!;
@@ -49,7 +52,7 @@ export class WindowsPlayback {
     this.volume = host.querySelector<HTMLInputElement>("[data-native-volume]")!;
     this.audio = host.querySelector<HTMLSelectElement>("[data-native-audio]")!;
     this.subtitles = host.querySelector<HTMLSelectElement>("[data-native-subtitles]")!;
-    this.fullscreenButton = host.querySelector<HTMLButtonElement>("[data-native-action=fullscreen]")!;
+    this.fullscreenButton = host.querySelector<HTMLButtonElement>("[data-native-action=fullscreen]");
     this.pauseButton = host.querySelector<HTMLButtonElement>("[data-native-action=pause]")!;
     this.sleepTimer = host.querySelector<HTMLSelectElement>("[data-native-sleep]")!;
     this.subtitleSize = host.querySelector<HTMLInputElement>("[data-native-subtitle-size]")!;
@@ -84,11 +87,12 @@ export class WindowsPlayback {
     this.audio.onchange = () => void globalThis.lantern?.track("audio", Number(this.audio.value));
     this.subtitles.onchange = () => void globalThis.lantern?.track("sub",
       this.subtitles.value === "no" ? "no" : Number(this.subtitles.value));
+    this.tvOptions = this.tv ? new TvPlaybackOptions(host) : null;
     this.observer = new ResizeObserver(this.layout);
     this.observer.observe(this.video);
     window.addEventListener("resize", this.layout);
-    host.addEventListener("pointermove", this.revealControls);
-    host.addEventListener("pointerdown", this.revealControls);
+    if (!this.tv) host.addEventListener("pointermove", this.revealControls);
+    host.addEventListener("pointerdown", this.showControlsForRemote);
     window.addEventListener("keydown", this.revealFromKey, true);
     this.watchDpi();
   }
@@ -113,9 +117,10 @@ export class WindowsPlayback {
 
   dispose(): void {
     clearTimeout(this.hideTimer);
+    this.tvOptions?.dispose();
     this.host.classList.remove("lantern-controls-hidden");
     this.host.removeEventListener("pointermove", this.revealControls);
-    this.host.removeEventListener("pointerdown", this.revealControls);
+    this.host.removeEventListener("pointerdown", this.showControlsForRemote);
     window.removeEventListener("keydown", this.revealFromKey, true);
     this.observer.disconnect();
     window.removeEventListener("resize", this.layout);
@@ -123,16 +128,34 @@ export class WindowsPlayback {
   }
 
   toggleFullscreen(): void {
-    if (this.playing) this.setFullscreen(!this.fullscreen);
+    if (!this.tv && this.playing) this.setFullscreen(!this.fullscreen);
   }
 
-  showControlsForRemote(): void {
+  enterTvFullscreen(): void {
+    if (!this.tv) return;
+    // Source attempts use stop(true), which keeps the native fullscreen flag while a fallback opens.
+    this.fullscreen = true;
+    void globalThis.lantern?.fullscreen(true).catch(() => undefined);
+  }
+
+  showControlsForRemote = (): void => {
     const hidden = this.host.classList.contains("lantern-controls-hidden");
     this.revealControls();
-    if (hidden && !this.pauseButton.disabled) this.pauseButton.focus({ preventScroll: true });
+    if (this.tv && hidden && !this.pauseButton.disabled) this.pauseButton.focus({ preventScroll: true });
+  };
+
+  dismissControlsForBack(): boolean {
+    if (!this.tv) return this.leaveFullscreen();
+    if (this.tvOptions?.close()) {
+      this.scheduleHide();
+      return true;
+    }
+    if (!this.playing || this.host.classList.contains("lantern-controls-hidden")) return false;
+    this.hideTvControls();
+    return true;
   }
 
-  leaveFullscreen(): boolean {
+  private leaveFullscreen(): boolean {
     if (!this.fullscreen) return false;
     this.setFullscreen(false);
     return true;
@@ -146,29 +169,59 @@ export class WindowsPlayback {
   private updateFullscreen(value: boolean): void {
     this.fullscreen = value;
     this.pointer = undefined;
-    this.fullscreenButton.setAttribute("aria-pressed", String(value));
-    this.fullscreenButton.setAttribute("aria-label", value ? "Exit fullscreen" : "Fullscreen");
-    this.fullscreenButton.title = value ? "Exit fullscreen (F)" : "Fullscreen (F)";
+    if (this.fullscreenButton) {
+      this.fullscreenButton.setAttribute("aria-pressed", String(value));
+      this.fullscreenButton.setAttribute("aria-label", value ? "Exit fullscreen" : "Fullscreen");
+      this.fullscreenButton.title = value ? "Exit fullscreen (F)" : "Fullscreen (F)";
+    }
     this.revealControls();
   }
 
   private revealControls = () => {
-    clearTimeout(this.hideTimer);
     this.host.classList.remove("lantern-controls-hidden");
-    if (this.fullscreen && this.playing) this.hideTimer = setTimeout(this.hideControls, this.tv ? TV_CONTROLS_IDLE_MS : FULLSCREEN_CONTROLS_IDLE_MS);
+    this.scheduleHide();
   };
 
+  private scheduleHide(): void {
+    clearTimeout(this.hideTimer);
+    if (this.fullscreen && this.playing && !this.host.classList.contains("lantern-controls-hidden")) {
+      this.hideTimer = setTimeout(this.hideControls, this.tv ? TV_CONTROLS_IDLE_MS : FULLSCREEN_CONTROLS_IDLE_MS);
+    }
+  }
+
   private revealFromKey = (event: KeyboardEvent) => {
-    if (this.tv && this.host.classList.contains("lantern-controls-hidden") &&
-      ["ArrowLeft", "ArrowRight", "Enter"].includes(event.key)) return;
+    if (this.tv) {
+      if (event.key === "Escape" || event.key === "Backspace" || event.key === "BrowserBack" || event.key === "GoBack" || event.key === "XF86Back") return;
+      if (this.host.classList.contains("lantern-controls-hidden")) {
+        // Left, Right and Select are forwarded by the TV navigator as transport events. Up and
+        // Down reveal the controls and seat focus before a second key moves to another control.
+        if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+          this.showControlsForRemote();
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
+        return;
+      }
+    }
     this.revealControls();
   };
 
+  private hideTvControls(): void {
+    clearTimeout(this.hideTimer);
+    this.host.classList.add("lantern-controls-hidden");
+    this.host.focus({ preventScroll: true });
+  }
+
   private hideControls = () => {
-    const interactive = this.tv ? "select:focus, input:focus" : "button:focus-visible, input:focus-visible, select:focus-visible, input:active";
-    const selectOpen = !this.tv && CSS.supports("selector(select:open)") && this.host.querySelector("select:open");
+    if (this.tv) {
+      if (this.tvOptions?.isOpen()) this.scheduleHide();
+      else this.hideTvControls();
+      return;
+    }
+    const interactive = "button:focus-visible, input:focus-visible, select:focus-visible, input:active";
+    const selectOpen = CSS.supports("selector(select:open)") && this.host.querySelector("select:open");
     if (this.dragging || selectOpen || this.host.querySelector(interactive)) {
-      this.hideTimer = setTimeout(this.hideControls, this.tv ? TV_CONTROLS_IDLE_MS : FULLSCREEN_CONTROLS_IDLE_MS);
+      this.scheduleHide();
       return;
     }
     this.host.classList.add("lantern-controls-hidden");
@@ -177,15 +230,18 @@ export class WindowsPlayback {
   sync(status: MpvStatus): void {
     const wasPlaying = this.playing;
     this.playing = status.state === "playing";
-    if (this.fullscreen !== (status.fullscreen === true)) this.updateFullscreen(status.fullscreen === true);
+    if (this.tv) {
+      if (wasPlaying !== this.playing) this.scheduleHide();
+    } else if (this.fullscreen !== (status.fullscreen === true)) this.updateFullscreen(status.fullscreen === true);
     else if (wasPlaying !== this.playing) this.revealControls();
     // The embedded mpv child can own mouse messages, so also sample the Windows cursor.
     const pointer = status.pointer;
-    if (this.fullscreen && pointer && (pointer.x !== this.pointer?.x || pointer.y !== this.pointer?.y)) {
+    if (!this.tv && this.fullscreen && pointer && (pointer.x !== this.pointer?.x || pointer.y !== this.pointer?.y)) {
       this.revealControls();
     }
     this.pointer = pointer;
-    this.pauseButton.disabled = this.fullscreenButton.disabled = this.volume.disabled = !this.playing;
+    this.pauseButton.disabled = this.volume.disabled = !this.playing;
+    if (this.fullscreenButton) this.fullscreenButton.disabled = !this.playing;
     this.updatePause(status.paused === true);
     if (status.sleep) {
       this.sleepTimer.value = String(status.sleep.option);
@@ -214,7 +270,10 @@ export class WindowsPlayback {
 
     const tracks = status.tracks ?? [];
     const signature = JSON.stringify(tracks);
-    if (signature === this.trackList) return;
+    if (signature === this.trackList) {
+      this.tvOptions?.refresh();
+      return;
+    }
     this.trackList = signature;
     for (const [type, select] of [["audio", this.audio], ["sub", this.subtitles]] as const) {
       const available = tracks.filter((track) => track.type === type);
@@ -229,6 +288,7 @@ export class WindowsPlayback {
       if (selected) select.value = String(selected.id);
       select.disabled = !available.length;
     }
+    this.tvOptions?.refresh();
   }
 
   showSource(index: number, total: number, opening: boolean): void {
@@ -254,7 +314,7 @@ export class WindowsPlayback {
   }
 }
 
-function markup(title: string, skip: number): string {
+function markup(title: string, skip: number, tv: boolean): string {
   return `
   <header class="lantern-playback-header">
     <button class="lantern-playback-back" data-native-action="close">${icon("back")} Back</button>
@@ -262,8 +322,9 @@ function markup(title: string, skip: number): string {
     <h1>${escapeHtml(title)}</h1>
   </header>
   <div class="lantern-video" data-native-video aria-label="Video"></div>
+  ${tv ? '<p class="lantern-tv-playback-status" role="status" data-native-status></p>' : ""}
   <section class="lantern-player-controls" aria-label="Playback controls">
-    <p role="status" data-native-status></p>
+    ${tv ? "" : '<p role="status" data-native-status></p>'}
     <div class="lantern-player-timeline">
       <span data-native-elapsed>0:00</span>
       <input type="range" min="0" max="1" step="0.1" value="0" data-native-position aria-label="Playback position" disabled>
@@ -292,7 +353,7 @@ function markup(title: string, skip: number): string {
           <input type="range" min="${SUB_MIN}" max="${SUB_MAX}" step="0.05" value="1" data-native-subtitle-size aria-label="Subtitle size" disabled>
           <output data-native-subtitle-size-output>100%</output>
         </label>
-        <button data-native-action="fullscreen" aria-label="Fullscreen" aria-pressed="false" title="Fullscreen (F)" disabled>${icon("fullscreen")}</button>
+        ${tv ? "" : `<button data-native-action="fullscreen" aria-label="Fullscreen" aria-pressed="false" title="Fullscreen (F)" disabled>${icon("fullscreen")}</button>`}
       </div>
     </div>
   </section>`;

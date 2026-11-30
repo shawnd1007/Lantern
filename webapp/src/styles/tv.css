@@ -303,3 +303,69 @@ html.lantern-android-tv {
 
 .lantern-android-tv .lantern-controls-hidden > .lantern-playback-header,
 .lantern-android-tv .lantern-controls-hidden > .lantern-player-controls { display: none; }
+
+/* Android's native video surface is above the WebView. Keep the status and option chooser in the
+   grid below the video so they remain readable. An empty status occupies no space. */
+.lantern-android-tv .player-overlay.lantern-playback:not(.hidden) {
+  grid-template-rows: auto minmax(0, 1fr) auto auto;
+}
+.lantern-android-tv .player-overlay.lantern-playback.lantern-controls-hidden:not(.hidden) {
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+.lantern-android-tv .lantern-tv-playback-status {
+  margin: 0;
+  padding: .65rem var(--tv-edge) 3vh;
+  background: #11100f;
+  color: #ffd48d;
+}
+.lantern-android-tv .lantern-tv-playback-status:empty { display: none; }
+
+.lantern-android-tv .lantern-tv-playback-option {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: .125rem;
+  white-space: nowrap;
+}
+.lantern-android-tv .lantern-tv-playback-option-value {
+  max-width: 8rem;
+  overflow: hidden;
+  font-size: .72rem;
+  color: var(--muted);
+  text-overflow: ellipsis;
+}
+.lantern-android-tv .lantern-tv-options-open .lantern-player-timeline,
+.lantern-android-tv .lantern-tv-options-open .lantern-player-actions { display: none; }
+.lantern-android-tv .lantern-tv-playback-options[hidden] { display: none; }
+.lantern-android-tv .lantern-tv-playback-options header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: .35rem;
+}
+.lantern-android-tv .lantern-tv-playback-options h2 { margin: 0; font-size: 1.15rem; }
+.lantern-android-tv .lantern-tv-choice-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr));
+  grid-gap: .5rem;
+  max-height: 23vh;
+  padding: .25rem;
+  overflow: auto;
+}
+.lantern-android-tv .lantern-tv-choice-list button { white-space: normal; }
+.lantern-android-tv .lantern-tv-choice-list button[aria-pressed="true"] {
+  background: #4c3a22;
+  border-color: #f0ac58;
+}
+.lantern-android-tv .lantern-tv-choice-list button { scroll-margin: 0; }
+.lantern-android-tv .lantern-tv-playback-progress {
+  width: 100%;
+  height: .35rem;
+  appearance: none;
+  border: 0;
+  border-radius: .2rem;
+  overflow: hidden;
+  vertical-align: middle;
+}
+.lantern-android-tv .lantern-tv-playback-progress::-webkit-progress-bar { background: #443a2a; }
+.lantern-android-tv .lantern-tv-playback-progress::-webkit-progress-value { background: #f0ac58; }

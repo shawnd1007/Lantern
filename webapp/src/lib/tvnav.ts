@@ -77,7 +77,7 @@ function isTextInput(node: EventTarget | null): boolean {
  *  shell: brand, main content, and the tabbar. */
 function scopeRoots(): HTMLElement[] {
   if (isAndroidTv()) {
-    const dialog = el("lantern-tv-link-dialog") ?? document.querySelector<HTMLElement>(".ctx-menu");
+    const dialog = el("lantern-tv-link-dialog") ?? document.querySelector<HTMLElement>(".ctx-menu, [data-tv-options-dialog]:not([hidden])");
     if (dialog) return [dialog];
     const player = document.querySelector<HTMLElement>("#player:not(.hidden)");
     if (player) return [player];
@@ -300,10 +300,7 @@ function onKeydown(e: KeyboardEvent): void {
     if (action) {
       e.preventDefault();
       e.stopImmediatePropagation();
-      if (action === "playpause") {
-        if (e.repeat) return;
-        document.dispatchEvent(new CustomEvent("lantern-android-remote", { detail: "menu" }));
-      }
+      if (action === "playpause" && e.repeat) return;
       document.dispatchEvent(new CustomEvent("lantern-android-remote", { detail: action }));
       return;
     }
