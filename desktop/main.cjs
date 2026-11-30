@@ -7,6 +7,7 @@ const { MpvPlayer } = require("./mpv.cjs");
 const { shouldOfferSetup } = require("./setup-profile.cjs");
 const { VideoSurface } = require("./video-surface.cjs");
 const { appUrl, requestAddon, serveRenderer } = require("./transport.cjs");
+const { requestServiceCatalog } = require("./service-catalog.cjs");
 
 const { productName } = require("../package.json");
 app.setName(productName);
@@ -58,6 +59,7 @@ function addHandlers(window, player, video) {
     });
   }
   handle("lantern:addon", ({ url, timeoutMs }) => requestAddon(url, timeoutMs));
+  handle("lantern:service-catalog", (input) => requestServiceCatalog(input, app.getLocale()));
   handle("lantern:offer-setup", () => showInitialSetup);
   handle("lantern:video-layout", (rect) => video.layout(rect));
   handle("lantern:play", async (input) => {

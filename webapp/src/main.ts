@@ -24,6 +24,8 @@ import { renderAddons, wireAddons } from "./views/addons";
 import { renderGuidedSetup } from "./views/guided-setup";
 import { renderLibrary } from "./views/library";
 import { loadLive, renderLive } from "./views/live";
+import { disposeGenres, renderCatalog, renderGenres } from "./views/genres";
+import { isLiveType } from "./lib/genre-catalogs";
 import { closeDetail, handleDetailClick, openDetail } from "./views/detail";
 import { handleSettingsClick, renderSettings } from "./views/settings";
 import { handleLoginClick, renderLogin, disposeLogin } from "./views/login";
@@ -55,7 +57,9 @@ const APP_SHELL = `
   <nav class="tabbar" aria-label="Primary">
     <a class="tab" data-nav="home" href="#/">${icon("home")}<span>Home</span></a>
     <a class="tab" data-nav="discover" href="#/discover/movie">${icon("discover")}<span>Discover</span></a>
-    <a class="tab" data-nav="live" href="#/live">${icon("live")}<span>Live</span></a>
+    ${globalThis.lantern
+      ? `<a class="tab" data-nav="genres" href="#/genres">${icon("genres")}<span>Genres</span></a>`
+      : `<a class="tab" data-nav="live" href="#/live">${icon("live")}<span>Live</span></a>`}
     <a class="tab" data-nav="library" href="#/library">${icon("library")}<span>Library</span></a>
     <a class="tab" data-nav="search" href="#/search/">${icon("search")}<span>Search</span></a>
     <a class="tab" data-nav="addons" href="#/addons">${icon("addons")}<span>Add-ons</span></a>
@@ -69,22 +73,8 @@ function mainHost(): HTMLElement {
 
 /** Highlight the active top-nav link for the current route. */
 function markActiveNav(route: Route): void {
-  const active =
-    route.name === "discover"
-      ? "discover"
-      : route.name === "search"
-        ? "search"
-        : route.name === "addons" || route.name === "setup"
-          ? "addons"
-          : route.name === "library"
-            ? "library"
-            : route.name === "live"
-              ? "live"
-              : route.name === "settings"
-                ? "settings"
-                : route.name === "home"
-                  ? "home"
-                  : "";
+  const active = route.name === "setup" ? "addons"
+    : route.name === "catalog" ? (route.fromHome ? "home" : "genres") : route.name;
   document.querySelectorAll<HTMLElement>(".tab").forEach((link) => {
     link.classList.toggle("active", link.dataset.nav === active);
   });
@@ -107,6 +97,8 @@ function pageTitle(route: Route): string {
   switch (route.name) {
     case "discover":
       return "Discover · Lantern Player";
+    case "genres":
+      return "Genres · Lantern Player";
     case "search":
       return route.query ? `${route.query} · Search · Lantern Player` : "Search · Lantern Player";
     case "library":
@@ -121,7 +113,15 @@ function pageTitle(route: Route): string {
 }
 
 /** Render a route. Async surfaces paint a shell synchronously, then stream content in. */
+let lastSurface: Route["name"] = "home";
+let previousRoute: Route["name"] = "home";
+let browseHash: string | undefined;
+
 async function renderRoute(route: Route): Promise<void> {
+  const returningToBrowse = previousRoute === "detail" && location.hash === browseHash
+    && (route.name === "genres" || route.name === "catalog");
+  previousRoute = route.name;
+  if (route.name !== "detail") lastSurface = route.name;
   disposeLogin(); disposeApprove();
   // A route change (e.g. browser back/forward) while the player overlay is open means the user navigated
   // away from playback, so tear the player down: otherwise it stays on top of the new route, the video
@@ -137,6 +137,15 @@ async function renderRoute(route: Route): Promise<void> {
   // Stop the Home featured-hero rotation before painting any route; the Home case re-arms it. Without
   // this the rotation interval keeps firing against a detached DOM after the user navigates away.
   disposeFeatured();
+  if (returningToBrowse) {
+    const title = mainHost().querySelector("h1")?.textContent;
+    if (title) document.title = title + " · Lantern Player";
+    return;
+  }
+  if (route.name !== "detail") {
+    disposeGenres();
+    browseHash = undefined;
+  }
 
   switch (route.name) {
     case "home": {
@@ -174,7 +183,20 @@ async function renderRoute(route: Route): Promise<void> {
       renderLibrary(mainHost());
       return;
     }
+    case "genres": {
+      if (!globalThis.lantern) { navigate({ name: "home" }); return; }
+      browseHash = location.hash;
+      renderGenres(mainHost(), addons);
+      return;
+    }
+    case "catalog": {
+      if (!globalThis.lantern) { navigate({ name: "home" }); return; }
+      browseHash = location.hash;
+      renderCatalog(mainHost(), addons, route);
+      return;
+    }
     case "live": {
+      if (globalThis.lantern) { navigate({ name: "genres" }); return; }
       // Live TV: its own page (channels grid, or a clean empty state when no live add-on is installed).
       const host = mainHost();
       renderLive(host, addons);
@@ -196,6 +218,7 @@ async function renderRoute(route: Route): Promise<void> {
       return;
     }
     case "detail": {
+      if (globalThis.lantern && isLiveType(route.type)) { navigate({ name: "genres" }); return; }
       const host = el("detail-host");
       if (!host) return;
       setDetailVisible(true);
@@ -258,6 +281,11 @@ function wireGlobalClicks(): void {
   document.body.addEventListener("click", (ev) => {
     // The player overlay owns its own close button.
     const hit = actionOf(ev.target);
+    if (hit?.action === "detail-back") {
+      if (lastSurface === "genres" || lastSurface === "catalog") history.back();
+      else navigate({ name: "home" });
+      return;
+    }
     if (hit?.action === "close-player") {
       ev.preventDefault();
       closePlayer();
@@ -352,7 +380,8 @@ function wireGlobalClicks(): void {
       return;
     }
     if (el("detail-host")?.classList.contains("active")) {
-      navigate({ name: "home" });
+      if (lastSurface === "genres" || lastSurface === "catalog") history.back();
+      else navigate({ name: "home" });
     }
   });
 }

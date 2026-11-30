@@ -1,5 +1,6 @@
 import type { MpvStatus, NativeProgress, SleepAction, SleepOption, SleepStatus } from "./desktop";
 import type { SubtitleTrack } from "./addon";
+import type { ServiceCatalogPage, ServiceCatalogRequest } from "./genre-catalogs";
 
 type UpdateStatus = { version: string; phase: "idle" | "uninstalled" | "checking" | "available" | "current" |
   "downloading" | "ready" | "installing" | "no-release" | "error"; latest?: string; percent?: number };
@@ -9,6 +10,7 @@ declare global {
     guided?: boolean;
     shouldOfferSetup?(): Promise<boolean>;
     requestAddon(url: string, timeoutMs?: number): Promise<unknown>;
+    requestServiceCatalog?(input: ServiceCatalogRequest): Promise<ServiceCatalogPage>;
     play(input: { url: string; start: number | null; title?: string; headers?: Record<string, string>;
       longForm?: boolean; live?: boolean; subtitleScale?: number }): Promise<boolean>;
     stop(keepPlaybackSettings?: boolean): Promise<void>;

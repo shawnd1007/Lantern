@@ -15,6 +15,7 @@ export interface MetaItem {
   logo?: string;
   description?: string;
   releaseInfo?: string;
+  released?: string;
   imdbRating?: string;
   runtime?: string;
   genres?: string[];

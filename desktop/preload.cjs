@@ -4,6 +4,7 @@ contextBridge.exposeInMainWorld("lantern", {
   guided: true,
   shouldOfferSetup: () => ipcRenderer.invoke("lantern:offer-setup"),
   requestAddon: (url, timeoutMs) => ipcRenderer.invoke("lantern:addon", { url, timeoutMs }),
+  requestServiceCatalog: (input) => ipcRenderer.invoke("lantern:service-catalog", input),
   play: (input) => ipcRenderer.invoke("lantern:play", input),
   stop: (keepPlaybackSettings) => ipcRenderer.invoke("lantern:stop", keepPlaybackSettings),
   status: () => ipcRenderer.invoke("lantern:status"),

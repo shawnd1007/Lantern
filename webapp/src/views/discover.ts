@@ -2,6 +2,7 @@ import type { Addon, MetaItem } from "../lib/types";
 import { catalogRefs, fetchCatalog, type CatalogRef } from "../lib/addon";
 import { escapeHtml, httpUrl } from "../lib/dom";
 import { hashFor } from "../lib/router";
+import { isLiveType } from "../lib/genre-catalogs";
 import { mountFeatured, posterCard } from "./board";
 
 // Discover: browse ONE catalog at a time, matching the app. A featured hero, a content-type switch, the
@@ -11,7 +12,9 @@ import { mountFeatured, posterCard } from "./board";
 /** The distinct content types present across installed add-on catalogs, for the type switch. */
 export function discoverTypes(addons: Addon[]): string[] {
   const types = new Set<string>();
-  for (const ref of catalogRefs(addons)) types.add(ref.def.type);
+  for (const ref of catalogRefs(addons)) {
+    if (!globalThis.lantern || !isLiveType(ref.def.type)) types.add(ref.def.type);
+  }
   const order = ["movie", "series", "channel", "tv"];
   return Array.from(types).sort((a, b) => {
     const ia = order.indexOf(a);

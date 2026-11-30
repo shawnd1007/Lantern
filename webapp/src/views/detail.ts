@@ -371,7 +371,7 @@ function detailShell(bg: string, back: string, body: string): string {
       <div class="detail-bg"${bg ? ` style="background-image:${escapeHtml(cssImageURL(bg))}"` : ""}></div>
       <div class="detail-scrim"></div>
       ${back}
-      <div class="detail-body">${body}</div>
+      <div class="detail-body">${globalThis.lantern ? '<button type="button" class="chip detail-page-back" data-action="detail-back">Back</button>' : ""}${body}</div>
     </div>`;
 }
 
@@ -385,7 +385,13 @@ function titleBlock(meta: MetaItem, logo: string, episode?: Video): string {
       : `<h1 class="detail-title t-hero">${escapeHtml(meta.name)}</h1>`;
   const watched = globalThis.lantern && (episode || meta.type === "movie") &&
     localWatchedIds().has(localPlaybackIdentity(meta.type, episode?.id ?? meta.id));
-  return `<div class="detail-titleblock">${titleHtml}${episode ? episodeMetaRow(episode, meta) : metaRow(meta)}${watched ? watchedBadge() : ""}${ratingsRow()}</div>`;
+  return `<div class="detail-titleblock">${titleHtml}${episode ? episodeMetaRow(episode, meta) : metaRow(meta)}${watched ? watchedBadge() : ""}${ratingsRow()}${episode ? "" : reviewLink(meta)}</div>`;
+}
+
+function reviewLink(meta: MetaItem): string {
+  const id = imdbId(meta);
+  return globalThis.lantern && id && /^tt\d+$/.test(id)
+    ? `<a class="chip detail-reviews" href="https://www.imdb.com/title/${id}/reviews/" target="_blank" rel="noopener noreferrer">IMDb user reviews</a>` : "";
 }
 
 /** Cross-provider ratings line (IMDb / RT / TMDB), shown only once MDBList ratings have loaded. */
