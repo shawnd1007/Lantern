@@ -68,6 +68,7 @@ public final class MainActivity extends Activity {
     private String backupToSave;
     private boolean television;
     private boolean legacyTvBridge;
+    private boolean playbackBackPressed;
     private WebMessagePort legacyTvPort;
 
     @SuppressLint({"SetJavaScriptEnabled", "RequiresFeature"}) // Scripts are bundled and messaging is gated below.
@@ -301,6 +302,19 @@ public final class MainActivity extends Activity {
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
         if (!television || web == null) return super.dispatchKeyEvent(event);
+        if (event.getKeyCode() == KeyEvent.KEYCODE_BACK) {
+            // Keep playback Back out of WebView's navigation handling.
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                playbackBackPressed = media != null && media.hasActivePlayer();
+            }
+            if (playbackBackPressed) {
+                if (event.getAction() == KeyEvent.ACTION_UP) {
+                    playbackBackPressed = false;
+                    if (!event.isCanceled()) dispatchRemote("back");
+                }
+                return true;
+            }
+        }
         String remoteAction = switch (event.getKeyCode()) {
             case KeyEvent.KEYCODE_MENU -> "menu";
             case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> "playpause";

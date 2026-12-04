@@ -144,7 +144,7 @@ function wireControls(host: HTMLElement, mine: number, skip: number, nextSource:
     const back = event.key === "Escape" || androidTv &&
       ["Backspace", "BrowserBack", "GoBack", "XF86Back"].includes(event.key);
     if (back) {
-      if (!event.repeat && !windowsPlayer?.dismissControlsForBack()) void closeNative();
+      if ((!androidTv || !event.repeat) && !windowsPlayer?.dismissControlsForBack()) void closeNative();
     } else {
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
       if (event.key === " " && !(event.target instanceof HTMLButtonElement)) void togglePause(host);
@@ -160,8 +160,13 @@ function wireControls(host: HTMLElement, mine: number, skip: number, nextSource:
   if (androidTv) {
     remoteHandler = (event) => {
       if (mine !== session) return;
+      const action = (event as CustomEvent<string>).detail;
+      if (action === "back") {
+        if (!windowsPlayer?.dismissControlsForBack()) void closeNative();
+        return;
+      }
       windowsPlayer?.showControlsForRemote();
-      switch ((event as CustomEvent<string>).detail) {
+      switch (action) {
         case "playpause": void togglePause(host); break;
         case "play": void togglePause(host, false); break;
         case "pause": void togglePause(host, true); break;

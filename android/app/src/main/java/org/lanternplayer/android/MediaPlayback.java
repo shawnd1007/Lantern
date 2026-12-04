@@ -612,6 +612,10 @@ final class MediaPlayback {
         }
     }
 
+    boolean hasActivePlayer() {
+        return player != null;
+    }
+
     void release() {
         stop(false);
         subtitleNetwork.shutdownNow();
