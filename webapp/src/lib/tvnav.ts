@@ -347,6 +347,7 @@ function onKeydown(e: KeyboardEvent): void {
     e.key === "BrowserBack" ||
     (e.key === "Backspace" && !editing) // desktop-test affordance
   ) {
+    if (androidTv && document.querySelector("#player.lantern-playback:not(.hidden)")) return;
     e.preventDefault();
     e.stopPropagation();
     back();

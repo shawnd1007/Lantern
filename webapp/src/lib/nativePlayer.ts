@@ -126,6 +126,7 @@ async function togglePause(host: HTMLElement, target = !paused): Promise<void> {
 }
 
 function wireControls(host: HTMLElement, mine: number, skip: number, nextSource: () => void, external: () => void): void {
+  const androidTv = document.documentElement.classList.contains("lantern-android-tv");
   host.onclick = (event) => {
     if (mine !== session) return;
     const action = (event.target as HTMLElement | null)?.closest<HTMLElement>("[data-native-action]")?.dataset
@@ -140,8 +141,10 @@ function wireControls(host: HTMLElement, mine: number, skip: number, nextSource:
   };
   keyHandler = (event: KeyboardEvent) => {
     if (mine !== session) return;
-    if (event.key === "Escape") {
-      if (!windowsPlayer?.dismissControlsForBack()) void closeNative();
+    const back = event.key === "Escape" || androidTv &&
+      ["Backspace", "BrowserBack", "GoBack", "XF86Back"].includes(event.key);
+    if (back) {
+      if (!event.repeat && !windowsPlayer?.dismissControlsForBack()) void closeNative();
     } else {
       if (event.target instanceof HTMLInputElement || event.target instanceof HTMLSelectElement) return;
       if (event.key === " " && !(event.target instanceof HTMLButtonElement)) void togglePause(host);
@@ -154,7 +157,7 @@ function wireControls(host: HTMLElement, mine: number, skip: number, nextSource:
     event.stopImmediatePropagation();
   };
   document.addEventListener("keydown", keyHandler, true);
-  if (document.documentElement.classList.contains("lantern-android-tv")) {
+  if (androidTv) {
     remoteHandler = (event) => {
       if (mine !== session) return;
       windowsPlayer?.showControlsForRemote();
