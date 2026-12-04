@@ -2,6 +2,12 @@
 
 Record user-visible features and fixes here when pushing them to GitHub. When publishing a build, include the same highlights in its release notes.
 
+## [Android 0.6.0 Preview 7](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.0-preview.7) · 2026-12-04
+
+- On Fire TV and Android TV, **Play** and **Resume** on a series page start the selected episode and try another playable source if the first fails. Selecting an episode still opens its source list.
+- Android now loads subtitles supplied with the stream and uses available file information to find matching subtitles from installed add-ons.
+- Press **Up** during TV playback to focus the timeline. Use **Left** or **Right** to preview a new position and **Select** to jump there.
+
 ## [Android 0.6.0 Preview 6](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.0-preview.6) · 2026-11-30
 
 - Added **Aspect ratio** to the playback controls. Choose Fit, Zoom, Stretch, 16:9, or 4:3. Lantern saves your choice on the device.

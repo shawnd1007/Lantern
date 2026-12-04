@@ -136,6 +136,7 @@ export interface MpvStatus {
   volume?: number;
   positionMs?: number;
   durationMs?: number;
+  seekable?: boolean;
   tracks?: { id: number; type: "audio" | "sub"; selected: boolean; title: string; lang: string }[];
 }
 

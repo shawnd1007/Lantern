@@ -8,6 +8,7 @@ import android.media.session.PlaybackState;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.util.AttributeSet;
 import android.view.Gravity;
 import android.view.View;
@@ -21,11 +22,14 @@ import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.common.TrackGroup;
 import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.TrackSelectionParameters;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.util.UnstableApi;
+import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.datasource.ResolvingDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
@@ -40,6 +44,9 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
 import org.json.JSONArray;
@@ -49,6 +56,18 @@ import org.json.JSONObject;
 @UnstableApi
 final class MediaPlayback {
     private record Track(Tracks.Group group, int index) {}
+    private record SubtitleAttachment(MediaItem originalItem, TrackSelectionParameters originalSelection) {}
+
+    private static final class PendingSubtitles {
+        final MediaItem.SubtitleConfiguration[] tracks;
+        final List<Future<?>> jobs = new ArrayList<>();
+        int remaining;
+
+        PendingSubtitles(int count) {
+            tracks = new MediaItem.SubtitleConfiguration[count];
+            remaining = count;
+        }
+    }
 
     private enum PictureMode {
         FIT(AspectRatioFrameLayout.RESIZE_MODE_FIT, 0),
@@ -106,6 +125,7 @@ final class MediaPlayback {
     }
 
     private static final long START_TIMEOUT_MS = 20000;
+    private static final int SUBTITLE_LOAD_BUDGET_MS = 5000;
     private static final Pattern ERROR_CLIP = Pattern.compile(
             "/static/(?:401|403|429|500|content_proxy_limit_reached|download_failed|downloading|no_matching_file|" +
                     "payment_required|store_limit_exceeded|unavailable_for_legal_reasons)\\.mp4$", Pattern.CASE_INSENSITIVE);
@@ -116,8 +136,11 @@ final class MediaPlayback {
     private final Runnable sleepElapsed;
     private final Runnable sleepTask = this::finishForSleep;
     private final Runnable startTimeout = () -> failed();
+    private final ExecutorService subtitleNetwork = Executors.newFixedThreadPool(4);
     private ExoPlayer player;
     private MediaItem item;
+    private PendingSubtitles pendingSubtitles;
+    private SubtitleAttachment subtitleAttachment;
     private Consumer<Boolean> startResult;
     private boolean failed;
     private boolean fullscreen;
@@ -162,7 +185,14 @@ final class MediaPlayback {
             if ("https".equalsIgnoreCase(uri.getScheme())) {
                 http.setDefaultRequestProperties(playbackHeaders(input.optJSONObject("headers")));
             }
-            player = new ExoPlayer.Builder(activity).setMediaSourceFactory(new DefaultMediaSourceFactory(http)).build();
+            DefaultDataSource.Factory mediaData = new DefaultDataSource.Factory(activity, http);
+            ResolvingDataSource.Factory networkAndSubtitles = new ResolvingDataSource.Factory(mediaData, data -> {
+                String scheme = data.uri.getScheme();
+                if ("https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme) || "data".equals(scheme)) return data;
+                throw new IOException("Unsupported media URL scheme");
+            });
+            player = new ExoPlayer.Builder(activity)
+                    .setMediaSourceFactory(new DefaultMediaSourceFactory(networkAndSubtitles)).build();
             player.setAudioAttributes(AudioAttributes.DEFAULT, true);
             player.setHandleAudioBecomingNoisy(true);
             player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
@@ -193,6 +223,7 @@ final class MediaPlayback {
                 public void onPlaybackStateChanged(int state) {
                     if (player != session || failed) return;
                     if (state == Player.STATE_READY) {
+                        subtitleAttachment = null;
                         long duration = session.getDuration();
                         if (startResult != null && duration > 0 && duration < 30000 &&
                                 (longForm && !session.isCurrentMediaItemLive() || live && item.localConfiguration.mimeType == null)) {
@@ -222,6 +253,14 @@ final class MediaPlayback {
                 @Override
                 public void onPlayerError(PlaybackException error) {
                     if (player != session) return;
+                    if (subtitleAttachment != null) {
+                        // A subtitle-source merge can fail independently of a playable video.
+                        item = subtitleAttachment.originalItem;
+                        player.setTrackSelectionParameters(subtitleAttachment.originalSelection);
+                        subtitleAttachment = null;
+                        setItem(session.getCurrentPosition());
+                        return;
+                    }
                     if (startResult != null && !triedHls && item.localConfiguration.mimeType == null &&
                             error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED) {
                         triedHls = true;
@@ -350,6 +389,7 @@ final class MediaPlayback {
         state.put("paused", !player.getPlayWhenReady());
         state.put("positionMs", Math.max(0, player.getCurrentPosition()));
         state.put("durationMs", Math.max(0, player.getDuration()));
+        state.put("seekable", player.isCurrentMediaItemSeekable());
         if (ended) state.put("reason", "eof");
         JSONArray tracks = new JSONArray();
         List<Track> available = tracks();
@@ -392,25 +432,63 @@ final class MediaPlayback {
     }
 
     private void updateSubtitles(JSONArray tracks) {
+        cancelSubtitleLoads();
         if (player == null || failed || player.getPlaybackState() == Player.STATE_ENDED) return;
+        int count = Math.min(tracks.length(), 16);
+        if (count == 0) return;
+        PendingSubtitles pending = new PendingSubtitles(count);
+        pendingSubtitles = pending;
+        long deadline = SystemClock.elapsedRealtime() + SUBTITLE_LOAD_BUDGET_MS;
+        for (int i = 0; i < count; i++) {
+            int index = i;
+            JSONObject track = tracks.optJSONObject(index);
+            pending.jobs.add(subtitleNetwork.submit(() -> {
+                int remaining = (int) (deadline - SystemClock.elapsedRealtime());
+                MediaItem.SubtitleConfiguration loaded = track == null || remaining < 500 ? null : SubtitleFiles.load(track, remaining);
+                if (!Thread.currentThread().isInterrupted()) main.post(() -> completeSubtitle(pending, index, loaded));
+            }));
+        }
+    }
+
+    private void completeSubtitle(PendingSubtitles pending, int index, MediaItem.SubtitleConfiguration loaded) {
+        if (pendingSubtitles != pending) return;
+        pending.tracks[index] = loaded;
+        if (--pending.remaining != 0) return;
+        pendingSubtitles = null;
+        if (player == null || failed || player.getPlaybackState() == Player.STATE_ENDED ||
+                !player.isCurrentMediaItemSeekable()) return;
         List<MediaItem.SubtitleConfiguration> subtitles = new ArrayList<>();
-        for (int i = 0; i < Math.min(tracks.length(), 8); i++) {
-            JSONObject track = tracks.optJSONObject(i);
-            if (track == null) continue;
-            try {
-                Uri uri = Uri.parse(AddonTransport.networkUrl(track.optString("url"), false).toString());
-                String path = uri.getPath() == null ? "" : uri.getPath().toLowerCase(Locale.ROOT);
-                String mime = path.endsWith(".vtt") ? MimeTypes.TEXT_VTT :
-                        path.endsWith(".ass") || path.endsWith(".ssa") ? MimeTypes.TEXT_SSA : MimeTypes.APPLICATION_SUBRIP;
-                subtitles.add(new MediaItem.SubtitleConfiguration.Builder(uri).setMimeType(mime)
-                        .setLanguage(track.optString("lang")).build());
-            } catch (IOException invalid) {
-                // One unavailable subtitle should not discard other languages.
-            }
+        for (MediaItem.SubtitleConfiguration track : pending.tracks) {
+            if (track != null) subtitles.add(track);
         }
         if (subtitles.isEmpty()) return;
+        TrackSelectionParameters selection = player.getTrackSelectionParameters();
+        subtitleAttachment = new SubtitleAttachment(item, selection);
+        if (!selection.overrides.isEmpty()) {
+            TrackSelectionParameters.Builder merged = selection.buildUpon();
+            for (TrackSelectionOverride override : selection.overrides.values()) {
+                // Media3 prefixes the original video's group and format IDs with its merge index (0).
+                TrackGroup original = override.mediaTrackGroup;
+                Format[] formats = new Format[original.length];
+                for (int i = 0; i < formats.length; i++) {
+                    Format format = original.getFormat(i);
+                    formats[i] = format.buildUpon().setId("0:" + (format.id == null ? "" : format.id)).build();
+                }
+                merged.setOverrideForType(new TrackSelectionOverride(new TrackGroup("0:" + original.id, formats),
+                        override.trackIndices));
+            }
+            player.setTrackSelectionParameters(merged.build());
+        }
         item = item.buildUpon().setSubtitleConfigurations(subtitles).build();
         setItem(player.getCurrentPosition());
+    }
+
+    private void cancelSubtitleLoads() {
+        PendingSubtitles pending = pendingSubtitles;
+        pendingSubtitles = null;
+        if (pending != null) {
+            for (Future<?> job : pending.jobs) job.cancel(true);
+        }
     }
 
     private boolean setSubtitleScale(double value) {
@@ -512,6 +590,8 @@ final class MediaPlayback {
     }
 
     private void stop(boolean keepSettings) {
+        cancelSubtitleLoads();
+        subtitleAttachment = null;
         settleStart(false);
         if (player != null) {
             ExoPlayer previous = player;
@@ -534,6 +614,7 @@ final class MediaPlayback {
 
     void release() {
         stop(false);
+        subtitleNetwork.shutdownNow();
         if (tvSession != null) tvSession.release();
         main.removeCallbacksAndMessages(null);
     }

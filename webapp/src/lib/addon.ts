@@ -8,6 +8,7 @@ import type {
   MetaResponse,
   Stream,
   StreamResponse,
+  SubtitleTrack,
 } from "./types";
 import { isNativeAddonManifest } from "./nativeSyncProjection";
 
@@ -41,10 +42,10 @@ function addonResourceUrl(transportUrl: string, resource: string): string {
 }
 
 /** A bounded fetch + JSON parse. Throws on non-2xx or timeout so callers can fall back per add-on. */
-async function fetchJson<T>(url: string): Promise<T> {
-  if (globalThis.lantern) return (await globalThis.lantern.requestAddon(url, REQUEST_TIMEOUT_MS)) as T;
+async function fetchJson<T>(url: string, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
+  if (globalThis.lantern) return (await globalThis.lantern.requestAddon(url, timeoutMs)) as T;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, { signal: controller.signal, headers: { Accept: "application/json" } });
     if (!res.ok) {
@@ -326,34 +327,101 @@ export async function fetchStreams(addons: Addon[], type: string, id: string): P
 
 // ---- Subtitles ---------------------------------------------------------------------------------
 
-/** One subtitle option from a subtitles add-on (OpenSubtitles-style): a downloadable SRT/VTT + its lang. */
-export interface SubtitleTrack {
-  id: string;
-  url: string;
-  lang: string;
-}
+export type { SubtitleTrack } from "./types";
 
-/** Fetch subtitle options for a title/episode from every add-on that serves `subtitles` for `type`,
- *  de-duped to one per language and capped (so the player adds a sane number of <track>s). Empty on
- *  failure. `id` is the title id for movies, or the episode video id (ttSeries:S:E) for series. */
-export async function fetchSubtitles(addons: Addon[], type: string, id: string): Promise<SubtitleTrack[]> {
-  const candidates = addons.filter((a) => supportsResource(a, "subtitles", type, id));
-  const groups = await Promise.all(
-    candidates.map(async (addon): Promise<SubtitleTrack[]> => {
-      const url = addonResourceUrl(addon.transportUrl, `subtitles/${encodeURIComponent(type)}/${encodeId(id)}.json`);
+function subtitleTracks(value: unknown, unwrapStremioProxy: boolean): SubtitleTrack[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((track) => {
+    if (!track || typeof track.url !== "string" || typeof track.lang !== "string") return [];
+    let url = track.url;
+    if (unwrapStremioProxy) {
       try {
-        const data = await fetchJson<{ subtitles?: SubtitleTrack[] }>(url);
-        return (data.subtitles ?? []).filter(
-          (s) => s && typeof s.url === "string" && typeof s.lang === "string" && /^https?:\/\//i.test(s.url),
-        );
+        const parsed = new URL(url);
+        // Some add-ons delegate text encoding conversion to Stremio's local streaming server.
+        if (parsed.origin === "http://127.0.0.1:11470" && parsed.pathname === "/subtitles.vtt") {
+          const source = parsed.searchParams.get("from");
+          if (!source) return [];
+          url = source;
+        }
       } catch {
         return [];
       }
+    }
+    if (!/^https?:\/\//i.test(url)) return [];
+    return [{ url, lang: track.lang, id: typeof track.id === "string" ? track.id : undefined,
+      label: typeof track.label === "string" ? track.label : undefined }];
+  });
+}
+
+function subtitleExtras(stream: Stream): string {
+  const hints = stream.behaviorHints;
+  const values: [string, string][] = [];
+  if (typeof hints?.videoHash === "string" && /^[a-f0-9]{1,16}$/i.test(hints.videoHash)) {
+    values.push(["videoHash", hints.videoHash]);
+  }
+  if (typeof hints?.videoSize === "number" && Number.isSafeInteger(hints.videoSize) && hints.videoSize > 0) {
+    values.push(["videoSize", String(hints.videoSize)]);
+  }
+  if (typeof hints?.filename === "string" && hints.filename.trim() && hints.filename.length <= 1024) {
+    try {
+      values.push(["filename", encodeURIComponent(hints.filename)]);
+    } catch {
+      // A malformed filename should not discard the stream's subtitle tracks or other lookup hints.
+    }
+  }
+  return values.map(([name, encodedValue]) => `${name}=${encodedValue}`).join("&");
+}
+
+/** Android passes its active stream to include its own subtitle tracks and look up matching releases. */
+export async function fetchSubtitles(addons: Addon[], type: string, id: string, stream?: Stream): Promise<SubtitleTrack[]> {
+  const candidates = addons.filter((a) => supportsResource(a, "subtitles", type, id));
+  const resource = `subtitles/${encodeURIComponent(type)}/${encodeId(id)}`;
+  const extras = stream ? subtitleExtras(stream) : "";
+  const groups = await Promise.all(
+    candidates.map(async (addon): Promise<SubtitleTrack[]> => {
+      for (const path of extras ? [`${resource}/${extras}.json`, `${resource}.json`] : [`${resource}.json`]) {
+        try {
+          const url = addonResourceUrl(addon.transportUrl, path);
+          const data = await fetchJson<{ subtitles?: SubtitleTrack[] }>(url, stream ? 4000 : undefined);
+          const tracks = subtitleTracks(data.subtitles, !!stream);
+          if (tracks.length) return tracks;
+        } catch {
+          // An add-on may only understand the title-level URL.
+        }
+      }
+      return [];
     }),
   );
+  const tracks = groups.flat();
+  if (stream) {
+    // Prefer tracks provided for the active file, keep distinct releases, and give each language a slot.
+    const seenUrls = new Set<string>();
+    const seenLanguages = new Set<string>();
+    const variants: SubtitleTrack[] = [];
+    const primary = [...subtitleTracks(stream.subtitles, true), ...tracks].filter((track) => {
+      const language = track.lang.toLowerCase();
+      const key = JSON.stringify([language, track.url]);
+      if (seenUrls.has(key)) return false;
+      seenUrls.add(key);
+      if (seenLanguages.has(language)) {
+        variants.push(track);
+        return false;
+      }
+      seenLanguages.add(language);
+      return true;
+    });
+    const languageCounts = new Map<string, number>();
+    return [...primary, ...variants].slice(0, 16).map((track) => {
+      const language = track.lang.toLowerCase();
+      const index = (languageCounts.get(language) ?? 0) + 1;
+      languageCounts.set(language, index);
+      return index === 1 || track.label ? track : { ...track, label: `${track.lang} (${index})` };
+    });
+  }
+
   const seen = new Set<string>();
   const out: SubtitleTrack[] = [];
-  for (const s of groups.flat()) {
+  for (const s of tracks) {
     const key = s.lang.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);

@@ -264,8 +264,10 @@ export async function handleDetailClick(target: EventTarget | null): Promise<boo
       return true;
     case "select-season":
       return selectSeason(hit.node);
+    case "play-episode":
+      return openEpisode(hit.node.dataset.videoId, true);
     case "open-episode":
-      return openEpisode(hit.node);
+      return openEpisode(hit.node.dataset.videoId);
     case "close-episode":
       return closeEpisode();
     case "toggle-library":
@@ -601,12 +603,12 @@ function seasonSelector(seasons: number[]): string {
   return `<div class="season-selector">${chips}</div>`;
 }
 
-/** The series hero primary action: Resume the last-watched episode, else Play the first. Reuses the
- *  open-episode handler (the episode view then plays). Empty when the title has no episodes. */
+/** The series hero on Android TV starts the chosen episode in one press. */
 function seriesPrimaryButton(videos: Video[]): string {
   const pick = seriesPrimaryEpisode(videos);
   if (!pick) return "";
-  return `<button class="btn-primary" data-action="open-episode" data-video-id="${escapeHtml(pick.video.id)}">${icon("play")}<span>${escapeHtml(pick.label)}</span></button>`;
+  const action = document.documentElement.classList.contains("lantern-android-tv") ? "play-episode" : "open-episode";
+  return `<button class="btn-primary" data-action="${action}" data-video-id="${escapeHtml(pick.video.id)}">${icon("play")}<span>${escapeHtml(pick.label)}</span></button>`;
 }
 
 /** Pick the episode the hero action should target: the series' in-progress episode (Resume), else the
@@ -839,14 +841,18 @@ function closeTrailer(): void {
  *  the ranked pool becomes the ordered fallback chain the player auto-advances through on a decode /
  *  silent-audio failure (D6), with browser-decodable audio preferred. */
 async function playStream(stream: Stream): Promise<void> {
-  const episode = state?.openEpisode ?? undefined;
-  const title = playbackTitle(state);
+  const detail = state;
+  const episode = detail?.openEpisode;
+  const next = episode ? nextEpisode(episode) : null;
+  const onNextEpisode = next ? () => {
+    if (state === detail && detail?.openEpisode === episode) void openEpisode(next.id, true);
+  } : undefined;
+  const title = playbackTitle(detail);
   if (globalThis.lantern ? !!stream.url && /^https?:\/\//i.test(stream.url) : isDesktop() && isTorrent(stream)) {
     // One player at a time: the native session takes over the host from a running in-page player.
     if (isPlayerOpen()) closePlayer();
-    const native = episode ? nextEpisode(episode) : null;
-    const detail = state;
     const nativeMeta = detail?.meta;
+    const subtitleAddons = addons;
     const playback = getSettings();
     const runtimeMinutes = Number(/^(\d+)\s*min/i.exec(nativeMeta?.runtime ?? "")?.[1] ?? 0);
     await playNative(stream, title, {
@@ -868,10 +874,11 @@ async function playStream(stream: Stream): Promise<void> {
             episode: episode ? `S${episode.season ?? 0}E${episode.episode ?? 0} · ${episode.title || episode.name || `Episode ${episode.episode ?? 0}`}` : undefined,
           }
         : undefined,
-      onNextEpisode: native ? () => void playEpisodeById(native.id) : undefined,
+      onNextEpisode,
       onClose: () => { if (state === detail) render(); },
       subtitles: globalThis.lantern && nativeMeta
-        ? fetchSubtitles(addons, nativeMeta.type, episode?.id ?? nativeMeta.id)
+        ? (source) => fetchSubtitles(subtitleAddons, nativeMeta.type, episode?.id ?? nativeMeta.id,
+          globalThis.lantern?.platform === "android" ? source : undefined)
         : undefined,
     });
     return;
@@ -887,8 +894,7 @@ async function playStream(stream: Stream): Promise<void> {
     .map((s) => s.url)
     .filter((u): u is string => !!u && /^https?:\/\//i.test(u));
   const fallbacks = [stream.url, ...pool.filter((u) => u !== stream.url)];
-  const next = episode ? nextEpisode(episode) : null;
-  const meta = state?.meta;
+  const meta = detail?.meta;
 
   // Start playback SYNCHRONOUSLY inside the click's user-activation window: any `await` between the click and
   // play() (e.g. fetching skip segments) consumes the gesture, so the browser rejects unmuted autoplay and
@@ -905,7 +911,7 @@ async function playStream(stream: Stream): Promise<void> {
       : undefined,
     subtitles: meta ? fetchSubtitles(addons, meta.type, episode?.id ?? meta.id) : undefined,
     fallbacks,
-    onNextEpisode: next ? () => void playEpisodeById(next.id) : undefined,
+    onNextEpisode,
   });
 
   // Skip segments are a playback nicety that only matters minutes in, so they're fetched OFF the gesture path
@@ -958,23 +964,6 @@ function nextEpisode(current: Video): Video | null {
   const ordered = sortedVideos(isSpecial ? eps : eps.filter((v) => (v.season ?? 0) > 0));
   const i = ordered.findIndex((v) => v.id === current.id);
   return i >= 0 && i < ordered.length - 1 ? ordered[i + 1] : null;
-}
-
-/** Open an episode by id and immediately play its best source (used by the player's Next Episode action).
- *  Mirrors openEpisode's state setup, then auto-picks like the Watch button so playback is continuous. */
-async function playEpisodeById(videoId: string): Promise<void> {
-  if (!state?.meta) return;
-  const episode = state.meta.videos?.find((v) => v.id === videoId);
-  if (!episode) return;
-  state.openEpisode = episode;
-  state.showAllSources = false;
-  state.sourceFilter = null;
-  state.pickerOpen = false;
-  state.pickerTier = null;
-  render();
-  if (!await loadStreams(state.type, episode.id)) return;
-  const top = pickPreferred(rankedFiltered(), getSettings().preferredQuality);
-  if (top) await playStream(top);
 }
 
 async function playBest(): Promise<boolean> {
@@ -1033,19 +1022,18 @@ function selectSeason(node: HTMLElement): boolean {
   return true;
 }
 
-async function openEpisode(node: HTMLElement): Promise<boolean> {
-  if (!state?.meta) return true;
-  const videoId = node.dataset.videoId;
-  if (!videoId) return true;
-  const episode = state.meta.videos?.find((v) => v.id === videoId);
+async function openEpisode(videoId: string | undefined, playWhenReady = false): Promise<boolean> {
+  const detail = state;
+  if (!videoId || !detail?.meta) return true;
+  const episode = detail.meta.videos?.find((v) => v.id === videoId);
   if (!episode) return true;
-  state.openEpisode = episode;
-  state.showAllSources = false;
-  state.sourceFilter = null;
-  state.pickerOpen = false;
-  state.pickerTier = null;
-  render();
-  await loadStreams(state.type, episode.id);
+  detail.openEpisode = episode;
+  detail.showAllSources = false;
+  detail.sourceFilter = null;
+  detail.pickerOpen = false;
+  detail.pickerTier = null;
+  const loaded = await loadStreams(detail.type, episode.id);
+  if (playWhenReady && loaded && state === detail && detail.openEpisode === episode) return playBest();
   return true;
 }
 

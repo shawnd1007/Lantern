@@ -13,8 +13,10 @@ const mocks = {
     export const currentPlayToken=()=>1; export const setSkipSegments=()=>{};
     export const close=()=>{}; export const isPlayerOpen=()=>false;`,
   "../lib/desktop": `export const isDesktop=()=>false; export const nativePlaybackOwned=()=>false;`,
-  "../lib/nativePlayer": `export const playNative=async()=>{}; export const releaseNative=()=>{};`,
-  "../lib/store": `export const cwPosition=()=>0; export const cwProgress=()=>0; export const cwResumeId=()=>null;
+  "../lib/nativePlayer": `export const playNative=async(stream,title,options)=>{globalThis.detailFixture.played.push({url:stream.url,title,options});};
+    export const releaseNative=()=>{};`,
+  "../lib/store": `export const cwPosition=()=>0; export const cwProgress=()=>0;
+    export const cwResumeId=()=>globalThis.detailFixture.resumeId??null;
     export const inLibrary=()=>false; export const toggleLibrary=()=>{};
     export const localPlaybackIdentity=(type,id)=>type+":"+id;
     export const localWatchedIds=()=>globalThis.detailFixture.watched??new Set();
@@ -43,7 +45,8 @@ class Element {
   querySelector() { return null; }
 }
 globalThis.HTMLElement = Element;
-globalThis.document = { title: "" };
+const documentClasses = new Set();
+globalThis.document = { title: "", documentElement: { classList: { contains: entry => documentClasses.has(entry) } } };
 const { openDetail, closeDetail, handleDetailClick } = await import("../views/detail.ts");
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const action = (name, data = {}) => handleDetailClick(new Element({ action: name, ...data }));
@@ -95,6 +98,44 @@ test("a slower previous title cannot repaint a newer title", async () => {
   assert.match(host.innerHTML, />ttB</); assert.doesNotMatch(host.innerHTML, />ttA</);
   closeDetail();
 });
+test("Android TV plays the next unwatched episode from the series hero and still allows browsing sources by episode", async t => {
+  documentClasses.add("lantern-android-tv");
+  globalThis.lantern = { platform: "android" };
+  t.after(() => {
+    documentClasses.clear();
+    delete globalThis.lantern;
+    closeDetail();
+  });
+  const f = fixture(() => series, async id => {
+    const sources = group(id);
+    sources.streams.unshift(
+      { name: "4K HDR Remux", infoHash: "a".repeat(40) },
+      { name: "4K HDR Remux", externalUrl: "https://media.invalid/external" },
+      { name: "4K HDR Remux", url: "file:///unsupported.mkv" },
+    );
+    return [sources, group("backup")];
+  });
+  f.watched = new Set(["series:tt123:1:1"]);
+  const host = new Element();
+  await openDetail(host, [], "series", series.id);
+  assert.match(host.innerHTML, /data-action="play-episode" data-video-id="tt123:1:2"[^>]*>.*Play S1E2/);
+  await action("play-episode", { videoId: "tt123:1:2" });
+  assert.equal(f.played[0].url, "https://media.invalid/tt123:1:2/0");
+  assert.equal(f.played[0].options.item.resumeId, "tt123:1:2");
+  assert.deepEqual(f.played[0].options.fallbacks.map(stream => stream.url), [
+    "https://media.invalid/tt123:1:2/0", "https://media.invalid/backup/0",
+  ]);
+  await action("close-episode");
+  f.resumeId = "tt123:1:3";
+  await openDetail(host, [], "series", series.id);
+  assert.match(host.innerHTML, /data-action="play-episode" data-video-id="tt123:1:3"[^>]*>.*Resume S1E3/);
+  await action("play-episode", { videoId: "tt123:1:3" });
+  assert.equal(f.played[1].options.item.resumeId, "tt123:1:3");
+  await action("close-episode");
+  await action("open-episode", { videoId: "tt123:1:1" });
+  assert.equal(f.played.length, 2);
+  assert.match(host.innerHTML, /data-action="toggle-sources"/);
+});
 test("closing an episode invalidates its sources and next-episode callback cannot play a later title", async () => {
   const pending = deferred();
   const f = fixture(id => id === series.id ? series : movie(id), async id => id === "tt123:1:2" ? pending.promise : [group(id)]);
@@ -110,14 +151,15 @@ test("closing an episode invalidates its sources and next-episode callback canno
   assert.doesNotMatch(host.innerHTML, /stale-episode/);
   closeDetail();
 });
-test("closing an episode prevents late sources from appearing on the series overview", async () => {
+test("closing an episode cancels pending auto-play and keeps late sources off the series overview", async () => {
   const pending = deferred();
-  fixture(() => series, async () => pending.promise);
+  const f = fixture(() => series, async () => pending.promise);
   const host = new Element();
   await openDetail(host, [], "series", series.id);
-  const opening = action("open-episode", { videoId: "tt123:1:1" });
+  const opening = action("play-episode", { videoId: "tt123:1:1" });
   await action("close-episode");
   pending.resolve([group("late")]); await opening;
+  assert.equal(f.played.length, 0);
   assert.doesNotMatch(host.innerHTML, /data-action="play-best"|data-action="refresh-sources"/);
   closeDetail();
 });

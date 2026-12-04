@@ -3,6 +3,7 @@ import { icon } from "./icons";
 import { getSettings, SUB_MIN, SUB_MAX, updateSettings } from "./settings";
 import type { MpvStatus } from "./desktop";
 import { TvPlaybackOptions } from "./tvPlaybackOptions";
+import { TvPlaybackTimeline } from "./tvPlaybackTimeline";
 import type { AndroidAspectRatio } from "./lantern";
 
 const FULLSCREEN_CONTROLS_IDLE_MS = 3000;
@@ -41,7 +42,7 @@ function time(seconds: number): string {
 export class WindowsPlayback {
   private readonly host: HTMLElement;
   private readonly video: HTMLElement;
-  private readonly timeline: HTMLInputElement;
+  private readonly timeline: HTMLInputElement | null;
   private readonly position: HTMLElement;
   private readonly duration: HTMLElement;
   private readonly volume: HTMLInputElement;
@@ -55,6 +56,7 @@ export class WindowsPlayback {
   private readonly observer: ResizeObserver;
   private readonly tv = document.documentElement.classList.contains("lantern-android-tv");
   private readonly tvOptions: TvPlaybackOptions | null;
+  private readonly tvTimeline: TvPlaybackTimeline | null;
   private dpi: MediaQueryList | null = null;
   private trackList = "";
   private fullscreen = false;
@@ -69,7 +71,7 @@ export class WindowsPlayback {
     if (this.tv) host.classList.add("lantern-controls-hidden");
     host.innerHTML = markup(title, skip, this.tv);
     this.video = host.querySelector<HTMLElement>("[data-native-video]")!;
-    this.timeline = host.querySelector<HTMLInputElement>("[data-native-position]")!;
+    this.timeline = host.querySelector<HTMLInputElement>("[data-native-position]");
     this.position = host.querySelector<HTMLElement>("[data-native-elapsed]")!;
     this.duration = host.querySelector<HTMLElement>("[data-native-duration]")!;
     this.volume = host.querySelector<HTMLInputElement>("[data-native-volume]")!;
@@ -99,13 +101,18 @@ export class WindowsPlayback {
       void globalThis.lantern?.sleep({ option });
     };
     this.sleepTimer.onchange = setSleep;
-    this.timeline.onpointerdown = () => { this.dragging = true; };
-    this.timeline.onpointerup = this.timeline.onpointercancel = () => { this.dragging = false; };
-    this.timeline.oninput = () => { this.position.textContent = time(this.timeline.valueAsNumber); };
-    this.timeline.onchange = () => {
-      this.dragging = false;
-      void globalThis.lantern?.seekTo(this.timeline.valueAsNumber);
-    };
+    const timeline = this.timeline;
+    if (timeline) {
+      timeline.onpointerdown = () => { this.dragging = true; };
+      timeline.onpointerup = timeline.onpointercancel = () => { this.dragging = false; };
+      timeline.oninput = () => { this.position.textContent = time(timeline.valueAsNumber); };
+      timeline.onchange = () => {
+        this.dragging = false;
+        void globalThis.lantern?.seekTo(timeline.valueAsNumber);
+      };
+    }
+    const tvSlider = host.querySelector<HTMLElement>("[data-tv-playback-position]");
+    this.tvTimeline = tvSlider ? new TvPlaybackTimeline(tvSlider, this.position, time) : null;
     this.volume.oninput = () => void globalThis.lantern?.volume(this.volume.valueAsNumber);
     this.audio.onchange = () => void globalThis.lantern?.track("audio", Number(this.audio.value));
     this.subtitles.onchange = () => void globalThis.lantern?.track("sub",
@@ -171,7 +178,7 @@ export class WindowsPlayback {
 
   dismissControlsForBack(): boolean {
     if (!this.tv) return this.leaveFullscreen();
-    if (this.tvOptions?.close()) {
+    if (this.tvOptions?.close() || this.tvTimeline?.cancel()) {
       this.scheduleHide();
       return true;
     }
@@ -218,14 +225,18 @@ export class WindowsPlayback {
     if (this.tv) {
       if (event.key === "Escape" || event.key === "Backspace" || event.key === "BrowserBack" || event.key === "GoBack" || event.key === "XF86Back") return;
       if (this.host.classList.contains("lantern-controls-hidden")) {
-        // Left, Right and Select are forwarded by the TV navigator as transport events. Up and
-        // Down reveal the controls and seat focus before a second key moves to another control.
+        // The TV navigator still handles transport shortcuts while the controls are hidden.
         if (event.key === "ArrowUp" || event.key === "ArrowDown") {
           this.showControlsForRemote();
+          if (event.key === "ArrowUp") this.tvTimeline?.focus();
           event.preventDefault();
           event.stopImmediatePropagation();
         }
         return;
+      }
+      if (this.tvTimeline?.handleKey(event.key)) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
       }
     }
     this.revealControls();
@@ -239,7 +250,7 @@ export class WindowsPlayback {
 
   private hideControls = () => {
     if (this.tv) {
-      if (this.tvOptions?.isOpen()) this.scheduleHide();
+      if (this.tvOptions?.isOpen() || this.tvTimeline?.isPreviewing()) this.scheduleHide();
       else this.hideTvControls();
       return;
     }
@@ -279,16 +290,19 @@ export class WindowsPlayback {
 
     const duration = (status.durationMs ?? 0) / 1000;
     const position = (status.positionMs ?? 0) / 1000;
-    this.timeline.disabled = duration <= 0;
-    if (duration > 0 && !this.dragging) {
-      this.timeline.max = String(duration);
-      this.timeline.value = String(Math.min(duration, position));
-      this.timeline.setAttribute("aria-valuetext", time(position) + " of " + time(duration));
-      this.position.textContent = time(position);
-    }
-    if (duration <= 0) {
-      this.position.textContent = "0:00";
-      this.timeline.value = "0";
+    if (this.tvTimeline) this.tvTimeline.sync(Math.max(0, duration), position, status.seekable !== false);
+    if (this.timeline) {
+      this.timeline.disabled = duration <= 0;
+      if (duration > 0 && !this.dragging) {
+        this.timeline.max = String(duration);
+        this.timeline.value = String(Math.min(duration, position));
+        this.timeline.setAttribute("aria-valuetext", time(position) + " of " + time(duration));
+        this.position.textContent = time(position);
+      }
+      if (duration <= 0) {
+        this.position.textContent = "0:00";
+        this.timeline.value = "0";
+      }
     }
     this.duration.textContent = duration > 0 ? time(duration) : "—";
     if (this.volume !== document.activeElement && status.volume !== undefined) this.volume.value = String(status.volume);
@@ -354,8 +368,13 @@ function markup(title: string, skip: number, tv: boolean): string {
     ${tv ? "" : '<p role="status" data-native-status></p>'}
     <div class="lantern-player-timeline">
       <span data-native-elapsed>0:00</span>
-      <input type="range" min="0" max="1" step="0.1" value="0" data-native-position aria-label="Playback position" disabled>
+      ${tv ? `<div class="lantern-tv-playback-slider" data-tv-playback-position role="slider" tabindex="-1"
+        aria-label="Playback position" aria-disabled="true" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"
+        aria-describedby="lantern-tv-playback-seek-hint">
+        <div class="lantern-tv-playback-track"><progress max="1" value="0" aria-hidden="true"></progress></div>
+      </div>` : '<input type="range" min="0" max="1" step="0.1" value="0" data-native-position aria-label="Playback position" disabled>'}
       <span data-native-duration>—</span>
+      ${tv ? '<span class="lantern-tv-playback-seek-hint" id="lantern-tv-playback-seek-hint">Left / Right to seek · Select to jump</span>' : ''}
     </div>
     <div class="lantern-player-actions">
       <div class="lantern-player-buttons">

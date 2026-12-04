@@ -32,7 +32,7 @@ export interface NativePlayOptions {
   item?: NativeItem;
   onNextEpisode?: () => void;
   onClose?: () => void;
-  subtitles?: Promise<SubtitleTrack[]>;
+  subtitles?: (source: Stream) => Promise<SubtitleTrack[]>;
   fallbacks?: Stream[];
   media?: { longForm: boolean; live: boolean };
 }
@@ -225,6 +225,7 @@ export async function playNative(stream: Stream, title: string, options: NativeP
   let polling = false;
   let playing = false;
   let choosingPlayer = false;
+  let titleSubtitles: Promise<SubtitleTrack[]> | undefined;
 
   async function advance(): Promise<void> {
     if (mine !== session || advancing) return;
@@ -239,6 +240,10 @@ export async function playNative(stream: Stream, title: string, options: NativeP
           : "Opening source…";
         setStatus(host, opening);
         let started = false;
+        const findSubtitles = () => options.subtitles?.(sources[attempt]).catch(() => []);
+        const subtitleRequest = globalThis.lantern?.platform === "android"
+          ? findSubtitles()
+          : (titleSubtitles ??= findSubtitles());
         try {
           started = await playTorrent(sources[attempt], resume > 5 ? resume : 0, title,
             desktop ? { ...options.media, subtitleScale: getSettings().subtitleScale } : options.media);
@@ -250,9 +255,9 @@ export async function playNative(stream: Stream, title: string, options: NativeP
         playing = true;
         setStatus(host, "");
         windowsPlayer?.showSource(attempt + 1, sources.length, false);
-        if (desktop && options.subtitles) {
-          void options.subtitles.then((tracks) => {
-            if (mine === session && index === attempt && playing) return globalThis.lantern?.subtitles(tracks);
+        if (subtitleRequest) {
+          void subtitleRequest.then((tracks) => {
+            if (mine === session && index === attempt && playing && tracks.length) return globalThis.lantern?.subtitles(tracks);
           }).catch(() => {});
         }
         return;

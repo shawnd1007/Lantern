@@ -58,14 +58,25 @@ export interface Stream {
   name?: string;
   title?: string;
   description?: string;
+  subtitles?: SubtitleTrack[];
   behaviorHints?: StreamBehaviorHints;
 }
 
 export interface StreamBehaviorHints {
   bingeGroup?: string;
   filename?: string;
+  videoHash?: string;
+  videoSize?: number;
   notWebReady?: boolean;
   proxyHeaders?: { request?: Record<string, string> };
+}
+
+/** A downloadable subtitle track from a stream or subtitle add-on. */
+export interface SubtitleTrack {
+  id?: string;
+  url: string;
+  lang: string;
+  label?: string;
 }
 
 /** A short manifest summary: name + the catalogs and resources an add-on exposes. */

@@ -7,7 +7,7 @@ Lantern Player is an open-source media player for Stremio add-ons on Windows, An
 | Platform | Download |
 | --- | --- |
 | Windows x64 | [Latest stable Windows release](https://github.com/shawnd1007/Lantern/releases/latest) |
-| Android phones, tablets, and TVs | [Signed Android APK](https://github.com/shawnd1007/Lantern/releases/download/android-v0.6.0-preview.6/Lantern-Player-0.6.0-android.6.apk) · [Android preview release notes](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.0-preview.6) |
+| Android phones, tablets, and TVs | [Signed Android APK](https://github.com/shawnd1007/Lantern/releases/download/android-v0.6.0-preview.7/Lantern-Player-0.6.0-android.7.apk) · [Android preview release notes](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.0-preview.7) |
 
 See the [changelog](CHANGELOG.md) for new features and fixes in each recent Windows and Android release.
 
@@ -25,7 +25,7 @@ On a TV, open **Lantern Player** from your apps after sideloading. Use the direc
 
 For Fire TV, choose an Android-based device running Fire OS 7 or later. Vega OS devices use a separate app format. [Amazon’s device list](https://developer.amazon.com/docs/fire-tv/identify-amazon-fire-tv-devices.html)
 
-To sideload with ADB, connect to the TV and run `adb install -r Lantern-Player-0.6.0-android.6.apk`. Install the new APK over your existing copy to keep your add-ons and settings. [Amazon’s ADB installation guide](https://developer.amazon.com/docs/fire-tv/installing-and-running-your-app.html)
+To sideload with ADB, connect to the TV and run `adb install -r Lantern-Player-0.6.0-android.7.apk`. Install the new APK over your existing copy to keep your add-ons and settings. [Amazon’s ADB installation guide](https://developer.amazon.com/docs/fire-tv/installing-and-running-your-app.html)
 
 TV verification covers Android TV 9, 11, and 16 emulators.
 
@@ -104,11 +104,11 @@ Run `npm test` for the desktop tests and `npm run test:renderer` for the rendere
 
 ## Build the Android APK
 
-Start from the `android-v0.6.0-preview.6` tag. In a Git checkout, run the following commands. You can also extract **Source code (zip)** from the Android preview release and open PowerShell in the extracted folder. [Android preview source](https://github.com/shawnd1007/Lantern/tree/android-v0.6.0-preview.6)
+Start from the `android-v0.6.0-preview.7` tag. In a Git checkout, run the following commands. You can also extract **Source code (zip)** from the Android preview release and open PowerShell in the extracted folder. [Android preview source](https://github.com/shawnd1007/Lantern/tree/android-v0.6.0-preview.7)
 
 ```powershell
-git fetch origin tag android-v0.6.0-preview.6
-git switch --detach android-v0.6.0-preview.6
+git fetch origin tag android-v0.6.0-preview.7
+git switch --detach android-v0.6.0-preview.7
 ```
 
 Use JDK 17 or later, Node.js, and Corepack. Install Android SDK Platform 35 and Build Tools 35.0.0 and set `ANDROID_HOME` to the SDK directory. Run these commands in PowerShell from the repository root.

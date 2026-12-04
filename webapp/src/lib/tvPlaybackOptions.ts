@@ -55,16 +55,10 @@ export class TvPlaybackOptions {
   private readonly dialog = document.createElement("section");
   private readonly heading = document.createElement("h2");
   private readonly list = document.createElement("div");
-  private readonly timeline: HTMLInputElement;
-  private readonly progress = document.createElement("progress");
   private active: Control | null = null;
 
   constructor(host: HTMLElement) {
     this.host = host;
-    this.timeline = host.querySelector<HTMLInputElement>("[data-native-position]")!;
-    this.progress.className = "lantern-tv-playback-progress";
-    this.progress.setAttribute("aria-hidden", "true");
-    this.timeline.replaceWith(this.progress);
 
     this.dialog.hidden = true;
     this.dialog.id = "lantern-tv-playback-options";
@@ -107,8 +101,6 @@ export class TvPlaybackOptions {
   }
 
   refresh(): void {
-    this.progress.max = Math.max(1, Number(this.timeline.max));
-    this.progress.value = this.timeline.valueAsNumber;
     for (const { field, button, valueLabel } of this.controls) {
       if (button.disabled !== field.disabled) button.disabled = field.disabled;
       const value = displayValue(field);

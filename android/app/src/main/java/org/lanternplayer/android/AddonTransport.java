@@ -41,7 +41,16 @@ final class AddonTransport {
     }
 
     static String fetch(String value, int timeoutMs) throws IOException {
-        URL url = networkUrl(value, true);
+        return new String(fetchBytes(value, timeoutMs, true, MAX_BYTES, "application/json"), StandardCharsets.UTF_8);
+    }
+
+    static byte[] fetchSubtitle(String value, int timeoutMs) throws IOException {
+        return fetchBytes(value, timeoutMs, false, 512 * 1024, "*/*");
+    }
+
+    private static byte[] fetchBytes(String value, int timeoutMs, boolean addon, int maxBytes, String accept)
+            throws IOException {
+        URL url = networkUrl(value, addon);
         int timeout = Math.max(500, Math.min(timeoutMs, 15000));
         long deadline = android.os.SystemClock.elapsedRealtime() + timeout;
         for (int redirect = 0; redirect <= MAX_REDIRECTS; redirect++) {
@@ -50,13 +59,13 @@ final class AddonTransport {
                 connection.setConnectTimeout(remaining(deadline));
                 connection.setReadTimeout(remaining(deadline));
                 connection.setInstanceFollowRedirects(false);
-                connection.setRequestProperty("Accept", "application/json");
+                connection.setRequestProperty("Accept", accept);
                 int status = connection.getResponseCode();
                 switch (status) {
                     case 301, 302, 303, 307, 308 -> {
                         String location = connection.getHeaderField("Location");
                         if (location == null) throw new IOException();
-                        URL next = networkUrl(new URL(url, location).toString(), true);
+                        URL next = networkUrl(new URL(url, location).toString(), addon);
                         if ("https".equals(url.getProtocol()) && !"https".equals(next.getProtocol())) {
                             throw new IOException();
                         }
@@ -72,10 +81,10 @@ final class AddonTransport {
                                 remaining(deadline);
                                 int count = stream.read(buffer);
                                 if (count == -1) break;
-                                if (body.size() + count > MAX_BYTES) throw new IOException();
+                                if (body.size() + count > maxBytes) throw new IOException();
                                 body.write(buffer, 0, count);
                             }
-                            return new String(body.toByteArray(), StandardCharsets.UTF_8);
+                            return body.toByteArray();
                         }
                     }
                 }
