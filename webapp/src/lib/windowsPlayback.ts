@@ -13,11 +13,13 @@ const ASPECT_OPTIONS: ReadonlyArray<readonly [AndroidAspectRatio, string]> = [
   ["fit", "Fit"], ["zoom", "Zoom"], ["stretch", "Stretch"], ["16:9", "16:9"], ["4:3", "4:3"],
 ];
 
-function wireAspectRatio(field: HTMLSelectElement): void {
+function wireAspectRatio(field: HTMLSelectElement, remember: boolean): void {
   const apply = globalThis.lantern?.aspectRatio;
   if (!apply) return;
   let saved: string | null = null;
-  try { saved = localStorage.getItem(ASPECT_PREF); } catch { /* Playback still works without storage. */ }
+  if (remember) {
+    try { saved = localStorage.getItem(ASPECT_PREF); } catch { /* Playback still works without storage. */ }
+  }
   field.value = ASPECT_OPTIONS.find(([ratio]) => ratio === saved)?.[0] ?? "fit";
   function select(persist: boolean): void {
     const ratio = ASPECT_OPTIONS.find(([id]) => id === field.value)?.[0];
@@ -27,7 +29,7 @@ function wireAspectRatio(field: HTMLSelectElement): void {
     }
     void apply!(ratio).catch(() => undefined);
   }
-  field.onchange = () => select(true);
+  field.onchange = () => select(remember);
   select(false);
 }
 
@@ -118,7 +120,7 @@ export class WindowsPlayback {
     this.subtitles.onchange = () => void globalThis.lantern?.track("sub",
       this.subtitles.value === "no" ? "no" : Number(this.subtitles.value));
     const aspect = host.querySelector<HTMLSelectElement>("[data-native-aspect]");
-    if (aspect) wireAspectRatio(aspect);
+    if (aspect) wireAspectRatio(aspect, !this.tv);
     this.tvOptions = this.tv ? new TvPlaybackOptions(host) : null;
     this.observer = new ResizeObserver(this.layout);
     this.observer.observe(this.video);

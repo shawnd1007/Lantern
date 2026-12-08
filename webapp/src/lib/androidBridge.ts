@@ -114,7 +114,9 @@ function install(host: AndroidWindow, port: AndroidPort, tv: boolean): void {
       }
       return status;
     },
-    layoutVideo: (rect) => request("layoutVideo", rect),
+    layoutVideo: (rect) => request("layoutVideo", tv ? {
+      ...rect, viewportWidth: host.innerWidth, viewportHeight: host.innerHeight,
+    } : rect),
     fullscreen: (enabled) => request("fullscreen", enabled),
     seekTo: (seconds) => request("seekTo", seconds),
     seek: (seconds) => request("seek", seconds),

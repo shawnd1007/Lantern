@@ -125,6 +125,7 @@ let browseHash: string | undefined;
 async function renderRoute(route: Route): Promise<void> {
   const returningToBrowse = previousRoute === "detail" && location.hash === browseHash
     && (route.name === "genres" || route.name === "catalog");
+  const changingSurface = route.name !== lastSurface;
   previousRoute = route.name;
   if (route.name !== "detail") lastSurface = route.name;
   disposeLogin(); disposeApprove();
@@ -148,6 +149,7 @@ async function renderRoute(route: Route): Promise<void> {
     return;
   }
   if (route.name !== "detail") {
+    if (changingSurface && document.documentElement.classList.contains("lantern-android-tv")) window.scrollTo(0, 0);
     disposeGenres();
     browseHash = undefined;
   }

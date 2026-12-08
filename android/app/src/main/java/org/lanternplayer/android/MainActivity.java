@@ -94,6 +94,12 @@ public final class MainActivity extends Activity {
         web.getSettings().setAllowFileAccess(false);
         web.getSettings().setAllowContentAccess(false);
         web.getSettings().setMixedContentMode(android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        if (television) {
+            // Honor the packaged page's viewport. Lantern's text setting owns the TV type scale.
+            web.getSettings().setUseWideViewPort(true);
+            web.getSettings().setSupportZoom(false);
+            web.getSettings().setTextZoom(100);
+        }
         root.addView(web, new FrameLayout.LayoutParams(-1, -1));
         media = new MediaPlayback(this, root, television, this::dispatchRemote,
                 () -> evaluate("if (typeof window.lanternAndroidVideoTap === 'function') window.lanternAndroidVideoTap()"),

@@ -130,6 +130,8 @@ final class MediaPlayback {
             "/static/(?:401|403|429|500|content_proxy_limit_reached|download_failed|downloading|no_matching_file|" +
                     "payment_required|store_limit_exceeded|unavailable_for_legal_reasons)\\.mp4$", Pattern.CASE_INSENSITIVE);
     private final Activity activity;
+    private final FrameLayout root;
+    private final boolean television;
     private final PictureView surface;
     private final MediaSession tvSession;
     private final Handler main = new Handler(Looper.getMainLooper());
@@ -151,6 +153,8 @@ final class MediaPlayback {
     MediaPlayback(Activity activity, FrameLayout root, boolean television, Consumer<String> remote,
                   Runnable videoTap, Runnable sleepElapsed) {
         this.activity = activity;
+        this.root = root;
+        this.television = television;
         this.sleepElapsed = sleepElapsed;
         surface = (PictureView) activity.getLayoutInflater().inflate(R.layout.lantern_video, root, false);
         surface.setVisibility(View.INVISIBLE);
@@ -357,11 +361,26 @@ final class MediaPlayback {
     }
 
     private boolean layout(JSONObject rectangle) {
-        double scale = Math.max(0.1, Math.min(rectangle.optDouble("scale", 1), 10));
-        int left = (int) Math.round(rectangle.optDouble("left", 0) * scale);
-        int top = (int) Math.round(rectangle.optDouble("top", 0) * scale);
-        int right = (int) Math.round(rectangle.optDouble("right", 0) * scale);
-        int bottom = (int) Math.round(rectangle.optDouble("bottom", 0) * scale);
+        int left, top, right, bottom;
+        if (television) {
+            double viewportWidth = rectangle.optDouble("viewportWidth", 0);
+            double viewportHeight = rectangle.optDouble("viewportHeight", 0);
+            int width = root.getWidth();
+            int height = root.getHeight();
+            if (viewportWidth <= 0 || viewportHeight <= 0 || width <= 0 || height <= 0) return false;
+            // The WebView fills root. Map its CSS viewport onto those native bounds even if
+            // WebView's reported density and the TV compositor's dimensions disagree.
+            left = tvEdge(rectangle.optDouble("left", 0), viewportWidth, width);
+            top = tvEdge(rectangle.optDouble("top", 0), viewportHeight, height);
+            right = tvEdge(rectangle.optDouble("right", 0), viewportWidth, width);
+            bottom = tvEdge(rectangle.optDouble("bottom", 0), viewportHeight, height);
+        } else {
+            double scale = Math.max(0.1, Math.min(rectangle.optDouble("scale", 1), 10));
+            left = (int) Math.round(rectangle.optDouble("left", 0) * scale);
+            top = (int) Math.round(rectangle.optDouble("top", 0) * scale);
+            right = (int) Math.round(rectangle.optDouble("right", 0) * scale);
+            bottom = (int) Math.round(rectangle.optDouble("bottom", 0) * scale);
+        }
         if (right <= left || bottom <= top) return false;
         FrameLayout.LayoutParams params = (FrameLayout.LayoutParams) surface.getLayoutParams();
         if (params.leftMargin != left || params.topMargin != top ||
@@ -369,6 +388,10 @@ final class MediaPlayback {
             surface.setLayoutParams(paramsFor(left, top, right - left, bottom - top));
         }
         return true;
+    }
+
+    private static int tvEdge(double cssEdge, double viewportSize, int nativeSize) {
+        return (int) Math.round(Math.max(0, Math.min(cssEdge / viewportSize, 1)) * nativeSize);
     }
 
     private FrameLayout.LayoutParams paramsFor(int left, int top, int width, int height) {

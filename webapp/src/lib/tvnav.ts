@@ -154,7 +154,12 @@ function focusEl(node: HTMLElement): void {
   const navBottom = document.querySelector(".brandbar")?.getBoundingClientRect().bottom ?? 0;
   const genreHead = node.closest(".genre-section") && document.querySelector(".genre-board-head");
   const topEdge = Math.max(navBottom, genreHead ? genreHead.getBoundingClientRect().bottom : 0);
-  const delta = topEdge - node.getBoundingClientRect().top + 12;
+  const safeGap = navBottom * .12;
+  const target = node.getBoundingClientRect();
+  const services = node.closest("#streaming-services")?.getBoundingClientRect();
+  // Keep the service picker and its title in view when they fit above the focused item.
+  const showServices = services && target.bottom - services.top <= window.innerHeight - topEdge - 2 * safeGap;
+  const delta = topEdge + safeGap - (showServices ? services.top : target.top);
   if (delta <= 0) return;
   const detail = node.closest<HTMLElement>("#detail-host");
   if (detail) detail.scrollTop -= delta;

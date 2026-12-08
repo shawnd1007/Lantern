@@ -7,7 +7,7 @@ Lantern Player is an open-source media player for Stremio add-ons on Windows, An
 | Platform | Download |
 | --- | --- |
 | Windows x64 | [Latest stable Windows release](https://github.com/shawnd1007/Lantern/releases/latest) |
-| Android phones, tablets, and TVs | [Signed Android APK](https://github.com/shawnd1007/Lantern/releases/download/android-v0.6.0-preview.7/Lantern-Player-0.6.0-android.7.apk) · [Android preview release notes](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.0-preview.7) |
+| Android phones, tablets, and TVs | [Signed Android APK](https://github.com/shawnd1007/Lantern/releases/download/android-v0.6.0-preview.8/Lantern-Player-0.6.0-android.8.apk) · [Android preview release notes](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.0-preview.8) |
 
 See the [changelog](CHANGELOG.md) for new features and fixes in each recent Windows and Android release.
 
@@ -25,7 +25,7 @@ On a TV, open **Lantern Player** from your apps after sideloading. Use the direc
 
 For Fire TV, choose an Android-based device running Fire OS 7 or later. Vega OS devices use a separate app format. [Amazon’s device list](https://developer.amazon.com/docs/fire-tv/identify-amazon-fire-tv-devices.html)
 
-To sideload with ADB, connect to the TV and run `adb install -r Lantern-Player-0.6.0-android.7.apk`. Install the new APK over your existing copy to keep your add-ons and settings. [Amazon’s ADB installation guide](https://developer.amazon.com/docs/fire-tv/installing-and-running-your-app.html)
+To sideload with ADB, connect to the TV and run `adb install -r Lantern-Player-0.6.0-android.8.apk`. Install the new APK over your existing copy to keep your add-ons and settings. [Amazon’s ADB installation guide](https://developer.amazon.com/docs/fire-tv/installing-and-running-your-app.html)
 
 TV verification covers Android TV 9, 11, and 16 emulators.
 
@@ -65,7 +65,7 @@ New profiles open a guide for two add-ons. Select **Set up later** to browse pub
 - Use **Watch** to try ranked sources in order. Lantern advances past unavailable sources and can switch manually with **Next source**.
 - Set a sleep timer to close Lantern after a countdown or at the end of the current video.
 - Play direct HTTP(S) and HLS streams with fullscreen, seeking, volume, English audio by default when available, and adjustable text subtitles. On a TV, playback starts fullscreen. Press a remote key to bring up the controls.
-- On Android, open **Aspect ratio** in the playback controls to choose Fit, Zoom, Stretch, 16:9, or 4:3. Lantern remembers your choice on that device.
+- On Android, open **Aspect ratio** in the playback controls to choose Fit, Zoom, Stretch, 16:9, or 4:3. On TV, each video starts in Fit, and you can switch modes for that video. Android phones and tablets remember your choice.
 - On Android, select **External player** from a title or during playback to open the stream in an installed app such as VLC. The external app manages playback and its own progress. Use Lantern’s built-in player for streams that need custom request headers.
 - Open **Library** for your on-device Watchlist, Continue Watching, and Playback History. Completed movies and episodes get a green check. No Trakt account is required.
 
@@ -104,11 +104,11 @@ Run `npm test` for the desktop tests and `npm run test:renderer` for the rendere
 
 ## Build the Android APK
 
-Start from the `android-v0.6.0-preview.7` tag. In a Git checkout, run the following commands. You can also extract **Source code (zip)** from the Android preview release and open PowerShell in the extracted folder. [Android preview source](https://github.com/shawnd1007/Lantern/tree/android-v0.6.0-preview.7)
+Start from the `android-v0.6.0-preview.8` tag. In a Git checkout, run the following commands. You can also extract **Source code (zip)** from the Android preview release and open PowerShell in the extracted folder. [Android preview source](https://github.com/shawnd1007/Lantern/tree/android-v0.6.0-preview.8)
 
 ```powershell
-git fetch origin tag android-v0.6.0-preview.7
-git switch --detach android-v0.6.0-preview.7
+git fetch origin tag android-v0.6.0-preview.8
+git switch --detach android-v0.6.0-preview.8
 ```
 
 Use JDK 17 or later, Node.js, and Corepack. Install Android SDK Platform 35 and Build Tools 35.0.0 and set `ANDROID_HOME` to the SDK directory. Run these commands in PowerShell from the repository root.

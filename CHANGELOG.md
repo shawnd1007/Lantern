@@ -2,6 +2,11 @@
 
 Record user-visible features and fixes here when pushing them to GitHub. When publishing a build, include the same highlights in its release notes.
 
+## [Android 0.6.0 Preview 8](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.0-preview.8) · 2026-12-08
+
+- Scaled the Fire TV and Android TV interface to the visible screen so menus, rows, and playback controls stay in proportion at different display densities.
+- TV playback starts in **Fit** to show the full picture at its original aspect ratio. Choose another mode from **Aspect ratio** during playback.
+
 ## [Android 0.6.0 Preview 7](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.0-preview.7) · 2026-12-04
 
 - On Fire TV and Android TV, **Play** and **Resume** on a series page start the selected episode and try another playable source if the first fails. Selecting an episode still opens its source list.
