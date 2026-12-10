@@ -1,135 +1,52 @@
-# Lantern Player
+<p align="center"><img src="docs/lantern-icon.png" width="84" height="84" alt="Lantern Player icon"></p>
 
-Lantern Player is an open-source media player for Stremio add-ons on Windows, Android phones and tablets, and Android TV. It brings VortX catalog browsing and ranked playback sources to Windows with mpv and Android with Media3. The TV layout supports remote navigation on NVIDIA Shield TV and compatible Android-based Amazon Fire TV devices.
+<h1 align="center">Lantern Player</h1>
 
-## Download Lantern Player
+<p align="center">Browse movies and series by genre or streaming service, search your add-ons, and play the sources you connect.</p>
 
-| Platform | Download |
-| --- | --- |
-| Windows x64 | [Latest stable Windows release](https://github.com/shawnd1007/Lantern/releases/latest) |
-| Android phones, tablets, and TVs | [Signed Android APK](https://github.com/shawnd1007/Lantern/releases/download/android-v0.6.0-preview.8/Lantern-Player-0.6.0-android.8.apk) · [Android preview release notes](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.0-preview.8) |
+<p align="center">
+  <a href="#downloads">Downloads</a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="docs/getting-started.md">Setup guide</a> ·
+  <a href="CHANGELOG.md">Changelog</a>
+</p>
 
-See the [changelog](CHANGELOG.md) for new features and fixes in each recent Windows and Android release.
+## Downloads
 
-### Windows x64
-
-Download the Windows x64 `setup.exe` under **Assets** and run it. This installer is unsigned.
-
-If you already use Lantern Player, open **Settings → Updates → Check for updates**. Updates keep your add-ons, settings, Watchlist, and playback history.
-
-### Android phones, tablets, and TVs
-
-Lantern Player requires Android 8.0 or later and an up-to-date Android WebView. On a phone or tablet, open the signed APK from Downloads and allow installation when Android prompts you. The same APK includes the TV layout.
-
-On a TV, open **Lantern Player** from your apps after sideloading. Use the directional pad to browse and the center button to select. Use **Genres → Jump to genre** to skip to a row, or choose **See more** for catalog filters. Press **Back** to close a filter menu and return to its button. In guided setup, scan the QR codes with your phone to open the public configuration pages, then enter the install links with the TV keyboard or a paired keyboard.
-
-For Fire TV, choose an Android-based device running Fire OS 7 or later. Vega OS devices use a separate app format. [Amazon’s device list](https://developer.amazon.com/docs/fire-tv/identify-amazon-fire-tv-devices.html)
-
-To sideload with ADB, connect to the TV and run `adb install -r Lantern-Player-0.6.0-android.8.apk`. Install the new APK over your existing copy to keep your add-ons and settings. [Amazon’s ADB installation guide](https://developer.amazon.com/docs/fire-tv/installing-and-running-your-app.html)
-
-TV verification covers Android TV 9, 11, and 16 emulators.
+| Platform | Get Lantern | Requirements |
+| --- | --- | --- |
+| **Windows** | [Download Windows installer](https://github.com/shawnd1007/Lantern/releases/download/v0.6.0/Lantern-Player-0.6.0-windows-x64-setup.exe) · [Release notes](https://github.com/shawnd1007/Lantern/releases/tag/v0.6.0) | Windows x64 |
+| **macOS** | [Build from source](docs/building.md#macos-on-apple-silicon) | Apple Silicon. The tested package requires macOS 27.2 or later. |
+| **Android phone and tablet** | [Download signed APK](https://github.com/shawnd1007/Lantern/releases/download/android-v0.6.0/Lantern-Player-0.6.0-android.apk) · [Release notes](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.0) | Android 8.0 or later and updated Android System WebView |
+| **Android TV and NVIDIA Shield** | [Download signed APK](https://github.com/shawnd1007/Lantern/releases/download/android-v0.6.0/Lantern-Player-0.6.0-android.apk) · [TV setup](docs/getting-started.md#android-tv-and-nvidia-shield) | Android TV 8.0 or later and updated WebView |
+| **Amazon Fire TV** | [Downloader **1960712**](https://go.aftvnews.com/1960712) · [Fire TV setup](docs/getting-started.md#amazon-fire-tv) | Compatible Android-based Fire TV devices running Fire OS 7 or later |
 
 ## Screenshots
 
-### Windows
+[![Lantern home on macOS showing featured artwork and streaming-service catalogs](docs/screenshots/macos-home.jpg)](docs/screenshots/macos-home.jpg)
 
-| Home | Streaming catalog |
+| Windows · Streaming catalog | macOS · Exact-title search |
 | --- | --- |
-| [![Lantern 0.6 Home with featured artwork and the Genres tab](docs/screenshots/windows-home.jpg)](docs/screenshots/windows-home.jpg) | [![Windows streaming catalog with service, genre, type, and release filters above the title grid](docs/screenshots/windows-streaming-catalog.jpg)](docs/screenshots/windows-streaming-catalog.jpg) |
+| [![Windows catalog with streaming service and genre filters](docs/screenshots/windows-streaming-catalog.jpg)](docs/screenshots/windows-streaming-catalog.jpg) | [![macOS search showing the original Game of Thrones series as the exact match](docs/screenshots/macos-search.jpg)](docs/screenshots/macos-search.jpg) |
 
-### Android TV and Fire TV
-
-| Genre browsing | Remote genre picker |
+| Android phone · Search | Android TV · Genres |
 | --- | --- |
-| [![Android TV Genres with streaming service buttons and See more outlined in orange](docs/screenshots/tv-genres.jpg)](docs/screenshots/tv-genres.jpg) | [![Android TV Jump to genre menu with large choices and a visible D-pad focus ring](docs/screenshots/tv-genre-picker.png)](docs/screenshots/tv-genre-picker.png) |
+| <a href="docs/screenshots/android-phone-search.jpg"><img src="docs/screenshots/android-phone-search.jpg" width="210" alt="Android phone search for the original Game of Thrones series"></a> | <a href="docs/screenshots/tv-genres.jpg"><img src="docs/screenshots/tv-genres.jpg" width="540" alt="Android TV genres with streaming service filters and remote focus"></a> |
 
-### Android phone
+[More screenshots](docs/screenshots/README.md)
 
-| Genres | Guided setup |
-| --- | --- |
-| <a href="docs/screenshots/android-genres.png"><img src="docs/screenshots/android-genres.png" width="220" alt="Android phone showing genre rows, streaming services, and title ratings"></a> | <a href="docs/screenshots/android-guided-setup.png"><img src="docs/screenshots/android-guided-setup.png" width="220" alt="Android phone showing the first-launch guide for AIOMetadata and AIOStreams"></a> |
+## What Lantern does
 
-## First launch
+- Browse **Genres** or open a streaming-service catalog. Filter by movie or series, genre, and release decade. Cards show a release year and IMDb rating when available.
+- Search compatible installed catalogs from one field. Android, TV, and the current desktop source put exact titles first and tuck related titles behind **Show related results**.
+- Connect Stremio-compatible add-ons through guided setup or by pasting their manifest URLs. Lantern browses public catalogs before you connect playback sources.
+- Select **Watch** to try ranked direct and HLS sources in order. Use the on-device library for Watchlist, Continue Watching, and Playback History.
 
-New profiles open a guide for two add-ons. Select **Set up later** to browse public Cinemeta and Streaming Services catalogs, then return from **Add-ons → Guided setup** whenever you want. To bring over an existing Lantern setup, import a backup under **Settings → Backup & Restore**.
+## Project links
 
-1. **AIOMetadata** supplies catalogs, posters, and episode details. Open [AIOMetadata on ElfHosted](https://aiometadata.elfhosted.com/configure), choose your catalogs, save your configuration, and copy the install link. Paste it into Lantern and select **Connect**.
-2. **AIOStreams** supplies playback sources. Open [AIOStreams on ElfHosted](https://aiostreams.elfhosted.com/stremio/configure), enter your own key under the supported service that issued it, and enable a source in **Add-ons**. Use **Save & Install** to copy the Stremio **Manifest URL**, then paste it into Lantern and select **Connect**.
-3. Select **Open Lantern**, choose a title, and press **Watch**. Cinemeta remains available as a built-in catalog fallback. Keep your key and personalized install links private.
+- [Installation and first launch](docs/getting-started.md)
+- [Build instructions and platform source](docs/building.md)
+- [Release history](CHANGELOG.md)
+- [Report an issue](https://github.com/shawnd1007/Lantern/issues)
 
-## What you can do
-
-- Browse movies and series by genre and streaming service. Open **See more** for more titles, filter by type, or search within a service and narrow results by release decade. Catalog cards show release years and IMDb ratings when available.
-- Browse Netflix, HBO Max, Disney+, Paramount+ / CBS, Peacock, Hulu, and more under **Streaming Services** on Home. **All services** lists the built-in services and provider feeds recognized from your installed add-ons. Regional availability listings come from JustWatch, with Cinemeta or the Streaming Catalogs add-on as fallback where available. Playback uses the sources already installed in Lantern. [Streaming Catalogs add-on](https://github.com/rleroi/Stremio-Streaming-Catalogs-Addon)
-- Paste a Stremio install link or an HTTPS manifest URL. Add-ons configured with a debrid provider can supply direct playback links.
-- Use **Watch** to try ranked sources in order. Lantern advances past unavailable sources and can switch manually with **Next source**.
-- Set a sleep timer to close Lantern after a countdown or at the end of the current video.
-- Play direct HTTP(S) and HLS streams with fullscreen, seeking, volume, English audio by default when available, and adjustable text subtitles. On a TV, playback starts fullscreen. Press a remote key to bring up the controls.
-- On Android, open **Aspect ratio** in the playback controls to choose Fit, Zoom, Stretch, 16:9, or 4:3. On TV, each video starts in Fit, and you can switch modes for that video. Android phones and tablets remember your choice.
-- On Android, select **External player** from a title or during playback to open the stream in an installed app such as VLC. The external app manages playback and its own progress. Use Lantern’s built-in player for streams that need custom request headers.
-- Open **Library** for your on-device Watchlist, Continue Watching, and Playback History. Completed movies and episodes get a green check. No Trakt account is required.
-
-Torrents, Usenet, Stremio account sync, and built-in debrid account management are outside the scope of Lantern. Add-on requests use HTTPS or local loopback, and playback supports Referer, Origin, and User-Agent hints on HTTPS streams.
-
-## Set up an add-on
-
-1. Open **Add-ons** in Lantern.
-2. For a debrid-backed add-on, configure the provider on the add-on's own setup page.
-3. Paste the resulting Stremio install link or manifest URL and select **Install**.
-4. Open a title from the catalog and choose **Watch** or **Sources**.
-
-Configured links and settings backups can contain credentials. Keep them private and use example URLs when reporting issues.
-
-## Build on Windows x64
-
-Use Node.js 24.22.2 or a compatible version, Corepack, and the 64-bit compiler supplied by Windows .NET Framework 4.x. Run these commands in PowerShell from the repository root.
-
-```powershell
-npm ci
-Push-Location webapp
-corepack npm ci
-Pop-Location
-.\scripts\Get-Mpv.ps1
-npm run build
-npm start
-```
-
-Run `npm run package:windows` to build an unsigned Windows setup executable in `release/`. The mpv bootstrap checks the downloaded archive against a pinned SHA-256. If that archive has rotated out of mpv's release, obtain a trusted Windows x64 build and place `mpv.exe` and its license in `vendor/mpv/`. [mpv Windows builds](https://mpv.io/installation/#windows)
-
-Run `npm test` for the desktop tests and `npm run test:renderer` for the renderer tests. The end-to-end test uses FFmpeg to generate its own media and opens an isolated Windows profile.
-
-```powershell
-.\scripts\Test-Smoke.ps1 -FfmpegPath 'C:\path\to\ffmpeg.exe'
-```
-
-## Build the Android APK
-
-Start from the `android-v0.6.0-preview.8` tag. In a Git checkout, run the following commands. You can also extract **Source code (zip)** from the Android preview release and open PowerShell in the extracted folder. [Android preview source](https://github.com/shawnd1007/Lantern/tree/android-v0.6.0-preview.8)
-
-```powershell
-git fetch origin tag android-v0.6.0-preview.8
-git switch --detach android-v0.6.0-preview.8
-```
-
-Use JDK 17 or later, Node.js, and Corepack. Install Android SDK Platform 35 and Build Tools 35.0.0 and set `ANDROID_HOME` to the SDK directory. Run these commands in PowerShell from the repository root.
-
-```powershell
-Push-Location webapp
-corepack npm ci
-Pop-Location
-Push-Location android
-.\gradlew.bat :app:assembleRelease :app:lintRelease
-Pop-Location
-```
-
-The unsigned APK is `android/app/build/outputs/apk/release/app-release-unsigned.apk`. Sign it with Android SDK `apksigner` and use the same signing key for future updates. To build an APK with the default debug signature for development, run `:app:assembleDebug`.
-
-## Windows updates
-
-The installed Windows app checks this repository's stable GitHub Releases. To publish a Windows version, attach the setup executable, its matching blockmap, and the generated `latest.yml` to the release. Publish those files together so the in-app updater can resolve the installer and use differential downloads when available.
-
-## Upstream and license
-
-Lantern is an independent GPL-3.0 fork of the VortX web client. Its starting point is VortX commit `47a1914`. The Windows shell uses Electron, and a small Win32 host embeds mpv under the app's playback controls. Thanks to the VortX contributors for the interface, add-on client, and ranking logic. [VortX project](https://github.com/VortXTV/VortX) · [Pinned upstream source](https://github.com/VortXTV/VortX/tree/47a19146ace1e821231d577d7b7e95af6e1f1921) · [VortX website](https://vortx.tv/)
-
-See the [GPL-3.0 license](LICENSE), [third-party notices](THIRD-PARTY-NOTICES.md), and [VortX trademark policy](TRADEMARK.md) for attribution and distribution terms.
+Lantern is an independent GPL-3.0 fork of the VortX web client. Thanks to the VortX contributors for the interface, add-on client, and source-ranking work. [Upstream project](https://github.com/VortXTV/VortX) · [Starting revision](https://github.com/VortXTV/VortX/tree/47a19146ace1e821231d577d7b7e95af6e1f1921) · [License](LICENSE) · [Third-party notices](THIRD-PARTY-NOTICES.md) · [VortX trademark policy](TRADEMARK.md)
