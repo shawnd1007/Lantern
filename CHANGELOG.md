@@ -2,6 +2,14 @@
 
 Record user-visible features and fixes here when pushing them to GitHub. When publishing a build, include the same highlights in its release notes.
 
+## [Android 0.6.0 Preview 9](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.0-preview.9) · 2026-12-10
+
+- Exact title matches now appear above all other results, with the media type and year on each card.
+- Expand **Show related results** for other title matches. Listings that do not match the search title are filtered out.
+- Search checks compatible installed catalogs and groups related results by media type.
+- On Fire TV and Android TV, Select opens the search keyboard when you release the button. Left and Right stay within the results row. Back from a title returns to the selected result.
+- Fixed **See more** in Genres so it keeps both the selected streaming service and genre.
+
 ## [Android 0.6.0 Preview 8](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.0-preview.8) · 2026-12-08
 
 - Scaled the Fire TV and Android TV interface to the visible screen so menus, rows, and playback controls stay in proportion at different display densities.
