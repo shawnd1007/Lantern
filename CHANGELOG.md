@@ -2,6 +2,11 @@
 
 Record user-visible features and fixes here when pushing them to GitHub. When publishing a build, include the same highlights in its release notes.
 
+## [Android and TV 0.6.0](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.0) · 2026-12-10
+
+- Published the signed Android and TV 0.6.0 release with exact-title search, related results on demand, improved TV remote focus, and the Genres filter fix.
+- The existing Fire TV Downloader code **1960712** continues to serve the same signed APK.
+
 ## [Android 0.6.0 Preview 9](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.0-preview.9) · 2026-12-10
 
 - Exact title matches now appear above all other results, with the media type and year on each card.
