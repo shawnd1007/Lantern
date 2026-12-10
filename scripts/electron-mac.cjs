@@ -8,7 +8,7 @@ module.exports = {
   files,
   directories: { output: "release/macos" },
   extraMetadata: {
-    version: "0.6.0-macos.1",
+    version: "0.6.0-macos.2",
     description: "An open-source player for Stremio add-ons",
   },
   extraResources: [{ from: "vendor/macos", to: "macos", filter: ["*.dylib", "video.node", "runtime-sources.json"] }],

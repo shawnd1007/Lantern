@@ -2,7 +2,7 @@
 
 Record user-visible features and fixes here when pushing them to GitHub. When publishing a build, include the same highlights in its release notes.
 
-## Unreleased
+## macOS 0.6.0 Preview 2 · 2026-12-10
 
 - Exact title matches now appear above all other results, with the media type and year on each card. Related titles can be expanded, and listings that do not match the search title are filtered out.
 
