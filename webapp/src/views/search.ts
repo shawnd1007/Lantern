@@ -1,9 +1,10 @@
 import type { Addon, MetaItem } from "../lib/types";
-import { fetchSearchPage, searchableRefs, type CatalogRef } from "../lib/addon";
+import { CINEMETA_URL, fetchSearchPage, searchableRefs, type CatalogRef } from "../lib/addon";
 import { isLiveType } from "../lib/genre-catalogs";
 import { escapeHtml } from "../lib/dom";
 import { hashFor } from "../lib/router";
-import { catalogPosterCard } from "./board";
+import { EXACT_TITLE, normalizeSearchTitle, searchTitleRank } from "../lib/search-relevance";
+import { catalogPosterCard, exactTitlePosterCard } from "./board";
 import { addRecentSearch, recentSearches } from "../lib/store";
 
 const groups = [
@@ -22,9 +23,11 @@ interface SearchCatalog {
 
 interface SearchRun {
   query: string;
+  titleQuery: string;
   catalogs: SearchCatalog[];
-  seen: Set<string>;
-  suggestions: Map<string, { title: string; rank: number }>;
+  cards: Map<string, { card: HTMLAnchorElement; score: number }>;
+  pendingCinemeta: number;
+  showRelated: boolean;
   loading: boolean;
 }
 
@@ -33,17 +36,6 @@ function groupFor(type: string) {
   if (type === "series") return "series";
   if (type === "collection" || type === "collections") return "collections";
   return "other";
-}
-
-function normalized(value: string): string {
-  return value.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim().replace(/\s+/g, " ");
-}
-
-function matchRank(name: string, query: string): number {
-  if (name === query) return 0;
-  if (name.startsWith(query)) return 1;
-  if (name.includes(query)) return 2;
-  return 3;
 }
 
 function itemKey(item: MetaItem): string {
@@ -76,13 +68,21 @@ export function renderSearchShell(host: HTMLElement, addons: Addon[], initialQue
       <div class="search-queries" id="search-queries" hidden></div>
       <p class="muted search-status" id="search-status" role="status"></p>
       <div id="search-results">
-        ${groups.map(({ id, label }) => `<section id="search-${id}" class="search-group rail-section" aria-labelledby="search-title-${id}" hidden>
+        ${resultSection("exact", "Exact matches")}
+        <button class="chip search-related-toggle" id="search-related-toggle" type="button" aria-controls="search-related" aria-expanded="false" hidden>Show related results</button>
+        <div id="search-related" hidden>
+          ${groups.map(({ id, label }) => resultSection(id, label)).join("")}
+          <div class="search-more-wrap" id="search-more-wrap" hidden><button class="chip search-more" type="button">Load more</button></div>
+        </div>
+      </div>
+    </div>`;
+
+  function resultSection(id: string, label: string): string {
+    return `<section id="search-${id}" class="search-group rail-section" aria-labelledby="search-title-${id}" hidden>
           <h2 class="rail-title" id="search-title-${id}">${label}</h2>
           <div class="grid" role="list"></div>
-        </section>`).join("")}
-      </div>
-      <div class="search-more-wrap" id="search-more-wrap" hidden><button class="chip search-more" type="button">Load more</button></div>
-    </div>`;
+        </section>`;
+  }
 
   const page = host.querySelector<HTMLElement>(".search-page")!;
   const form = page.querySelector<HTMLFormElement>("#search-form")!;
@@ -90,6 +90,9 @@ export function renderSearchShell(host: HTMLElement, addons: Addon[], initialQue
   const results = page.querySelector<HTMLElement>("#search-results")!;
   const status = page.querySelector<HTMLElement>("#search-status")!;
   const queries = page.querySelector<HTMLElement>("#search-queries")!;
+  const exact = page.querySelector<HTMLElement>("#search-exact")!;
+  const related = page.querySelector<HTMLElement>("#search-related")!;
+  const relatedToggle = page.querySelector<HTMLButtonElement>("#search-related-toggle")!;
   const more = page.querySelector<HTMLElement>("#search-more-wrap")!;
   const moreButton = more.querySelector<HTMLButtonElement>("button")!;
   const sections = Array.from(results.querySelectorAll<HTMLElement>(".search-group"));
@@ -110,11 +113,11 @@ export function renderSearchShell(host: HTMLElement, addons: Addon[], initialQue
     return true;
   };
 
-  function paintQueries(label: string, values: string[]) {
+  function paintRecentQueries(values: string[]) {
     if (queries.contains(document.activeElement)) return;
     queries.hidden = values.length === 0;
     queries.innerHTML = values.length
-      ? `<div class="recent-searches"><span class="muted">${label}</span>${values.map(queryLink).join("")}</div>`
+      ? `<div class="recent-searches"><span class="muted">Recent searches</span>${values.map(queryLink).join("")}</div>`
       : "";
   }
 
@@ -125,42 +128,56 @@ export function renderSearchShell(host: HTMLElement, addons: Addon[], initialQue
       section.hidden = true;
       section.querySelector(".grid")!.replaceChildren();
     }
-    more.hidden = true;
-    paintQueries("Recent searches", query ? [] : recentSearches());
+    relatedToggle.hidden = related.hidden = more.hidden = true;
+    paintRecentQueries(query ? [] : recentSearches());
     status.textContent = query.length >= 2 ? "Searching…" : query ? "Enter at least two characters." :
       "Search across your installed catalog add-ons.";
   }
 
-  function appendResults(items: MetaItem[], search: SearchRun): HTMLAnchorElement | undefined {
-    const query = normalized(search.query);
+  function appendResults(items: MetaItem[], search: SearchRun, fromCinemeta: boolean) {
     const template = document.createElement("template");
-    let first: HTMLAnchorElement | undefined;
     for (const item of items) {
       if (typeof item.type !== "string" || typeof item.name !== "string" || !item.name.trim()) continue;
+      const rank = searchTitleRank(normalizeSearchTitle(item.name), search.titleQuery);
+      if (rank === undefined) continue;
+      const score = rank + (fromCinemeta ? 0 : 0.5);
       const key = itemKey(item);
-      if (search.seen.has(key)) continue;
-      search.seen.add(key);
-      const name = normalized(item.name);
-      const rank = matchRank(name, query);
-      const section = page.querySelector<HTMLElement>("#search-" + groupFor(item.type))!;
+      const prior = search.cards.get(key);
+      if (prior && prior.score <= score) continue;
+      const isExact = rank === EXACT_TITLE;
+      const section = isExact ? exact : page.querySelector<HTMLElement>("#search-" + groupFor(item.type))!;
       const grid = section.querySelector<HTMLElement>(".grid")!;
-      template.innerHTML = catalogPosterCard(item);
-      const card = template.content.firstElementChild as HTMLAnchorElement;
-      card.dataset.searchRank = String(rank);
-      const next = Array.from(grid.children).find((child) => Number((child as HTMLElement).dataset.searchRank) > rank);
+      template.innerHTML = isExact ? exactTitlePosterCard(item) : catalogPosterCard(item);
+      const updated = template.content.firstElementChild as HTMLAnchorElement;
+      const card = prior?.card ?? updated;
+      const oldGrid = card.parentElement;
+      const focused = document.activeElement === card;
+      if (prior) {
+        card.title = updated.title;
+        card.replaceChildren(...updated.childNodes);
+      }
+      card.dataset.searchRank = String(score);
+      const next = Array.from(grid.children).find((child) => Number((child as HTMLElement).dataset.searchRank) > score);
       grid.insertBefore(card, next ?? null);
       section.hidden = false;
-      first ??= card;
-      if (rank > 0 && rank < 3 && !search.suggestions.has(name)) {
-        search.suggestions.set(name, { title: item.name, rank });
-      }
+      if (oldGrid && !oldGrid.childElementCount) oldGrid.parentElement!.hidden = true;
+      if (focused) card.focus({ preventScroll: true });
+      search.cards.set(key, { card, score });
     }
-    if (search.seen.size) status.textContent = "";
-    if (onSearchRoute()) {
-      const titles = [...search.suggestions.values()].sort((a, b) => a.rank - b.rank).slice(0, 5).map(({ title }) => title);
-      paintQueries("Suggestions", titles);
-    }
-    return first;
+  }
+
+  function paintResults(search: SearchRun) {
+    const hasExact = !exact.hidden;
+    const hasRelated = Boolean(related.querySelector("a.poster"));
+    const hasMore = !more.hidden;
+    // If an exact result arrives while someone is already browsing, keep their focused card visible.
+    if (hasExact && related.contains(document.activeElement)) search.showRelated = true;
+    relatedToggle.hidden = !hasExact || !(hasRelated || hasMore);
+    relatedToggle.setAttribute("aria-expanded", String(search.showRelated));
+    relatedToggle.textContent = search.showRelated ? "Hide related results" : "Show related results";
+    related.hidden = hasExact ? !search.showRelated : search.pendingCinemeta > 0 || !(hasRelated || hasMore);
+    status.textContent = hasExact || (hasRelated && !related.hidden) ? "" :
+      search.loading ? "Searching…" : `No matching titles for “${search.query}”.`;
   }
 
   async function loadPage(search: SearchRun) {
@@ -168,40 +185,52 @@ export function renderSearchShell(host: HTMLElement, addons: Addon[], initialQue
     search.loading = true;
     moreButton.setAttribute("aria-disabled", "true");
     moreButton.textContent = "Loading…";
-    let first: HTMLAnchorElement | undefined;
     await Promise.all(search.catalogs.filter((catalog) => !catalog.done).map(async (catalog) => {
+      const fromCinemeta = catalog.ref.addon.transportUrl === CINEMETA_URL;
+      const firstPage = catalog.skip === 0;
       const items = await fetchSearchPage(catalog.ref, search.query, catalog.skip);
       if (!isCurrent(search)) return;
+      if (fromCinemeta && firstPage) search.pendingCinemeta--;
       const key = items.length ? itemKey(items[0]) : undefined;
       if (!key || key === catalog.lastFirst) {
         catalog.done = true;
-        return;
+      } else {
+        catalog.lastFirst = key;
+        catalog.skip += items.length;
+        appendResults(items, search, fromCinemeta);
       }
-      catalog.lastFirst = key;
-      catalog.skip += items.length;
-      const appended = appendResults(items, search);
-      first ??= appended;
+      paintResults(search);
     }));
     if (!isCurrent(search)) return;
     search.loading = false;
     moreButton.removeAttribute("aria-disabled");
     moreButton.textContent = "Load more";
-    if (!search.seen.size) status.textContent = `No results for “${search.query}”.`;
-    if (search.catalogs.every(({ done }) => done) && document.activeElement === moreButton) {
-      (first ?? results.querySelector<HTMLElement>("a.poster") ?? input).focus();
+    const exhausted = search.catalogs.every(({ done }) => done);
+    if (exhausted && document.activeElement === moreButton) {
+      (related.querySelector<HTMLElement>("a.poster") ?? exact.querySelector<HTMLElement>("a.poster") ?? input).focus();
     }
-    more.hidden = search.catalogs.every(({ done }) => done);
+    more.hidden = exhausted;
+    if (!related.querySelector("a.poster") && exhausted && document.activeElement === relatedToggle) {
+      (exact.querySelector<HTMLElement>("a.poster") ?? input).focus();
+    }
+    paintResults(search);
   }
 
   function search(query: string) {
     if (!onSearchRoute() || query.length < 2 || run?.query === query) return;
+    const titleQuery = normalizeSearchTitle(query);
+    if (!titleQuery) {
+      status.textContent = "Enter a title to search.";
+      return;
+    }
     if (!refs.length) {
       status.textContent = "None of your installed catalog add-ons support title search.";
       return;
     }
     run = {
-      query, catalogs: refs.map((ref) => ({ ref, skip: 0, done: false })),
-      seen: new Set(), suggestions: new Map(), loading: false,
+      query, titleQuery, catalogs: refs.map((ref) => ({ ref, skip: 0, done: false })),
+      cards: new Map(), pendingCinemeta: refs.filter(({ addon }) => addon.transportUrl === CINEMETA_URL).length,
+      showRelated: false, loading: false,
     };
     void loadPage(run);
   }
@@ -229,6 +258,11 @@ export function renderSearchShell(host: HTMLElement, addons: Addon[], initialQue
     if (!card || !run) return;
     lastResult = card;
     addRecentSearch(run.query);
+  });
+  relatedToggle.addEventListener("click", () => {
+    if (!run) return;
+    run.showRelated = !run.showRelated;
+    paintResults(run);
   });
   moreButton.addEventListener("click", () => { if (run) void loadPage(run); });
 

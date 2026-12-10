@@ -469,6 +469,9 @@ input:focus-visible {
 .search-group {
   margin-bottom: 1.5rem;
 }
+.search-related-toggle {
+  margin-bottom: 1.5rem;
+}
 
 /* Static chip variant. The shared control base and states live in DESIGN SYSTEM below. */
 .chip-static {

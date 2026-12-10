@@ -2,6 +2,10 @@
 
 Record user-visible features and fixes here when pushing them to GitHub. When publishing a build, include the same highlights in its release notes.
 
+## Unreleased
+
+- Exact title matches now appear above all other results, with the media type and year on each card. Related titles can be expanded, and listings that do not match the search title are filtered out.
+
 ## macOS 0.6.0 Preview 1 · 2026-12-10
 
 - Added an Apple Silicon Mac build with Lantern’s guided setup, streaming-service catalogs, Genres, and local library.

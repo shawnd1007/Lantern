@@ -338,7 +338,12 @@ export function catalogPosterCard(item: MetaItem): string {
   return renderPosterCard(item, undefined, true);
 }
 
-function renderPosterCard(item: MetaItem, progress: number | undefined, showMetadata: boolean): string {
+export function exactTitlePosterCard(item: MetaItem): string {
+  const label = item.type === "movie" ? "Movie" : item.type === "series" ? "Series" : undefined;
+  return renderPosterCard(item, undefined, true, label);
+}
+
+function renderPosterCard(item: MetaItem, progress: number | undefined, showMetadata: boolean, mediaLabel?: string): string {
   const name = escapeHtml(item.name ?? "");
   const art = httpUrl(item.poster);
   const href = hashFor({ name: "detail", type: item.type, id: item.id });
@@ -351,8 +356,8 @@ function renderPosterCard(item: MetaItem, progress: number | undefined, showMeta
       : "";
   const year = showMetadata ? String(item.released ?? item.releaseInfo ?? "").match(/^\d{4}/)?.[0] : undefined;
   const rating = typeof item.imdbRating === "string" && /^\d{1,2}(?:\.\d{1,2})?$/.test(item.imdbRating) ? item.imdbRating : "";
-  const metadata = showMetadata && (year || rating)
-    ? `<span class="catalog-card-meta">${[year, rating ? "IMDb " + rating : ""].filter(Boolean).join(" · ")}</span>` : "";
+  const details = [mediaLabel, year, rating ? "IMDb " + rating : ""].filter(Boolean).join(" · ");
+  const metadata = showMetadata && details ? `<span class="catalog-card-meta">${escapeHtml(details)}</span>` : "";
   return `
     <a class="poster" role="listitem" href="${escapeHtml(href)}" title="${name}">
       ${inner}${bar}
