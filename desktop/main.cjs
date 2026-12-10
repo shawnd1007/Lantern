@@ -189,8 +189,7 @@ void app.whenReady().then(async () => {
     if (playerClosed) return;
     event.preventDefault();
     sleep.cancel();
-    void player.stop().finally(() => {
-      video.close();
+    void player.stop().finally(() => video.close()).finally(() => {
       playerClosed = true;
       app.quit();
     });
@@ -202,12 +201,12 @@ void app.whenReady().then(async () => {
     try {
       const checks = mac ? require("../scripts/smoke-macos.cjs") : require("../scripts/smoke.cjs");
       await checks.run(window, player, video, app);
-      video.close();
+      await video.close();
       app.exit(0);
     } catch (error) {
       console.error(error.message);
       await player.stop();
-      video.close();
+      await video.close();
       app.exit(1);
     }
   }

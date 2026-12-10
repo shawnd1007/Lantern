@@ -99,7 +99,12 @@ class MpvPlayer {
     }, START_TIMEOUT);
     try {
       const conn = await connectPipe(endpoint, () => session.ended || session.stopped);
+      if (session.ended || session.stopped || this.current !== session) {
+        conn.destroy();
+        throw new Error("Playback was superseded.");
+      }
       session.conn = conn;
+      child.setConnection?.(conn);
       const pipeFailed = () => {
         if (session.ended || session.stopped) return;
         session.reason ??= "pipe-closed";
@@ -288,8 +293,8 @@ class MpvPlayer {
     });
     session.stopping = Promise.race([
       once(session.child, "exit").then(() => true, () => true), delay(END_TIMEOUT, false)
-    ]).then((exited) => {
-      if (!exited) session.child.kill();
+    ]).then(async (exited) => {
+      if (!exited) await session.child.kill();
     });
     return session.stopping;
   }

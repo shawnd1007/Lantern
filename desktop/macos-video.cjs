@@ -23,7 +23,7 @@ class MacVideoSurface {
   open() { return this.parent; }
 
   launch(options, parent) {
-    this.close();
+    if (this.child) throw new Error("The previous Mac playback session is still closing.");
     this.binding ??= require(this.bindingPath);
     // macOS limits the encoded pathname length for Unix domain sockets.
     const directory = mkdtempSync("/tmp/lantern-mpv-");
@@ -37,19 +37,31 @@ class MacVideoSurface {
       throw error;
     }
     const child = new EventEmitter();
+    let connection;
+    let closing;
+    child.setConnection = (socket) => { connection = socket; };
     child.kill = () => {
-      if (this.child !== child) return;
-      this.child = null;
-      clearInterval(poll);
-      try {
-        this.binding.stop();
-      } finally {
-        rmSync(directory, { recursive: true, force: true });
-        child.emit("exit");
-      }
+      closing ??= Promise.resolve().then(async () => {
+        clearInterval(poll);
+        // libmpv joins its IPC clients while destroying the engine. Close the
+        // Node socket first so a pending event write can finish during teardown.
+        if (connection && !connection.closed) {
+          const closed = new Promise((resolve) => connection.once("close", resolve));
+          connection.destroy();
+          await closed;
+        }
+        try {
+          this.binding.stop();
+        } finally {
+          this.child = null;
+          rmSync(directory, { recursive: true, force: true });
+          child.emit("exit");
+        }
+      });
+      return closing;
     };
     const poll = setInterval(() => {
-      if (this.binding.pollShutdown()) child.kill();
+      if (this.binding.pollShutdown()) void child.kill();
     }, 25);
     poll.unref();
     this.child = child;
@@ -58,7 +70,7 @@ class MacVideoSurface {
 
   show() { if (this.child) this.binding.visible(true); }
   hide() { if (this.child) this.binding.visible(false); }
-  close() { this.child?.kill(); }
+  close() { return this.child?.kill(); }
 
   sleepDisplays() {
     execFile("/usr/bin/pmset", ["displaysleepnow"], { timeout: 3000 }, (error) => {
