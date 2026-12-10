@@ -111,7 +111,7 @@ export function renderSettings(target: HTMLElement): void {
       ${audioSubtitlesSection(s.audioLang, s.subtitleLang, s.subtitlesMode)}
       ${subtitleStyleSection(s.subtitleScale, s.subtitleFont, s.subtitleColor, s.subtitleEdge)}
       ${backupSection()}
-      ${globalThis.lantern ? updatesSection() : ""}
+      ${globalThis.lantern && globalThis.lantern.platform !== "macos" ? updatesSection() : ""}
       ${aboutSection()}
     </div>`;
   wireSettings(target);
@@ -470,7 +470,7 @@ function wireUpdates(target: HTMLElement): void {
 
 function aboutSection(): string {
   const body =
-    row("Player", `<span class="settings-row-sub">mpv · Windows</span>`) +
+    row("Player", `<span class="settings-row-sub">mpv · ${globalThis.lantern?.platform === "macos" ? "macOS" : "Windows"}</span>`) +
     row("Upstream project", `<a class="inline-link" href="https://vortx.tv" target="_blank" rel="noopener">vortx.tv</a>`);
   return group("About", body);
 }

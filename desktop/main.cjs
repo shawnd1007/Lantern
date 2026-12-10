@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, protocol, screen, shell } = require("electron");
+const { app, BrowserWindow, ipcMain, Menu, protocol, screen, shell } = require("electron");
 const path = require("node:path");
 const { existsSync, mkdirSync } = require("node:fs");
 const { SleepTimer } = require("./sleep-timer.cjs");
@@ -6,11 +6,13 @@ const { createWindowsUpdates } = require("./updates.cjs");
 const { MpvPlayer } = require("./mpv.cjs");
 const { shouldOfferSetup } = require("./setup-profile.cjs");
 const { VideoSurface } = require("./video-surface.cjs");
+const { MacVideoSurface } = require("./macos-video.cjs");
 const { appUrl, requestAddon, serveRenderer } = require("./transport.cjs");
 const { requestServiceCatalog } = require("./service-catalog.cjs");
 
 const { productName } = require("../package.json");
 app.setName(productName);
+const mac = process.platform === "darwin";
 const ROOT_URL = "lantern://app/";
 const smoke = !app.isPackaged && process.argv.includes("--smoke-test");
 const renderer = path.join(__dirname, "..", "webapp", "dist");
@@ -25,7 +27,7 @@ mkdirSync(profile, { recursive: true });
 const showInitialSetup = shouldOfferSetup(profile);
 app.setPath("userData", profile);
 app.setPath("sessionData", profile);
-app.setAppUserModelId("org.lanternplayer.windows");
+if (process.platform === "win32") app.setAppUserModelId("org.lanternplayer.windows");
 
 function addHandlers(window, player, video) {
   let playbackRequest = 0;
@@ -37,7 +39,7 @@ function addHandlers(window, player, video) {
       else if (!window.isDestroyed()) video.sleepDisplays();
     });
   });
-  const installed = app.isPackaged && existsSync(path.join(path.dirname(process.execPath), `Uninstall ${productName}.exe`));
+  const installed = !mac && app.isPackaged && existsSync(path.join(path.dirname(process.execPath), `Uninstall ${productName}.exe`));
   const updates = createWindowsUpdates(installed ? require("electron-updater").autoUpdater : null,
     { version: app.getVersion(), installed });
 
@@ -152,7 +154,13 @@ void app.whenReady().then(async () => {
       webSecurity: true
     }
   });
-  window.removeMenu();
+  if (mac) {
+    Menu.setApplicationMenu(Menu.buildFromTemplate([
+      { role: "appMenu" }, { role: "editMenu" }, { role: "windowMenu" },
+    ]));
+  } else {
+    window.removeMenu();
+  }
   const storage = window.webContents.session;
   storage.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   storage.setPermissionCheckHandler(() => false);
@@ -166,16 +174,15 @@ void app.whenReady().then(async () => {
     if (/^https:\/\//i.test(url)) void shell.openExternal(url).catch(() => {});
     return { action: "deny" };
   });
-  const mpvPath = app.isPackaged
-    ? path.join(process.resourcesPath, "mpv", "mpv.exe")
-    : path.join(__dirname, "..", "vendor", "mpv", "mpv.exe");
-  const player = new MpvPlayer(mpvPath, (progress) => {
+  const resources = app.isPackaged ? process.resourcesPath : path.join(__dirname, "..", "vendor");
+  const parent = window.getNativeWindowHandle();
+  const video = mac
+    ? new MacVideoSurface(path.join(resources, "macos", "video.node"), parent)
+    : new VideoSurface(path.join(resources, "window-host", "LanternVideoHost.exe"), parent.readBigUInt64LE());
+  const launch = mac ? (_binary, options, handle) => video.launch(options, handle) : undefined;
+  const player = new MpvPlayer(path.join(resources, "mpv", "mpv.exe"), (progress) => {
     if (!window.isDestroyed()) window.webContents.send("lantern:progress", progress);
-  }, smoke, () => sleep.endVideo());
-  const hostPath = app.isPackaged
-    ? path.join(process.resourcesPath, "window-host", "LanternVideoHost.exe")
-    : path.join(__dirname, "..", "vendor", "window-host", "LanternVideoHost.exe");
-  const video = new VideoSurface(hostPath, window.getNativeWindowHandle().readBigUInt64LE());
+  }, smoke, () => sleep.endVideo(), launch);
   const sleep = addHandlers(window, player, video);
   let playerClosed = false;
   app.on("before-quit", (event) => {
@@ -193,7 +200,8 @@ void app.whenReady().then(async () => {
   await window.loadURL(ROOT_URL);
   if (smoke) {
     try {
-      await require("../scripts/smoke.cjs").run(window, player, video, app);
+      const checks = mac ? require("../scripts/smoke-macos.cjs") : require("../scripts/smoke.cjs");
+      await checks.run(window, player, video, app);
       video.close();
       app.exit(0);
     } catch (error) {

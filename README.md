@@ -1,6 +1,6 @@
 # Lantern Player
 
-Lantern Player is an open-source media player for Stremio add-ons on Windows, Android phones and tablets, and Android TV. It brings VortX catalog browsing and ranked playback sources to Windows with mpv and Android with Media3. The TV layout supports remote navigation on NVIDIA Shield TV and compatible Android-based Amazon Fire TV devices.
+Lantern Player is an open-source media player for Stremio add-ons on Windows, macOS, Android phones and tablets, and Android TV. It brings VortX catalog browsing and ranked playback sources to Windows and macOS with mpv and to Android with Media3. The TV layout supports remote navigation on NVIDIA Shield TV and compatible Android-based Amazon Fire TV devices.
 
 ## Download Lantern Player
 
@@ -101,6 +101,25 @@ Run `npm test` for the desktop tests and `npm run test:renderer` for the rendere
 ```powershell
 .\scripts\Test-Smoke.ps1 -FfmpegPath 'C:\path\to\ffmpeg.exe'
 ```
+
+## Build the macOS preview
+
+Use an Apple Silicon Mac with Xcode Command Line Tools, Node.js 24 with N-API headers, npm, and Homebrew. Install the local mpv development library with `brew install mpv`. Set up the renderer dependencies as you would for Windows.
+
+```sh
+npm ci
+(cd webapp && npm ci)
+npm run build:macos
+npm start
+```
+
+Install FFmpeg if you want to run the local playback smoke test. It uses an isolated profile and generated media.
+
+```sh
+LANTERN_TEST_PROFILE="$(mktemp -d)" npm start -- --smoke-test
+```
+
+Run `npm run package:macos` to create an Apple Silicon disk image and ZIP. The package’s macOS requirement follows the newest minimum version among the bundled libraries. Set `LANTERN_MAC_SIGN_IDENTITY` to select an installed Apple signing identity. Public notarization uses a Developer ID Application identity and electron-builder’s Apple notarization credentials. This preview has no in-app updater.
 
 ## Build the Android APK
 

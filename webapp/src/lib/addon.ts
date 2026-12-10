@@ -237,26 +237,19 @@ export async function fetchTopPicks(
 
 // ---- Search ------------------------------------------------------------------------------------
 
-/** The first add-on catalog that declares it supports the `search` extra prop for `type` (if any). */
-function searchableCatalog(addons: Addon[], type: string): CatalogRef | undefined {
-  for (const addon of addons) {
-    if (!resourceNames(addon.manifest).includes("catalog")) continue;
-    for (const def of addon.manifest.catalogs ?? []) {
-      if (def.type !== type) continue;
-      const supportsSearch =
-        (def.extra ?? []).some((e) => e.name === "search") || (def.extraSupported ?? []).includes("search");
-      if (supportsSearch) return { addon, def };
-    }
-  }
-  return undefined;
-}
-
-/** The searchable catalog refs (one per type that exposes a search-capable catalog), for paged search.
- *  The view layer merges + de-dupes across these and pages each one independently (see views/search). */
-export function searchableRefs(addons: Addon[], types: string[]): CatalogRef[] {
-  return types
-    .map((type) => searchableCatalog(addons, type))
-    .filter((r): r is CatalogRef => r !== undefined);
+/** Include every catalog that can answer a title query without another required filter. */
+export function searchableRefs(addons: Addon[]): CatalogRef[] {
+  const seen = new Set<string>();
+  return catalogDefinitions(addons).filter(({ addon, def }) => {
+    const extras = def.extra ?? [];
+    const supportsSearch = extras.some(({ name }) => name === "search") || def.extraSupported?.includes("search");
+    if (!supportsSearch || extras.some(({ name, isRequired }) => isRequired && name !== "search") ||
+      def.extraRequired?.some((name) => name !== "search")) return false;
+    const key = JSON.stringify([addon.transportUrl, def.type, def.id]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 /** Fetch one searchable catalog's page of results for `query`, with an optional `skip` for paging.

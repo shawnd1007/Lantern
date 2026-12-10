@@ -11,6 +11,8 @@
     "build": "node scripts/build-window-host.cjs && node scripts/build-renderer.cjs",
     "start": "electron .",
     "test": "node --test desktop/*.test.cjs",
+    "build:macos": "node scripts/build-mac-player.cjs && node scripts/build-renderer.cjs",
+    "package:macos": "npm run build:macos && electron-builder --config scripts/electron-mac.cjs --mac --arm64 --publish never",
     "package:windows": "npm run build && electron-builder --win nsis --x64 --publish never",
     "test:renderer": "node --test webapp/src/lib/*.test.mjs webapp/src/views/login.auth-adoption.test.mjs"
   },

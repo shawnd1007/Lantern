@@ -2,6 +2,13 @@
 
 Record user-visible features and fixes here when pushing them to GitHub. When publishing a build, include the same highlights in its release notes.
 
+## macOS 0.6.0 Preview 1 · 2026-12-10
+
+- Added an Apple Silicon Mac build with Lantern’s guided setup, streaming-service catalogs, Genres, and local library.
+- Play direct MP4 and HLS streams in the app with libmpv. The player supports pausing, seeking, resizing, audio and subtitle controls, and source fallback.
+- Search covers compatible installed catalogs, groups results by media type, and puts exact matches first.
+- Fixed **See more** on desktop so it keeps the selected genre and streaming service.
+
 ## [Android 0.6.0 Preview 8](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.0-preview.8) · 2026-12-08
 
 - Scaled the Fire TV and Android TV interface to the visible screen so menus, rows, and playback controls stay in proportion at different display densities.
