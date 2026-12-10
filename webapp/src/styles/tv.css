@@ -552,3 +552,11 @@ html.lantern-android-tv {
   justify-self: center;
 }
 .lantern-android-tv .lantern-tv-playback-slider:focus ~ .lantern-tv-playback-seek-hint { display: block; }
+
+.lantern-android-tv .search-page .search-form[hidden],
+.lantern-android-tv .search-page #search-clear-tv[hidden] {
+  display: none;
+}
+.lantern-android-tv .search-page .catalog-tv-search {
+  margin-block: 0.65rem 1rem;
+}

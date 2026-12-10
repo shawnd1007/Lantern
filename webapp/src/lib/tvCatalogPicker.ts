@@ -97,3 +97,63 @@ export function enhanceTvCatalogSelect(
   refresh();
   return refresh;
 }
+
+/** Use Select release to open the TV keyboard and keep Back in the dialog until it closes. */
+export function enhanceTvSearchForm(host: HTMLElement): void {
+  if (!document.documentElement.classList.contains("lantern-android-tv")) return;
+  const form = host.querySelector<HTMLFormElement>("#search-form");
+  const input = form?.querySelector<HTMLInputElement>("#search-input");
+  if (!form || !input) return;
+
+  const controls = document.createElement("div");
+  controls.className = "catalog-tv-search";
+  controls.innerHTML = `<button type="button" class="chip tv-catalog-picker-button" id="search-tv"
+    data-tv-open-ime aria-haspopup="dialog" aria-expanded="false">
+    <span>Search titles</span><span class="tv-catalog-picker-value"></span></button>
+    <button type="button" class="chip" id="search-clear-tv">Clear</button>`;
+  const trigger = controls.querySelector<HTMLButtonElement>("#search-tv")!;
+  const label = trigger.querySelector<HTMLElement>(".tv-catalog-picker-value")!;
+  const clear = controls.querySelector<HTMLButtonElement>("#search-clear-tv")!;
+  form.hidden = true;
+  form.before(controls);
+
+  const refresh = () => {
+    label.textContent = input.value;
+    clear.hidden = !input.value;
+  };
+
+  const submit = (query: string) => {
+    input.value = query.trim();
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    refresh();
+  };
+
+  clear.onclick = () => {
+    submit("");
+    trigger.focus({ preventScroll: true });
+  };
+
+  trigger.onclick = () => {
+    const popup = openTvCatalogDialog(trigger, "Search movies and series");
+    if (!popup) return;
+    const editor = document.createElement("form");
+    editor.className = "search-form tv-catalog-search-form";
+    editor.innerHTML = `<input type="search" class="search-input" aria-label="Title"
+      enterkeyhint="search" autocomplete="off"><button class="chip" type="submit">Search</button>`;
+    const field = editor.querySelector("input")!;
+    field.value = input.value;
+    const submitEditor = (event: Event) => {
+      event.preventDefault();
+      popup.close();
+      submit(field.value);
+    };
+    editor.onsubmit = submitEditor;
+    field.onkeydown = (event) => {
+      if (event.key === "Enter" && !event.isComposing && !event.repeat) submitEditor(event);
+    };
+    popup.panel.append(editor);
+    field.focus({ preventScroll: true });
+  };
+
+  refresh();
+}

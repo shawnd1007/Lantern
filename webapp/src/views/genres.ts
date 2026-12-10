@@ -138,7 +138,7 @@ function mountGenreRail(
   const remembered = filters.get(genre.id) ?? "";
   wireServicePicker(section, services.some((service) => service.id === remembered) ? remembered : "", (id) => {
     filters.set(genre.id, id);
-    link.href = catalogLink({ service: id || undefined, genre: genre.id });
+    link.href = hashFor({ name: "catalog", service: id || undefined, genre: genre.id });
     if (initial) {
       initial = false;
       initialLoads.set(section, () => load(id));

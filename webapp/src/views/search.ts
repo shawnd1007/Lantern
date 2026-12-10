@@ -1,250 +1,239 @@
 import type { Addon, MetaItem } from "../lib/types";
 import { fetchSearchPage, searchableRefs, type CatalogRef } from "../lib/addon";
-import { discoverTypes } from "./discover";
+import { isLiveType } from "../lib/genre-catalogs";
 import { escapeHtml } from "../lib/dom";
-import { posterCard } from "./board";
+import { hashFor } from "../lib/router";
+import { catalogPosterCard } from "./board";
 import { addRecentSearch, recentSearches } from "../lib/store";
 
-// Search: query the searchable catalogs across installed add-ons and show a merged poster grid. The
-// query lives in the URL (#/search/<q>) so a search is shareable and survives a refresh.
+const groups = [
+  { id: "movies", label: "Movies" },
+  { id: "series", label: "Series" },
+  { id: "collections", label: "Collections" },
+  { id: "other", label: "Other" },
+] as const;
 
-/** Render the search shell with the query reflected in the input; loadSearch fills the grid. */
-export function renderSearchShell(host: HTMLElement, query: string): void {
-  host.innerHTML = `
-    <div class="discover">
-      <div class="discover-head">
-        <h1 class="page-title">Search</h1>
-      </div>
-      <div class="search-bar">
-        <form class="search-form" id="search-form" role="search">
-          <input class="search-input" id="search-input" type="search" name="q" autocomplete="off"
-                 placeholder="Search movies and series" value="${escapeHtml(query)}" aria-label="Search"
-                 role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="search-suggest" />
-          <button class="chip" type="submit">Search</button>
-        </form>
-        <div class="search-suggest" id="search-suggest" role="listbox" aria-label="Suggestions" hidden></div>
-      </div>
-      <div class="grid" id="search-grid" role="list">${query ? "" : recentChips()}</div>
-      <div class="search-more-wrap" id="search-more-wrap"></div>
-    </div>`;
-}
-
-// Paging across the searchable catalogs for the active query, mirroring views/discover: each catalog
-// advances its own skip (so there are no gaps regardless of page size), a catalog is exhausted on an
-// empty page OR when it returns the same first item as its previous page (a search add-on that ignores
-// `skip` would otherwise loop), `seen` de-dupes across pages + catalogs, and a new query (or any new
-// loadSearch) bumps the token + replaces the object so a stale in-flight page is discarded.
-let searchReqToken = 0;
-interface SearchRefPage {
+interface SearchCatalog {
   ref: CatalogRef;
   skip: number;
   done: boolean;
-  lastFirstId?: string;
+  lastFirst?: string;
 }
-interface SearchPaging {
-  token: number;
+
+interface SearchRun {
   query: string;
-  refs: SearchRefPage[];
+  catalogs: SearchCatalog[];
   seen: Set<string>;
+  suggestions: Map<string, { title: string; rank: number }>;
   loading: boolean;
 }
-let paging: SearchPaging | null = null;
 
-/** Fetch the next page from every not-yet-exhausted searchable catalog; return only the fresh metas. */
-async function fetchPage(p: SearchPaging): Promise<MetaItem[]> {
-  const active = p.refs.filter((r) => !r.done);
-  const results = await Promise.all(
-    active.map(async (r) => ({ r, metas: await fetchSearchPage(r.ref, p.query, r.skip) })),
+function groupFor(type: string) {
+  if (type === "movie") return "movies";
+  if (type === "series") return "series";
+  if (type === "collection" || type === "collections") return "collections";
+  return "other";
+}
+
+function normalized(value: string): string {
+  return value.normalize("NFKD").replace(/[\u0300-\u036f]/g, "").toLowerCase().trim().replace(/\s+/g, " ");
+}
+
+function matchRank(name: string, query: string): number {
+  if (name === query) return 0;
+  if (name.startsWith(query)) return 1;
+  if (name.includes(query)) return 2;
+  return 3;
+}
+
+function itemKey(item: MetaItem): string {
+  return JSON.stringify([item.type, item.id]);
+}
+
+function queryLink(query: string): string {
+  return `<a class="chip recent-chip" href="${escapeHtml(hashFor({ name: "search", query }))}">${escapeHtml(query)}</a>`;
+}
+
+let restoreResultFocus: ((query: string, addons: Addon[]) => boolean) | undefined;
+
+export function restoreSearchFocus(query: string, addons: Addon[]): boolean {
+  return restoreResultFocus?.(query, addons) ?? false;
+}
+
+/** One search field and one request per catalog. Keep returned cards mounted while slower catalogs settle. */
+export function renderSearchShell(host: HTMLElement, addons: Addon[], initialQuery: string): void {
+  host.innerHTML = `
+    <div class="discover search-page">
+      <div class="search-bar">
+        <h1 class="page-title">Search</h1>
+        <form class="search-form" id="search-form" role="search">
+          <input class="search-input" id="search-input" type="search" name="q" autocomplete="off"
+                 enterkeyhint="search" placeholder="Search movies and series" value="${escapeHtml(initialQuery)}"
+                 aria-label="Search movies and series" />
+          <button class="chip" type="submit">Search</button>
+        </form>
+      </div>
+      <div class="search-queries" id="search-queries" hidden></div>
+      <p class="muted search-status" id="search-status" role="status"></p>
+      <div id="search-results">
+        ${groups.map(({ id, label }) => `<section id="search-${id}" class="search-group rail-section" aria-labelledby="search-title-${id}" hidden>
+          <h2 class="rail-title" id="search-title-${id}">${label}</h2>
+          <div class="grid" role="list"></div>
+        </section>`).join("")}
+      </div>
+      <div class="search-more-wrap" id="search-more-wrap" hidden><button class="chip search-more" type="button">Load more</button></div>
+    </div>`;
+
+  const page = host.querySelector<HTMLElement>(".search-page")!;
+  const form = page.querySelector<HTMLFormElement>("#search-form")!;
+  const input = page.querySelector<HTMLInputElement>("#search-input")!;
+  const results = page.querySelector<HTMLElement>("#search-results")!;
+  const status = page.querySelector<HTMLElement>("#search-status")!;
+  const queries = page.querySelector<HTMLElement>("#search-queries")!;
+  const more = page.querySelector<HTMLElement>("#search-more-wrap")!;
+  const moreButton = more.querySelector<HTMLButtonElement>("button")!;
+  const sections = Array.from(results.querySelectorAll<HTMLElement>(".search-group"));
+  const refs = searchableRefs(addons).filter(({ def }) => !globalThis.lantern || !isLiveType(def.type));
+  let run: SearchRun | undefined;
+  let debounce = 0;
+  let lastResult: HTMLAnchorElement | undefined;
+
+  const onSearchRoute = () => page.isConnected && (
+    location.hash.startsWith("#/search/") || location.hash === "#/search"
   );
-  if (p !== paging || p.token !== searchReqToken) return []; // superseded by a newer query
-  const fresh: MetaItem[] = [];
-  for (const { r, metas } of results) {
-    const firstId = metas[0]?.id;
-    if (!metas.length || (firstId !== undefined && firstId === r.lastFirstId)) {
-      r.done = true;
-      continue;
-    }
-    r.lastFirstId = firstId;
-    r.skip += metas.length;
-    for (const m of metas) {
-      if (p.seen.has(m.id)) continue;
-      p.seen.add(m.id);
-      fresh.push(m);
-    }
-  }
-  return fresh;
-}
+  const isCurrent = (search: SearchRun) => page.isConnected && run === search;
 
-/** A "Load more" button while any searchable catalog still has pages; empty once all are exhausted. */
-function moreButton(p: SearchPaging): string {
-  return p.refs.some((r) => !r.done)
-    ? `<button class="chip search-more" data-action="search-more">Load more</button>`
-    : "";
-}
-
-/** Run the search and STREAM merged results in as each catalog responds (fast add-ons like Cinemeta
- *  paint in well under a second instead of waiting on the slowest one), with Load more. `record` adds
- *  the query to recent searches; the debounced as-you-type path passes false so it doesn't spam them. */
-export async function loadSearch(addons: Addon[], query: string, record = true): Promise<void> {
-  const token = ++searchReqToken;
-  const grid = document.getElementById("search-grid");
-  const wrap = document.getElementById("search-more-wrap");
-  if (!grid || !query) return;
-  if (record) addRecentSearch(query);
-  grid.innerHTML = `<p class="muted">Searching for “${escapeHtml(query)}”…</p>`;
-  if (wrap) wrap.innerHTML = "";
-  const types = discoverTypes(addons);
-  const refs = searchableRefs(addons, types.length ? types : ["movie", "series"]);
-  const p: SearchPaging = {
-    token,
-    query,
-    refs: refs.map((ref) => ({ ref, skip: 0, done: false })),
-    seen: new Set<string>(),
-    loading: false,
+  restoreResultFocus = (query, currentAddons) => {
+    if (!onSearchRoute() || query !== input.value.trim() || currentAddons !== addons) return false;
+    const searchControl = page.querySelector<HTMLElement>("#search-tv") ?? input;
+    (lastResult?.isConnected ? lastResult : searchControl).focus({ preventScroll: true });
+    return true;
   };
-  paging = p;
-  if (!refs.length) {
-    grid.innerHTML = `<p class="muted">No search-capable add-on is installed yet. Add one on the Add-ons page.</p>`;
-    return;
+
+  function paintQueries(label: string, values: string[]) {
+    if (queries.contains(document.activeElement)) return;
+    queries.hidden = values.length === 0;
+    queries.innerHTML = values.length
+      ? `<div class="recent-searches"><span class="muted">${label}</span>${values.map(queryLink).join("")}</div>`
+      : "";
   }
-  // Fire every searchable catalog at once and append each one's fresh results AS IT RESOLVES, so the page
-  // is not held hostage by the slowest add-on (the old Promise.all-then-render could take ~30s).
-  let painted = false;
-  let settled = 0;
-  await Promise.all(
-    p.refs.map(async (r) => {
-      let metas: MetaItem[] = [];
-      try {
-        metas = await fetchSearchPage(r.ref, p.query, 0);
-      } catch {
-        metas = [];
-      }
-      if (p !== paging || token !== searchReqToken) return; // a newer query superseded this one
-      if (!metas.length) r.done = true;
-      else {
-        r.lastFirstId = metas[0]?.id;
-        r.skip += metas.length;
-      }
-      const fresh = metas.filter((m) => !p.seen.has(m.id));
-      fresh.forEach((m) => p.seen.add(m.id));
-      if (fresh.length) {
-        if (!painted) {
-          painted = true;
-          grid.innerHTML = "";
-        }
-        grid.insertAdjacentHTML("beforeend", fresh.map(posterCard).join(""));
-      }
-      settled++;
-      if (settled === p.refs.length && !painted) {
-        grid.innerHTML = `<p class="muted">No results for “${escapeHtml(query)}”.</p>`;
-      }
-      if (wrap) wrap.innerHTML = moreButton(p);
-    }),
-  );
-}
 
-/** Append the next page across the active query's catalogs (the Load more click handler). */
-export async function loadMoreSearch(): Promise<void> {
-  const p = paging;
-  if (!p || p.loading || p.token !== searchReqToken) return;
-  p.loading = true;
-  const fresh = await fetchPage(p);
-  p.loading = false;
-  if (p !== paging || p.token !== searchReqToken) return; // a new query superseded this page
-  const grid = document.getElementById("search-grid");
-  if (grid && fresh.length) grid.insertAdjacentHTML("beforeend", fresh.map(posterCard).join(""));
-  const wrap = document.getElementById("search-more-wrap");
-  if (wrap) wrap.innerHTML = moreButton(p);
-}
-
-// --- As-you-type suggestions --------------------------------------------------------------------
-// A lightweight typeahead under the search box: matching RECENT searches (instant, local) plus the top
-// few TITLE matches from a quick single-catalog lookup. Distinct from the full streaming results in the
-// grid below: this lets you jump straight to a title's Detail or repeat a recent query while typing.
-
-let suggestToken = 0;
-
-/** Top title suggestions for `query` from the first one or two searchable catalogs (fast; suggestions do
- *  not need every source). De-duped by id, capped at `limit`. [] on any failure. */
-async function fetchSuggestions(addons: Addon[], query: string, limit = 6): Promise<MetaItem[]> {
-  const types = discoverTypes(addons);
-  const refs = searchableRefs(addons, types.length ? types : ["movie", "series"]);
-  if (!refs.length) return [];
-  const seen = new Set<string>();
-  const out: MetaItem[] = [];
-  for (const ref of refs.slice(0, 2)) {
-    let metas: MetaItem[] = [];
-    try {
-      metas = await fetchSearchPage(ref, query, 0);
-    } catch {
-      metas = [];
+  function reset(query: string) {
+    run = undefined;
+    lastResult = undefined;
+    for (const section of sections) {
+      section.hidden = true;
+      section.querySelector(".grid")!.replaceChildren();
     }
-    for (const m of metas) {
-      if (seen.has(m.id)) continue;
-      seen.add(m.id);
-      out.push(m);
-      if (out.length >= limit) return out;
-    }
+    more.hidden = true;
+    paintQueries("Recent searches", query ? [] : recentSearches());
+    status.textContent = query.length >= 2 ? "Searching…" : query ? "Enter at least two characters." :
+      "Search across your installed catalog add-ons.";
   }
-  return out;
-}
 
-function recentRow(q: string): string {
-  return `<a class="suggest-row suggest-recent" role="option" href="#/search/${encodeURIComponent(q)}">
-    <span class="suggest-ico" aria-hidden="true">↩</span><span class="suggest-name">${escapeHtml(q)}</span></a>`;
-}
-function titleRow(m: MetaItem): string {
-  const thumb =
-    typeof m.poster === "string" && /^https:\/\//i.test(m.poster)
-      ? `<img class="suggest-thumb" src="${escapeHtml(m.poster)}" alt="" loading="lazy" />`
-      : `<span class="suggest-thumb suggest-thumb-empty" aria-hidden="true"></span>`;
-  const year = (m as { year?: string | number }).year;
-  const meta = year ? `<span class="suggest-year">${escapeHtml(String(year))}</span>` : "";
-  return `<a class="suggest-row" role="option" href="#/detail/${encodeURIComponent(m.type)}/${encodeURIComponent(m.id)}">
-    ${thumb}<span class="suggest-name">${escapeHtml(m.name)}</span>${meta}</a>`;
-}
+  function appendResults(items: MetaItem[], search: SearchRun): HTMLAnchorElement | undefined {
+    const query = normalized(search.query);
+    const template = document.createElement("template");
+    let first: HTMLAnchorElement | undefined;
+    for (const item of items) {
+      if (typeof item.type !== "string" || typeof item.name !== "string" || !item.name.trim()) continue;
+      const key = itemKey(item);
+      if (search.seen.has(key)) continue;
+      search.seen.add(key);
+      const name = normalized(item.name);
+      const rank = matchRank(name, query);
+      const section = page.querySelector<HTMLElement>("#search-" + groupFor(item.type))!;
+      const grid = section.querySelector<HTMLElement>(".grid")!;
+      template.innerHTML = catalogPosterCard(item);
+      const card = template.content.firstElementChild as HTMLAnchorElement;
+      card.dataset.searchRank = String(rank);
+      const next = Array.from(grid.children).find((child) => Number((child as HTMLElement).dataset.searchRank) > rank);
+      grid.insertBefore(card, next ?? null);
+      section.hidden = false;
+      first ??= card;
+      if (rank > 0 && rank < 3 && !search.suggestions.has(name)) {
+        search.suggestions.set(name, { title: item.name, rank });
+      }
+    }
+    if (search.seen.size) status.textContent = "";
+    if (onSearchRoute()) {
+      const titles = [...search.suggestions.values()].sort((a, b) => a.rank - b.rank).slice(0, 5).map(({ title }) => title);
+      paintQueries("Suggestions", titles);
+    }
+    return first;
+  }
 
-function paintSuggest(html: string): void {
-  const panel = document.getElementById("search-suggest");
-  if (!panel) return;
-  panel.innerHTML = html;
-  const open = html.trim().length > 0;
-  panel.hidden = !open;
-  document.getElementById("search-input")?.setAttribute("aria-expanded", String(open));
-}
+  async function loadPage(search: SearchRun) {
+    if (search.loading) return;
+    search.loading = true;
+    moreButton.setAttribute("aria-disabled", "true");
+    moreButton.textContent = "Loading…";
+    let first: HTMLAnchorElement | undefined;
+    await Promise.all(search.catalogs.filter((catalog) => !catalog.done).map(async (catalog) => {
+      const items = await fetchSearchPage(catalog.ref, search.query, catalog.skip);
+      if (!isCurrent(search)) return;
+      const key = items.length ? itemKey(items[0]) : undefined;
+      if (!key || key === catalog.lastFirst) {
+        catalog.done = true;
+        return;
+      }
+      catalog.lastFirst = key;
+      catalog.skip += items.length;
+      const appended = appendResults(items, search);
+      first ??= appended;
+    }));
+    if (!isCurrent(search)) return;
+    search.loading = false;
+    moreButton.removeAttribute("aria-disabled");
+    moreButton.textContent = "Load more";
+    if (!search.seen.size) status.textContent = `No results for “${search.query}”.`;
+    if (search.catalogs.every(({ done }) => done) && document.activeElement === moreButton) {
+      (first ?? results.querySelector<HTMLElement>("a.poster") ?? input).focus();
+    }
+    more.hidden = search.catalogs.every(({ done }) => done);
+  }
 
-/** Hide + clear the suggestions panel (on submit, escape, blur, or navigation). */
-export function hideSuggestions(): void {
-  paintSuggest("");
-}
+  function search(query: string) {
+    if (!onSearchRoute() || query.length < 2 || run?.query === query) return;
+    if (!refs.length) {
+      status.textContent = "None of your installed catalog add-ons support title search.";
+      return;
+    }
+    run = {
+      query, catalogs: refs.map((ref) => ({ ref, skip: 0, done: false })),
+      seen: new Set(), suggestions: new Map(), loading: false,
+    };
+    void loadPage(run);
+  }
 
-/** Update the typeahead for the current input value: matching recents paint immediately, title
- *  suggestions append once the quick lookup resolves (token-guarded against stale responses). Empty
- *  query shows recent searches only. The caller debounces calls so we do not fetch on every keystroke. */
-export async function updateSearchSuggestions(addons: Addon[], query: string): Promise<void> {
-  const q = query.trim();
-  const token = ++suggestToken;
-  const recents = recentSearches().filter(
-    (r) => r.toLowerCase() !== q.toLowerCase() && (!q || r.toLowerCase().includes(q.toLowerCase())),
-  );
-  const recentHtml = recents.slice(0, 5).map(recentRow).join("");
-  paintSuggest(recentHtml); // instant: recents first
-  if (!q) return;
-  const titles = await fetchSuggestions(addons, q);
-  if (token !== suggestToken) return; // a newer keystroke superseded this lookup
-  paintSuggest(recentHtml + titles.map(titleRow).join(""));
-}
+  function update(query: string, submit = false) {
+    window.clearTimeout(debounce);
+    const hash = hashFor({ name: "search", query });
+    if (location.hash !== hash) history.replaceState(null, "", hash);
+    if (submit && query.length >= 2) addRecentSearch(query);
+    if (!run || run.query !== query) reset(query);
+    if (submit) search(query);
+    else debounce = window.setTimeout(() => search(query), 250);
+  }
 
-function prompt(): string {
-  return `<p class="muted">Type a title to search across your installed catalog add-ons.</p>`;
-}
+  input.addEventListener("input", (event) => {
+    if (!(event as InputEvent).isComposing) update(input.value.trim());
+  });
+  input.addEventListener("compositionend", () => update(input.value.trim()));
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    update(input.value.trim(), true);
+  });
+  results.addEventListener("click", (event) => {
+    const card = (event.target as Element).closest<HTMLAnchorElement>("a.poster");
+    if (!card || !run) return;
+    lastResult = card;
+    addRecentSearch(run.query);
+  });
+  moreButton.addEventListener("click", () => { if (run) void loadPage(run); });
 
-/** Recent-search chips (one-tap repeat), or the prompt when there is no history. */
-function recentChips(): string {
-  const recents = recentSearches();
-  if (!recents.length) return prompt();
-  const chips = recents
-    .map((q) => `<a class="chip recent-chip" href="#/search/${encodeURIComponent(q)}">${escapeHtml(q)}</a>`)
-    .join("");
-  return `<div class="recent-searches"><span class="muted">Recent</span>${chips}</div>`;
+  const query = initialQuery.trim();
+  input.value = query;
+  reset(query);
+  search(query);
 }

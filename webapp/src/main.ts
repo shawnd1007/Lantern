@@ -21,7 +21,8 @@ import {
   renderDiscoverShell,
   selectDiscoverCatalog,
 } from "./views/discover";
-import { loadMoreSearch, loadSearch, renderSearchShell, updateSearchSuggestions, hideSuggestions } from "./views/search";
+import { renderSearchShell, restoreSearchFocus } from "./views/search";
+import { enhanceTvSearchForm } from "./lib/tvCatalogPicker";
 import { renderAddons, wireAddons } from "./views/addons";
 import { renderGuidedSetup } from "./views/guided-setup";
 import { renderLibrary } from "./views/library";
@@ -123,6 +124,7 @@ let previousRoute: Route["name"] = "home";
 let browseHash: string | undefined;
 
 async function renderRoute(route: Route): Promise<void> {
+  const returningToSearch = previousRoute === "detail" && route.name === "search";
   const returningToBrowse = previousRoute === "detail" && location.hash === browseHash
     && (route.name === "genres" || route.name === "catalog");
   const changingSurface = route.name !== lastSurface;
@@ -143,6 +145,7 @@ async function renderRoute(route: Route): Promise<void> {
   // Stop the Home featured-hero rotation before painting any route; the Home case re-arms it. Without
   // this the rotation interval keeps firing against a detached DOM after the user navigates away.
   disposeFeatured();
+  if (returningToSearch && restoreSearchFocus(route.query, addons)) return;
   if (returningToBrowse) {
     const title = mainHost().querySelector("h1")?.textContent;
     if (title) document.title = title + " · Lantern Player";
@@ -168,9 +171,8 @@ async function renderRoute(route: Route): Promise<void> {
       return;
     }
     case "search": {
-      renderSearchShell(mainHost(), route.query);
-      wireSearchForm();
-      if (route.query) await loadSearch(addons, route.query);
+      renderSearchShell(mainHost(), addons, route.query);
+      enhanceTvSearchForm(mainHost());
       return;
     }
     case "addons": {
@@ -245,51 +247,13 @@ async function reloadAddonsAndRender(preservePlayback = false): Promise<void> {
   await renderRoute(parseRoute());
 }
 
-/** Wire the search box: Enter commits to the shareable route; typing runs a debounced live search that
- *  streams results in (no route churn), so it feels instant like the apps. */
-let searchDebounce = 0;
-function wireSearchForm(): void {
-  const form = document.getElementById("search-form") as HTMLFormElement | null;
-  const input = document.getElementById("search-input") as HTMLInputElement | null;
-  form?.addEventListener("submit", (ev) => {
-    ev.preventDefault();
-    window.clearTimeout(searchDebounce);
-    hideSuggestions();
-    navigate({ name: "search", query: input?.value.trim() ?? "" });
-  });
-  // As-you-type: debounced, results stream into the grid as each catalog responds; the URL is kept in
-  // sync via replaceState (shareable on the spot) without a full route re-render, and it is not recorded
-  // as a recent search on every keystroke. The typeahead panel updates in the same debounce: recents
-  // paint instantly, title suggestions append once the quick lookup resolves.
-  input?.addEventListener("input", () => {
-    window.clearTimeout(searchDebounce);
-    const q = input.value.trim();
-    searchDebounce = window.setTimeout(() => {
-      try {
-        history.replaceState(null, "", q ? `#/search/${encodeURIComponent(q)}` : "#/search/");
-      } catch {
-        /* hash routing still works without replaceState */
-      }
-      void updateSearchSuggestions(addons, q);
-      if (q) void loadSearch(addons, q, false);
-    }, 220);
-  });
-  // Show recent-search suggestions the moment the box is focused (before any typing).
-  input?.addEventListener("focus", () => void updateSearchSuggestions(addons, input.value.trim()));
-  // Escape closes the panel; a delayed blur lets a click on a suggestion land before it hides.
-  input?.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape") hideSuggestions();
-  });
-  input?.addEventListener("blur", () => window.setTimeout(hideSuggestions, 150));
-}
-
 /** Global click delegation: Detail overlay clicks, player close, Escape-like back affordances. */
 function wireGlobalClicks(): void {
   document.body.addEventListener("click", (ev) => {
     // The player overlay owns its own close button.
     const hit = actionOf(ev.target);
     if (hit?.action === "detail-back") {
-      if (lastSurface === "genres" || lastSurface === "catalog") history.back();
+      if (lastSurface === "genres" || lastSurface === "catalog" || lastSurface === "search") history.back();
       else navigate({ name: "home" });
       return;
     }
@@ -350,12 +314,6 @@ function wireGlobalClicks(): void {
       if (key) void selectDiscoverCatalog(key);
       return;
     }
-    if (hit?.action === "search-more") {
-      // The Search "Load more" control: append the next page across the active query's catalogs.
-      ev.preventDefault();
-      void loadMoreSearch();
-      return;
-    }
     if (hit?.action === "nav-home") {
       // Anchor already sets the hash; nothing extra needed, but stop the Detail handler eating it.
       return;
@@ -387,7 +345,7 @@ function wireGlobalClicks(): void {
       return;
     }
     if (el("detail-host")?.classList.contains("active")) {
-      if (lastSurface === "genres" || lastSurface === "catalog") history.back();
+      if (lastSurface === "genres" || lastSurface === "catalog" || lastSurface === "search") history.back();
       else navigate({ name: "home" });
     }
   });

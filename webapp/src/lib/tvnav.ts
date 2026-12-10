@@ -222,7 +222,7 @@ function preferredFocus(roots: HTMLElement[]): HTMLElement | null {
     }
     const primary = detailActive ? pick(".hero-actions .btn-primary:not(:disabled), .episode-row button:not(:disabled)")
       ?? pick(".hero-actions button:not(:disabled)") :
-      pick("[data-guided-finish]:not(:disabled)") ?? pick("[data-guided-later], #search-input, .addons-head a, .featured .btn-primary")
+      pick("[data-guided-finish]:not(:disabled)") ?? pick("[data-guided-later], #search-tv, #search-input, .addons-head a, .featured .btn-primary")
         ?? pick('.genre-board [data-tv-key="genre-jump"], .catalog-page [data-tv-key="catalog-service"]');
     if (primary) return primary;
   }
@@ -253,12 +253,16 @@ function move(dir: Dir): void {
   if (!current) return;
   const from = current.getBoundingClientRect();
   const candidates = focusablesIn(roots);
-  const rail = isAndroidTv() && (dir === "left" || dir === "right") ? current.closest(".rail, .tabbar") : null;
+  const horizontal = dir === "left" || dir === "right";
+  const rail = isAndroidTv() && horizontal ? current.closest(".rail, .tabbar, .search-group .grid") : null;
+  const searchGrid = rail?.matches(".search-group .grid");
   let best: HTMLElement | null = null;
   let bestCost = Infinity;
   for (const cand of candidates) {
     if (cand === current || rail && !rail.contains(cand)) continue;
-    const c = cost(from, cand.getBoundingClientRect(), dir);
+    const bounds = cand.getBoundingClientRect();
+    if (searchGrid && overlap(from.top, from.bottom, bounds.top, bounds.bottom) === 0) continue;
+    const c = cost(from, bounds, dir);
     if (c < bestCost) {
       bestCost = c;
       best = cand;
@@ -277,7 +281,8 @@ function back(): void {
   }
   const detail = el("detail-host");
   if (detail && detail.classList.contains("active")) {
-    navigate({ name: "home" });
+    if (isAndroidTv() && document.querySelector(".search-page") && history.length > 1) history.back();
+    else navigate({ name: "home" });
     return;
   }
   if (parseRoute().name !== "home") {
