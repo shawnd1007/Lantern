@@ -94,11 +94,19 @@ async function run(window, player) {
     await invoke('location.hash = "#/detail/movie/lantern-mac-test%3Amovie"');
     await until("Watch action", () => invoke('!!document.querySelector("[data-action=play-best]")'));
     await invoke('document.querySelector("[data-action=play-best]").click()');
-    await until("in-app playback progress", () => player.status().positionMs > 250);
+    await until("in-app playback progress", () => player.current?.loaded && player.status().positionMs > 250);
+    await until("player controls after loading", () =>
+      invoke('document.querySelector("[data-native-status]")?.textContent.trim() === ""'));
+    await delay(450);
     assert.equal(await invoke('!!document.querySelector("#player:not(.hidden) [data-native-video]")'), true);
     if (process.env.LANTERN_TEST_CAPTURE) {
       const windowId = window.getMediaSourceId().split(":")[1];
-      await runFile("/usr/sbin/screencapture", ["-x", "-o", "-l", windowId, process.env.LANTERN_TEST_CAPTURE]);
+      const capture = process.env.LANTERN_TEST_CAPTURE;
+      await runFile("/usr/sbin/screencapture", ["-x", "-o", "-l", windowId, capture]);
+      const { stdout: pixels } = await runFile(ffmpeg, ["-hide_banner", "-loglevel", "error", "-i", capture,
+        "-vf", "crop=iw/3:ih/3,scale=12:12", "-frames:v", "1", "-pix_fmt", "rgb24", "-f", "rawvideo", "-"],
+      { encoding: "buffer" });
+      assert.ok(pixels.some((value) => value > 120), "decoded video must be visible inside the captured app window");
     }
     await invoke('document.querySelector("[data-native-action=close]").click()');
     await until("in-app playback closed", () => player.status().state === "idle");
