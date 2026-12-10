@@ -39,33 +39,43 @@ async function connectPipe(name, processEnded) {
   throw new Error("mpv could not be started.");
 }
 
+function launchWindows(binary, options, windowHandle) {
+  if (typeof windowHandle !== "string" || !/^[1-9]\d{0,9}$/.test(windowHandle) ||
+    Number(windowHandle) > 0xffffffff) throw new Error("The in-app video surface is missing.");
+  if (!existsSync(binary)) throw new Error("The bundled mpv player is missing.");
+  const endpoint = "\\\\.\\pipe\\lantern-player-" + randomUUID();
+  const args = options.map((option) => "--" + option);
+  args.push("--input-ipc-server=" + endpoint, "--wid=" + windowHandle, "--hwdec=auto-safe",
+    "--no-input-cursor", "--no-window-dragging", "--no-taskbar-progress");
+  const child = spawn(binary, args, { stdio: "ignore", windowsHide: true, shell: false });
+  return { child, endpoint };
+}
+
 class MpvPlayer {
-  constructor(binary, onProgress = () => {}, muteOutput = false, onEnded = () => {}) {
+  constructor(binary, onProgress = () => {}, muteOutput = false, onEnded = () => {}, launch = launchWindows) {
     this.binary = binary;
     this.onProgress = onProgress;
     this.muteOutput = muteOutput;
     this.onEnded = onEnded;
     this.current = null;
+    this.launch = launch;
+    this.launchGeneration = 0;
   }
 
   async play(input, windowHandle) {
     const { url, headers, start, title } = playbackInput(input);
     if (isAddonErrorVideo(url)) throw new Error("The add-on returned an unavailable video.");
-    if (typeof windowHandle !== "string" || !/^[1-9]\d{0,9}$/.test(windowHandle) ||
-      Number(windowHandle) > 0xffffffff) throw new Error("The in-app video surface is missing.");
-    if (!existsSync(this.binary)) throw new Error("The bundled mpv player is missing.");
-    await this.stop();
-    const pipe = "\\\\.\\pipe\\lantern-player-" + randomUUID();
-    const args = ["--no-config", "--no-terminal", "--idle=yes", "--no-ytdl", "--load-scripts=no",
-      "--no-resume-playback", "--no-save-position-on-quit", "--load-unsafe-playlists=no", "--tls-verify=yes",
-      "--input-ipc-server=" + pipe];
+    const generation = ++this.launchGeneration;
+    await this.stop(false);
+    if (generation !== this.launchGeneration) throw new Error("Playback was superseded.");
+
     const scale = input.subtitleScale;
-    args.push("--alang=eng,en", "--network-timeout=10", "--sub-scale=" +
-      (Number.isFinite(scale) ? Math.min(1.8, Math.max(0.6, scale)) : 1));
-    args.push("--wid=" + windowHandle, "--hwdec=auto-safe", "--no-osc", "--no-input-cursor",
-      "--no-input-default-bindings", "--no-input-vo-keyboard", "--no-window-dragging", "--no-taskbar-progress");
-    if (this.muteOutput) args.push("--ao=null");
-    const child = spawn(this.binary, args, { stdio: "ignore", windowsHide: true, shell: false });
+    const args = ["config=no", "terminal=no", "idle=yes", "ytdl=no", "load-scripts=no",
+      "resume-playback=no", "save-position-on-quit=no", "load-unsafe-playlists=no", "tls-verify=yes",
+      "alang=eng,en", "network-timeout=10", "osc=no", "input-default-bindings=no", "input-vo-keyboard=no",
+      "sub-scale=" + (Number.isFinite(scale) ? Math.min(1.8, Math.max(0.6, scale)) : 1)];
+    if (this.muteOutput) args.push("ao=null");
+    const { child, endpoint } = this.launch(this.binary, args, windowHandle);
 
     const session = { child, conn: null, state: "playing", ended: false, stopped: false,
       loaded: false, live: input.live === true, position: 0, duration: 0, paused: false, volume: this.volume ?? 100,
@@ -88,8 +98,13 @@ class MpvPlayer {
       loaded(false);
     }, START_TIMEOUT);
     try {
-      const conn = await connectPipe(pipe, () => session.ended || session.stopped);
+      const conn = await connectPipe(endpoint, () => session.ended || session.stopped);
+      if (session.ended || session.stopped || this.current !== session) {
+        conn.destroy();
+        throw new Error("Playback was superseded.");
+      }
       session.conn = conn;
+      child.setConnection?.(conn);
       const pipeFailed = () => {
         if (session.ended || session.stopped) return;
         session.reason ??= "pipe-closed";
@@ -263,7 +278,8 @@ class MpvPlayer {
     }
   }
 
-  async stop() {
+  async stop(cancelPending = true) {
+    if (cancelPending) ++this.launchGeneration;
     const session = this.current;
     if (!session || session.ended) return;
     if (session.stopping) return session.stopping;
@@ -277,8 +293,8 @@ class MpvPlayer {
     });
     session.stopping = Promise.race([
       once(session.child, "exit").then(() => true, () => true), delay(END_TIMEOUT, false)
-    ]).then((exited) => {
-      if (!exited) session.child.kill();
+    ]).then(async (exited) => {
+      if (!exited) await session.child.kill();
     });
     return session.stopping;
   }

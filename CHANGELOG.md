@@ -1,14 +1,29 @@
 # Changelog
 
-Record user-visible features and fixes here when pushing them to GitHub. When publishing a build, include the same highlights in its release notes.
+User-visible changes by platform. See the [downloads table](README.md#downloads) for the current builds.
+
+## [Android and TV 0.6.0](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.0) · 2026-12-10
+
+- Exact title matches appear first with the media type and year. Open **Show related results** to see other matching titles.
+- On Android TV and Fire TV, Select opens the search keyboard on release. Left and Right stay within the results row, and Back from a title returns to the selected result.
+- **See more** in Genres keeps both the selected streaming service and genre.
+- The existing Downloader code **1960712** leads to the same signed APK.
+
+## macOS 0.6.0 Preview 2 · 2026-12-10
+
+- Exact title matches now appear above all other results, with the media type and year on each card. Related titles can be expanded, and listings that do not match the search title are filtered out.
+
+## macOS 0.6.0 Preview 1 · 2026-12-10
+
+- Added an Apple Silicon Mac build with Lantern’s guided setup, streaming-service catalogs, Genres, and local library.
+- Play direct MP4 and HLS streams in the app with libmpv. The player supports pausing, seeking, resizing, audio and subtitle controls, and source fallback.
+- Search covers compatible installed catalogs, groups results by media type, and puts exact matches first.
+- Fixed **See more** on desktop so it keeps the selected genre and streaming service.
 
 ## [Android 0.6.0 Preview 9](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.0-preview.9) · 2026-12-10
 
-- Exact title matches now appear above all other results, with the media type and year on each card.
-- Expand **Show related results** for other title matches. Listings that do not match the search title are filtered out.
-- Search checks compatible installed catalogs and groups related results by media type.
-- On Fire TV and Android TV, Select opens the search keyboard when you release the button. Left and Right stay within the results row. Back from a title returns to the selected result.
-- Fixed **See more** in Genres so it keeps both the selected streaming service and genre.
+- Added cross-catalog search and improved focus behavior on TV remotes.
+- Refreshed the preview asset with the exact-title search improvements before the Android 0.6.0 release.
 
 ## [Android 0.6.0 Preview 8](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.0-preview.8) · 2026-12-08
 

@@ -7,6 +7,10 @@ Lantern Player derives its interface and client code from VortX, licensed under 
 - [mpv source at the packaged runtime revision](https://github.com/mpv-player/mpv/tree/33b4c0511)
 - [mpv Windows build pipeline for the pinned runtime](https://github.com/mpv-player/mpv/actions/runs/46143193469)
 
+## macOS preview
+
+Lantern’s Mac playback bridge uses libmpv from the installed Homebrew mpv formula. The generated app includes `macos/runtime-sources.json`, which identifies the bundled runtime files and their Homebrew formula versions. See the [mpv license](https://github.com/mpv-player/mpv/blob/master/Copyright), the [Homebrew mpv recipe](https://formulae.brew.sh/formula/mpv), and Lantern’s [runtime build script](scripts/build-mac-player.cjs).
+
 ## Upstream VortX notices
 
 VortX builds on the components below. Each is owned by its respective authors and used under its own license. VortX claims no ownership of any of them.

@@ -15,7 +15,7 @@ function sourcePart(start, end) {
 }
 const production = stripTypeScriptTypes([
   sourcePart("let addons: Addon[] = [];", "const APP_SHELL ="),
-  sourcePart("async function reloadAddonsAndRender(", "/** Wire the search box:"),
+  sourcePart("async function reloadAddonsAndRender(", "function wireGlobalClicks("),
   sourcePart('  window.addEventListener("vortx:addons-changed",', "  // Validate the token"),
 ].join("\n"), { mode: "strip" });
 
