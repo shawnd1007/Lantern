@@ -104,11 +104,11 @@ Run `npm test` for the desktop tests and `npm run test:renderer` for the rendere
 
 ## Build the Android APK
 
-Start from the `android-v0.6.0-preview.9` tag. In a Git checkout, run the following commands. You can also extract **Source code (zip)** from the Android preview release and open PowerShell in the extracted folder. [Android preview source](https://github.com/shawnd1007/Lantern/tree/android-v0.6.0-preview.9)
+Build from the `android-public` branch. The release notes link to the exact source revision for the current APK. [Android preview source](https://github.com/shawnd1007/Lantern/tree/android-public)
 
 ```powershell
-git fetch origin tag android-v0.6.0-preview.9
-git switch --detach android-v0.6.0-preview.9
+git fetch origin android-public
+git switch --detach FETCH_HEAD
 ```
 
 Use JDK 17 or later, Node.js, and Corepack. Install Android SDK Platform 35 and Build Tools 35.0.0 and set `ANDROID_HOME` to the SDK directory. Run these commands in PowerShell from the repository root.
