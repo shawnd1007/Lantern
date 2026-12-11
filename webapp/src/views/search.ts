@@ -126,7 +126,7 @@ export function renderSearchShell(host: HTMLElement, addons: Addon[], initialQue
     lastResult = undefined;
     for (const section of sections) {
       section.hidden = true;
-      section.querySelector(".grid")!.replaceChildren();
+      section.querySelector(".grid")!.textContent = "";
     }
     relatedToggle.hidden = related.hidden = more.hidden = true;
     paintRecentQueries(query ? [] : recentSearches());
@@ -154,7 +154,8 @@ export function renderSearchShell(host: HTMLElement, addons: Addon[], initialQue
       const focused = document.activeElement === card;
       if (prior) {
         card.title = updated.title;
-        card.replaceChildren(...updated.childNodes);
+        card.textContent = "";
+        while (updated.firstChild) card.appendChild(updated.firstChild);
       }
       card.dataset.searchRank = String(score);
       const next = Array.from(grid.children).find((child) => Number((child as HTMLElement).dataset.searchRank) > score);
