@@ -177,6 +177,7 @@ try {
     $marker = "<!-- lantern-android-stable version=$Version code=$versionCode sha256=$Sha256 -->"
     $channelBody = @(
         "Download the [current signed Android APK]($aliasUrl) for phones, tablets, Android TV and compatible Fire TV devices."
+        "On Fire TV, enter [**1999708**](https://aftv.news/1999708) in Downloader to get the current stable APK."
         "This address stays the same for future stable Android releases. Install over an existing copy to keep your Library and settings."
         "Current version: [$Version](https://github.com/$repo/releases/tag/$tag) (Android version code $versionCode)."
         "SHA-256: $Sha256"

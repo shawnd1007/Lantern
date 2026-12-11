@@ -1,6 +1,6 @@
 # Publishing a stable Android release
 
-The [stable APK](https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk) is the address to share on Android and Fire TV. Register that exact URL once in the [Downloader shortener](https://go.aftvnews.com/) and keep the resulting number. The shortener [does not allow destination changes](https://go.aftvnews.com/p/faq/). Leave the earlier Preview 9 code out of new setup instructions.
+The [stable APK](https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk) is the address to share on Android and Fire TV. Fire TV Downloader code [**1999708**](https://aftv.news/1999708) points to this address. Keep sharing the same number for future stable releases. The shortener [does not allow destination changes](https://go.aftvnews.com/p/faq/). Leave the earlier Preview 9 code out of new setup instructions.
 
 Each Android version also has its own release and APK. For example, version 0.6.2 uses the tag `android-v0.6.2` and the filename `Lantern-Player-0.6.2-android.apk`. The separate `android-stable` release always uses `Lantern-Player.apk`. **Keep the tag and filename unchanged.** Its notes link to the exact versioned source and APK. The tag's source archive is from the creation of the channel. Use the linked versioned release for the source of the current APK.
 
