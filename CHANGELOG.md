@@ -2,6 +2,10 @@
 
 User-visible changes by platform. See the [downloads table](README.md#downloads) for the current builds.
 
+## [Windows 0.6.2](https://github.com/shawnd1007/Lantern/releases/tag/v0.6.2) · 2026-12-10
+
+- Retry playback using the Windows certificate store when the bundled player cannot verify the stream certificate.
+
 ## [Windows 0.6.1](https://github.com/shawnd1007/Lantern/releases/tag/v0.6.1) · 2026-12-10
 
 - Search compatible installed catalogs from one field. Exact title matches appear first, with the media type and year when available.
