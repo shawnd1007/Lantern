@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+    <domain-config>
+        <domain includeSubdomains="true">real-debrid.com</domain>
+        <trust-anchors>
+            <certificates src="system" />
+            <!-- Older Android trust stores lack the DigiCert G5 root used by the CDN. -->
+            <certificates src="@raw/digicert_tls_rsa4096_root_g5" />
+        </trust-anchors>
+    </domain-config>
+</network-security-config>

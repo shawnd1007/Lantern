@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Android 15 includes the DigiCert G5 root in its system trust store. -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

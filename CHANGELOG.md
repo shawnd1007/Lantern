@@ -5,6 +5,7 @@ Record user-visible features and fixes here when pushing them to GitHub. When pu
 ## Android and TV 0.6.1 · 2026-12-10
 
 - Fixed a blank Search page on devices with older Android System WebView versions, including some Fire TV and Android TV devices. Search results open the selected title and its playback sources again.
+- Restored HTTPS playback for Real-Debrid streams on older Android and Fire TV devices that predate the CDN's public DigiCert certificate authority.
 
 ## [Android and TV 0.6.0](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.0) · 2026-12-10
 
