@@ -19,7 +19,7 @@
 | **macOS** | [Build from source](docs/building.md#macos-on-apple-silicon) | Apple Silicon. The tested package requires macOS 27.2 or later. |
 | **Android phone and tablet** | [Download signed APK](https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk) · [Release notes](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.2) | Android 8.0 or later and updated Android System WebView |
 | **Android TV and NVIDIA Shield** | [Download signed APK](https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk) · [TV setup](docs/getting-started.md#android-tv-and-nvidia-shield) | Android TV 8.0 or later and updated WebView |
-| **Amazon Fire TV** | [Stable APK for Downloader](https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk) · [Fire TV setup](docs/getting-started.md#amazon-fire-tv) | Compatible Android-based Fire TV devices running Fire OS 7 or later |
+| **Amazon Fire TV** | Downloader code [**1999708**](https://aftv.news/1999708) · [Direct APK](https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk) · [Fire TV setup](docs/getting-started.md#amazon-fire-tv) | Compatible Android-based Fire TV devices running Fire OS 7 or later |
 
 ## Screenshots
 

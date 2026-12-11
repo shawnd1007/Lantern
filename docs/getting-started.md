@@ -18,7 +18,7 @@ Sideload the signed APK from the [downloads table](../README.md#downloads). On t
 
 ## Amazon Fire TV
 
-On a compatible Android-based Fire TV, open Downloader and enter the [permanent APK address](https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk). Choose **Go**, open the download and install over your existing copy. This address stays the same across stable Android releases. [Amazon Fire TV device list](https://developer.amazon.com/docs/fire-tv/identify-amazon-fire-tv-devices.html)
+On a compatible Android-based Fire TV, open Downloader and enter [**1999708**](https://aftv.news/1999708) or paste the [permanent APK address](https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk). Choose **Go**, open the download and install over your existing copy. This address stays the same across stable Android releases. [Amazon Fire TV device list](https://developer.amazon.com/docs/fire-tv/identify-amazon-fire-tv-devices.html)
 
 To install through ADB, connect to the device and run the following command from the folder containing the APK. [Amazon’s ADB guide](https://developer.amazon.com/docs/fire-tv/installing-and-running-your-app.html)
 
