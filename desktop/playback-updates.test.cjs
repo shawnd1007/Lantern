@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
 const test = require("node:test");
-const { endedNormally, isAddonErrorVideo, isAddonErrorRequest, isUnavailableMedia, englishAudio } = require("./playback-policy.cjs");
+const { endedNormally, isAddonErrorVideo, isAddonErrorRequest, isCurlCertificateError, isUnavailableMedia, englishAudio } = require("./playback-policy.cjs");
 const { SleepTimer } = require("./sleep-timer.cjs");
 const { createWindowsUpdates } = require("./updates.cjs");
 
@@ -23,6 +23,15 @@ test("ElfHosted's playable HLS error slate is rejected before playback starts", 
   assert.equal(isAddonErrorVideo("https://media.example/slate.m3u8"), false);
   assert.equal(isAddonErrorVideo("https://slate.elfhosted.com.example/slate.m3u8"), false);
   assert.equal(isAddonErrorVideo("https://media.example/episode.m3u8?redirect=" + slate), false);
+});
+
+test("only the native curl certificate verification error requests Windows trust", () => {
+  const error = { prefix: "curl", level: "error", text: "TLS certificate verification failed.\nThis usually means an outdated CA bundle." };
+  assert.equal(isCurlCertificateError(error), true);
+  assert.equal(isCurlCertificateError({ ...error, level: "trace" }), false);
+  assert.equal(isCurlCertificateError({ ...error, prefix: "ffmpeg/tls" }), false);
+  assert.equal(isCurlCertificateError({ ...error, text: "The requested title is TLS certificate verification failed." }), false);
+  assert.equal(isCurlCertificateError({ ...error, text: "error: Timeout was reached" }), false);
 });
 
 test("premature termination advances sources and a genuine finish ends the video", () => {

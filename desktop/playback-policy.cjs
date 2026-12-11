@@ -27,6 +27,11 @@ function isAddonErrorRequest(message) {
   return !!match && isAddonErrorVideo(match[1] ?? match[2] ?? match[3]);
 }
 
+function isCurlCertificateError(message) {
+  return message?.prefix === "curl" && message.level === "error" && typeof message.text === "string" &&
+    /(?:^|\n)TLS certificate verification failed\.(?:\r?\n|$)/.test(message.text);
+}
+
 function isUnavailableMedia({ title, metadata, format, duration, live = false, longForm = false }) {
   const mediaTitle = Object.entries(metadata ?? {}).find(([key]) => key.toLowerCase() === "title")?.[1];
   if (unavailableLabel(mediaTitle) && !unavailableLabel(title)) return true;
@@ -65,4 +70,4 @@ function englishAudio(tracks) {
   return best;
 }
 
-module.exports = { isAddonErrorVideo, isAddonErrorRequest, isUnavailableMedia, endedNormally, englishAudio };
+module.exports = { isAddonErrorVideo, isAddonErrorRequest, isCurlCertificateError, isUnavailableMedia, endedNormally, englishAudio };

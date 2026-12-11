@@ -6,7 +6,7 @@ const net = require("node:net");
 const { createInterface } = require("node:readline");
 const { setTimeout: delay } = require("node:timers/promises");
 const { networkUrl } = require("./transport.cjs");
-const { isAddonErrorVideo, isAddonErrorRequest, isUnavailableMedia, endedNormally, englishAudio } = require("./playback-policy.cjs");
+const { isAddonErrorVideo, isAddonErrorRequest, isCurlCertificateError, isUnavailableMedia, endedNormally, englishAudio } = require("./playback-policy.cjs");
 
 const START_TIMEOUT = 15000;
 const STALL_TIMEOUT = 15000;
@@ -63,18 +63,30 @@ class MpvPlayer {
   }
 
   async play(input, windowHandle) {
-    const { url, headers, start, title } = playbackInput(input);
-    if (isAddonErrorVideo(url)) throw new Error("The add-on returned an unavailable video.");
+    const source = playbackInput(input);
+    if (isAddonErrorVideo(source.url)) throw new Error("The add-on returned an unavailable video.");
     const generation = ++this.launchGeneration;
     await this.stop(false);
     if (generation !== this.launchGeneration) throw new Error("Playback was superseded.");
 
+    try {
+      await this.openSource(input, source, windowHandle);
+    } catch (error) {
+      if (process.platform !== "win32" || generation !== this.launchGeneration ||
+        this.current?.reason !== "tls-certificate") throw error;
+      // FFmpeg uses Schannel on Windows, which can fetch missing trust roots via CryptoAPI.
+      await this.openSource(input, source, windowHandle, true);
+    }
+  }
+
+  async openSource(input, { url, headers, start, title }, windowHandle, useWindowsTrust = false) {
     const scale = input.subtitleScale;
     const args = ["config=no", "terminal=no", "idle=yes", "ytdl=no", "load-scripts=no",
       "resume-playback=no", "save-position-on-quit=no", "load-unsafe-playlists=no", "tls-verify=yes",
       "alang=eng,en", "network-timeout=10", "osc=no", "input-default-bindings=no", "input-vo-keyboard=no",
       "sub-scale=" + (Number.isFinite(scale) ? Math.min(1.8, Math.max(0.6, scale)) : 1)];
     if (this.muteOutput) args.push("ao=null");
+    if (useWindowsTrust) args.push("curl-enabled=no");
     const { child, endpoint } = this.launch(this.binary, args, windowHandle);
 
     const session = { child, conn: null, state: "playing", ended: false, stopped: false,
@@ -82,6 +94,7 @@ class MpvPlayer {
       lastAdvance: performance.now(), reason: undefined, tracks: [], nextId: 10, requests: new Map() };
     this.current = session;
     let loaded;
+    let curlCertificateFailed = false;
     const ready = new Promise((resolve) => { loaded = resolve; });
     const finish = (state) => {
       session.ended = true;
@@ -137,6 +150,7 @@ class MpvPlayer {
             loaded(true);
             break;
           case "log-message":
+            if (!session.loaded && isCurlCertificateError(message)) curlCertificateFailed = true;
             // mpv sees the provider redirect during its own request. Match only known error assets.
             if (!session.loaded && isAddonErrorRequest(message)) {
               session.reason = "provider-error";
@@ -174,7 +188,9 @@ class MpvPlayer {
           case "end-file": {
             const complete = endedNormally(message.reason, session);
             session.state = complete ? "idle" : "failed";
-            session.reason = complete ? "eof" : session.reason ?? "stream-ended";
+            const failure = !session.loaded && message.reason === "error" && curlCertificateFailed
+              ? "tls-certificate" : "stream-ended";
+            session.reason = complete ? "eof" : session.reason ?? failure;
             if (complete) {
               if (session.duration > 0) {
                 session.position = session.duration;
@@ -219,7 +235,7 @@ class MpvPlayer {
       session.lastAdvance = performance.now();
     } catch {
       if (this.current === session) {
-        await this.stop();
+        await this.stop(false);
         session.state = "failed";
       }
       throw new Error("This source could not be opened. Refresh sources or select another link.");
