@@ -158,7 +158,7 @@ function preferredFocus(roots: HTMLElement[]): HTMLElement | null {
   };
   const detailActive = el("detail-host")?.classList.contains("active");
   if (!detailActive) {
-    const entry = pick(".featured .btn-primary") ?? pick("a.poster");
+    const entry = pick('.library-collection[aria-pressed="true"]') ?? pick(".featured .btn-primary") ?? pick("a.poster");
     if (entry) return entry;
   }
   const activeTab = document.querySelector<HTMLElement>(".tab.active");
@@ -206,6 +206,10 @@ function back(): void {
   }
   const detail = el("detail-host");
   if (detail && detail.classList.contains("active")) {
+    if (document.querySelector("#main .library-page") && history.length > 1) {
+      history.back();
+      return;
+    }
     navigate({ name: "home" });
     return;
   }

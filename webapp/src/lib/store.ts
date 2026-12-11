@@ -384,7 +384,7 @@ export interface CWEntry extends MetaItem {
   nativeAccepted?: boolean;
 }
 
-type LocalPlaybackItem = Pick<MetaItem, "id" | "type" | "name"> & { resumeId?: string; episode?: string };
+type LocalPlaybackItem = Pick<MetaItem, "id" | "type" | "name" | "poster"> & { resumeId?: string; episode?: string };
 export type LocalPlaybackEntry = LocalPlaybackItem & { resumeId: string; playedAt: number; watched: boolean };
 
 function canReadLocalHistory(): boolean {
@@ -410,7 +410,7 @@ function readLocalHistory(key: string): LocalPlaybackEntry[] {
     }
     // Older releases saved unfinished titles, with no way to recover completed ones.
     return readCWKey(scopedKey(CW_KEY), scopedKey(CW_TOMBSTONE_KEY)).map((entry) => ({
-      id: entry.id, type: entry.type, name: entry.name,
+      id: entry.id, type: entry.type, name: entry.name, poster: entry.poster,
       resumeId: entry.resumeId, playedAt: entry.updatedAt, watched: false,
     })).filter(validHistoryEntry);
   } catch { return []; }
@@ -438,7 +438,7 @@ export function captureLocalPlayback(item: LocalPlaybackItem, admitted: () => bo
     const previous = history.find((entry) => localPlaybackIdentity(entry.type, entry.resumeId) === identity);
     const next: LocalPlaybackEntry = {
       id: item.id, type: item.type, name: item.name, episode: item.episode ?? previous?.episode,
-      resumeId, playedAt: Date.now(), watched: watched || previous?.watched === true,
+      poster: item.poster ?? previous?.poster, resumeId, playedAt: Date.now(), watched: watched || previous?.watched === true,
     };
     try {
       localStorage.setItem(key, JSON.stringify([next, ...history.filter((entry) =>

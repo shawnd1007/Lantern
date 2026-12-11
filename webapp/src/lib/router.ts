@@ -32,9 +32,9 @@ export type Route =
   | { name: "approve" }; // QR device approval; ?c=&k= ride in the hash query, read by the approve view
 
 /** Parse the current `location.hash` into a typed Route, defaulting to Home. */
-export function parseRoute(): Route {
+export function parseRoute(hash = location.hash): Route {
   try {
-    return parseHash(location.hash);
+    return parseHash(hash);
   } catch {
     // A malformed percent escape in a shared/hand-edited hash must not disable navigation.
     return { name: "home" };

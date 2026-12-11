@@ -15,11 +15,11 @@
 
 | Platform | Get Lantern | Requirements |
 | --- | --- | --- |
-| **Windows** | [Download Windows installer](https://github.com/shawnd1007/Lantern/releases/download/v0.6.2/Lantern-Player-0.6.2-windows-x64-setup.exe) · [Release notes](https://github.com/shawnd1007/Lantern/releases/tag/v0.6.2) | Windows x64 |
+| **Windows** | [Download Windows installer](https://github.com/shawnd1007/Lantern/releases/download/v0.6.3/Lantern-Player-0.6.3-windows-x64-setup.exe) · [Release notes](https://github.com/shawnd1007/Lantern/releases/tag/v0.6.3) | Windows x64 |
 | **macOS** | [Build from source](docs/building.md#macos-on-apple-silicon) | Apple Silicon. The tested package requires macOS 27.2 or later. |
-| **Android phone and tablet** | [Download signed APK](https://github.com/shawnd1007/Lantern/releases/download/android-v0.6.1/Lantern-Player-0.6.1-android.apk) · [Release notes](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.1) | Android 8.0 or later and updated Android System WebView |
-| **Android TV and NVIDIA Shield** | [Download signed APK](https://github.com/shawnd1007/Lantern/releases/download/android-v0.6.1/Lantern-Player-0.6.1-android.apk) · [TV setup](docs/getting-started.md#android-tv-and-nvidia-shield) | Android TV 8.0 or later and updated WebView |
-| **Amazon Fire TV** | [Downloader **1960712**](https://go.aftvnews.com/1960712) · [Fire TV setup](docs/getting-started.md#amazon-fire-tv) | Compatible Android-based Fire TV devices running Fire OS 7 or later |
+| **Android phone and tablet** | [Download signed APK](https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk) · [Release notes](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.2) | Android 8.0 or later and updated Android System WebView |
+| **Android TV and NVIDIA Shield** | [Download signed APK](https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk) · [TV setup](docs/getting-started.md#android-tv-and-nvidia-shield) | Android TV 8.0 or later and updated WebView |
+| **Amazon Fire TV** | [Stable APK for Downloader](https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk) · [Fire TV setup](docs/getting-started.md#amazon-fire-tv) | Compatible Android-based Fire TV devices running Fire OS 7 or later |
 
 ## Screenshots
 
@@ -32,6 +32,12 @@
 | Android phone · Search | Android TV · Genres |
 | --- | --- |
 | <a href="docs/screenshots/android-phone-search.jpg"><img src="docs/screenshots/android-phone-search.jpg" width="210" alt="Android phone search for the original Game of Thrones series"></a> | <a href="docs/screenshots/tv-genres.jpg"><img src="docs/screenshots/tv-genres.jpg" width="540" alt="Android TV genres with streaming service filters and remote focus"></a> |
+
+### Library and Watchlist
+
+![Lantern Library showing a saved Watchlist in a multi-row poster grid with sample movies and series](docs/screenshots/windows-library.png)
+
+Choose **Continue Watching**, **Watchlist**, or **Playback History** in Library. Filter to movies or series, sort by recent activity or title, and choose **Manage** to remove titles. On TV, use the D-pad to move between tiles. Back from a title returns to your place.
 
 [More screenshots](docs/screenshots/README.md)
 

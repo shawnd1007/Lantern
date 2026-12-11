@@ -18,12 +18,12 @@ Sideload the signed APK from the [downloads table](../README.md#downloads). On t
 
 ## Amazon Fire TV
 
-On a compatible Android-based Fire TV, open Downloader, enter **1960712**, and choose **Go**. Open the APK after it downloads and follow Fire TV’s installation prompt. [Downloader link](https://go.aftvnews.com/1960712) · [Amazon Fire TV device list](https://developer.amazon.com/docs/fire-tv/identify-amazon-fire-tv-devices.html)
+On a compatible Android-based Fire TV, open Downloader and enter the [permanent APK address](https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk). Choose **Go**, open the download and install over your existing copy. This address stays the same across stable Android releases. [Amazon Fire TV device list](https://developer.amazon.com/docs/fire-tv/identify-amazon-fire-tv-devices.html)
 
 To install through ADB, connect to the device and run the following command from the folder containing the APK. [Amazon’s ADB guide](https://developer.amazon.com/docs/fire-tv/installing-and-running-your-app.html)
 
 ```sh
-adb install -r Lantern-Player-0.6.0-android.apk
+adb install -r Lantern-Player.apk
 ```
 
 On TVs, video starts fullscreen in **Fit**. Press a remote key to show playback controls. Android also offers aspect ratio controls and an external player option. Lantern’s built-in player supports streams that need custom request headers.

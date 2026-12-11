@@ -19,6 +19,8 @@ test("malformed percent escapes fall back to Home without disabling later valid 
     location.hash = hash;
     assert.deepEqual(parseRoute(), { name: "home" }, hash);
   }
+  assert.deepEqual(parseRoute("#/detail/series/tt123?episode=tt123%3A1%3A2"),
+    { name: "detail", type: "series", id: "tt123", videoId: "tt123:1:2" });
   location.hash = "#/search/caf%C3%A9"; assert.deepEqual(parseRoute(), { name: "search", query: "café" });
   location.hash = "#/detail/movie/opaque%2Fid"; assert.deepEqual(parseRoute(), { name: "detail", type: "movie", id: "opaque/id" });
 });

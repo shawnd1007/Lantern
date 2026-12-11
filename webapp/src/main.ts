@@ -22,7 +22,7 @@ import {
 import { renderSearchShell, restoreSearchFocus } from "./views/search";
 import { renderAddons, wireAddons } from "./views/addons";
 import { renderGuidedSetup } from "./views/guided-setup";
-import { renderLibrary } from "./views/library";
+import { renderLibrary, refreshLibraryAfterRemoval } from "./views/library";
 import { loadLive, renderLive } from "./views/live";
 import { disposeGenres, renderCatalog, renderGenres } from "./views/genres";
 import { isLiveType } from "./lib/genre-catalogs";
@@ -116,9 +116,17 @@ function pageTitle(route: Route): string {
 let lastSurface: Route["name"] = "home";
 let previousRoute: Route["name"] = "home";
 let browseHash: string | undefined;
+let libraryReturn: { key: string; scroll: number } | undefined;
+
+function closeDetailPage(): void {
+  if (["genres", "catalog", "search", "library"].includes(lastSurface) && history.length > 1) history.back();
+  else navigate({ name: "home" });
+}
 let focusSearchOnRender = false;
 
 async function renderRoute(route: Route): Promise<void> {
+  const returningToLibrary = previousRoute === "detail" && route.name === "library";
+  if (route.name !== "detail" && route.name !== "library") libraryReturn = undefined;
   const returningToSearch = previousRoute === "detail" && route.name === "search";
   const returningToBrowse = previousRoute === "detail" && location.hash === browseHash
     && (route.name === "genres" || route.name === "catalog");
@@ -185,7 +193,15 @@ async function renderRoute(route: Route): Promise<void> {
       return;
     }
     case "library": {
-      renderLibrary(mainHost());
+      const host = mainHost();
+      renderLibrary(host);
+      if (returningToLibrary && libraryReturn) {
+        const { key, scroll } = libraryReturn;
+        const tiles = Array.from(host.querySelectorAll<HTMLAnchorElement>("#library-grid a[data-tv-key]"));
+        const target = tiles.find((tile) => tile.dataset.tvKey === key) ?? tiles[0];
+        window.scrollTo(0, scroll);
+        target?.focus({ preventScroll: true });
+      }
       return;
     }
     case "genres": {
@@ -247,10 +263,11 @@ async function reloadAddonsAndRender(preservePlayback = false): Promise<void> {
 function wireGlobalClicks(): void {
   document.body.addEventListener("click", (ev) => {
     // The player overlay owns its own close button.
+    const tile = ev.target instanceof Element ? ev.target.closest<HTMLAnchorElement>("#library-grid a[data-tv-key]") : null;
+    if (tile?.dataset.tvKey) libraryReturn = { key: tile.dataset.tvKey, scroll: window.scrollY };
     const hit = actionOf(ev.target);
     if (hit?.action === "detail-back") {
-      if (lastSurface === "genres" || lastSurface === "catalog" || lastSurface === "search") history.back();
-      else navigate({ name: "home" });
+      closeDetailPage();
       return;
     }
     if (hit?.action === "close-player") {
@@ -269,7 +286,8 @@ function wireGlobalClicks(): void {
           if (!item || !setAccountWatchlist(item, false)) return;
         } else if (hit.node.dataset.kind === "cw") clearProgress(id);
         else removeFromLibrary(id);
-        hit.node.closest(".card-wrap")?.remove();
+        if (parseRoute().name === "library") refreshLibraryAfterRemoval(mainHost(), hit.node);
+        else hit.node.closest(".card-wrap")?.remove();
       }
       return;
     }
@@ -351,8 +369,7 @@ function wireGlobalClicks(): void {
       return;
     }
     if (el("detail-host")?.classList.contains("active")) {
-      if (lastSurface === "genres" || lastSurface === "catalog" || lastSurface === "search") history.back();
-      else navigate({ name: "home" });
+      closeDetailPage();
     }
   });
 }

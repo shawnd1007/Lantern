@@ -2,6 +2,13 @@
 
 User-visible changes by platform. See the [downloads table](README.md#downloads) for the current builds.
 
+## [Windows 0.6.3](https://github.com/shawnd1007/Lantern/releases/tag/v0.6.3) and [Android and TV 0.6.2](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.2) · 2026-12-11
+
+- Browse Continue Watching, Watchlist and Playback History in a wrapping poster grid. Tiles show titles, episode details and progress when available.
+- Filter movies and series, sort by recent activity or title, and use Manage to remove titles from a collection.
+- Return from a title to the same Library tile with the current collection and filters intact.
+- The [permanent signed APK download](https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk) works across stable Android releases and is independent of earlier previews.
+
 ## [Windows 0.6.2](https://github.com/shawnd1007/Lantern/releases/tag/v0.6.2) · 2026-12-10
 
 - Retry playback using the Windows certificate store when the bundled player cannot verify the stream certificate.
