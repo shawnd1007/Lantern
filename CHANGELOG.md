@@ -2,6 +2,13 @@
 
 Record user-visible features and fixes here when pushing them to GitHub. When publishing a build, include the same highlights in its release notes.
 
+## Android and TV 0.6.2 · 2026-12-11
+
+- Browse Continue Watching, Watchlist and Playback History in a wrapping poster grid. Tiles show titles, episode details and progress when available.
+- Filter movies and series, sort by recent activity or title, and use Manage to remove titles from a collection.
+- Return from a title to the same Library tile with the current collection and filters intact.
+- The [permanent signed APK download](https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk) works across stable Android releases and is independent of earlier previews.
+
 ## Android and TV 0.6.1 · 2026-12-10
 
 - Fixed a blank Search page on devices with older Android System WebView versions, including some Fire TV and Android TV devices. Search results open the selected title and its playback sources again.

@@ -1,0 +1,130 @@
+/* Independent of Home's horizontal rails. The fixed column fallbacks also work in older TV WebViews. */
+.library-page { max-width: 96rem; min-width: 0; margin: 0 auto; padding: .75rem 0 1.6rem; }
+.library-mast {
+  position: relative; overflow: hidden; isolation: isolate;
+  padding: 1.15rem 1.5rem 1.35rem; border: 1px solid var(--hairline); border-radius: 16px;
+  background: linear-gradient(105deg, var(--surface-2), var(--surface) 62%, var(--bg));
+}
+.library-mast::after {
+  content: ""; position: absolute; z-index: -1; width: 17rem; height: 17rem; right: -2.7rem; top: -6rem;
+  border: 1px solid var(--hairline); border-radius: 38%; transform: rotate(-28deg);
+  box-shadow: 0 0 0 .65rem var(--surface), 0 0 0 .7rem var(--hairline), 0 0 0 1.4rem var(--surface), 0 0 0 1.45rem var(--hairline), 0 0 0 2.15rem var(--surface), 0 0 0 2.2rem var(--hairline);
+}
+.library-eyebrow { display: flex; align-items: center; color: var(--muted); text-transform: uppercase; letter-spacing: .15em; font-size: .66rem; font-weight: 700; }
+.library-eyebrow i { display: inline-block; width: 1.5rem; height: 2px; margin-right: .55rem; background: var(--accent-bright); }
+.library-mast h1 { font-family: var(--serif); font-size: 2.8rem; line-height: 1.07; letter-spacing: -.045em; margin: .29rem 0 .32rem; }
+.library-mast p, .library-heading p, .library-empty p { font-size: .87rem; color: var(--muted); line-height: 1.45; }
+.library-collections { display: flex; flex-wrap: wrap; margin: .75rem -.2rem 1.25rem; }
+.library-collection, .library-filter, .library-tool, .library-more {
+  font-family: var(--font); font-weight: 600; line-height: 1.2; min-height: 2.55rem; border: 1px solid var(--hairline); color: var(--muted); background: var(--surface);
+}
+.library-collection { display: inline-flex; align-items: center; max-width: 100%; margin: .2rem; padding: .48rem .8rem; font-size: .86rem; border-radius: 10px; }
+.library-collection .ico { width: 1.04rem; height: 1.04rem; margin-right: .38rem; }
+.library-collection b { margin-left: .45rem; padding: .13rem .36rem; min-width: 1.25rem; font-size: .72rem; font-variant-numeric: tabular-nums; border-radius: 5px; color: var(--muted); background: var(--surface-3); }
+.library-collection[aria-pressed="true"] { color: var(--on-accent); background: var(--accent-bright); border-color: transparent; }
+.library-collection[aria-pressed="true"] b { background: rgba(0,0,0,.13); color: inherit; }
+.library-heading { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; }
+.library-heading h2 { font-family: var(--serif); font-size: 1.7rem; line-height: 1.16; letter-spacing: -.03em; }
+.library-heading p { color: var(--muted-2); margin-top: .25rem; }
+.library-tools { display: flex; flex-wrap: wrap; margin: .15rem 0 .15rem -.22rem; }
+.library-tool, .library-filter { font-size: .8rem; padding: .45rem .8rem; border-radius: 999px; }
+.library-tool { margin: .2rem 0 .2rem .22rem; }
+.library-tool[aria-pressed="true"], .library-filter[aria-pressed="true"] { color: var(--text); border-color: var(--muted-2); background: var(--surface-2); }
+.library-filters { display: flex; flex-wrap: wrap; margin: .62rem 0 .8rem; border-bottom: 1px solid var(--hairline); }
+.library-filter { color: var(--muted-2); border: 0; border-bottom: 3px solid transparent; border-radius: 0; background: none; padding: .48rem 1rem; }
+.library-filter[aria-pressed="true"] { color: var(--text); border-color: var(--accent-bright); background: none; }
+.library-grid { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); grid-gap: 1.15rem .8rem; }
+.library-tile { min-width: 0; margin: 0; }
+.library-card {
+  position: relative; display: flex; flex-direction: column; width: 100%; height: 100%; padding: 0;
+  min-width: 0; text-align: left; color: var(--text); background: var(--surface);
+  border: 1px solid var(--hairline); border-radius: 12px; overflow: hidden;
+}
+.library-cover { position: relative; display: block; width: 100%; overflow: hidden; color: #fff6e9; background: linear-gradient(145deg,#4a322b,#291f29); }
+.library-cover::before { content: ""; display: block; padding-top: 141%; }
+.library-cover::after {
+  content: ""; position: absolute; top: 0; right: 0; bottom: 0; left: 0; pointer-events: none;
+  background: repeating-linear-gradient(137deg,transparent,transparent 18px,rgba(255,255,255,.11) 19px,transparent 20px);
+}
+.library-tint-1 { background: linear-gradient(145deg,#43565c,#202c39); }
+.library-tint-2 { background: linear-gradient(145deg,#61513e,#322c29); }
+.library-tint-3 { background: linear-gradient(145deg,#575069,#2e273b); }
+.library-tint-4 { background: linear-gradient(145deg,#456056,#263831); }
+.library-monogram { position: absolute; z-index: 1; left: 0; right: 0; top: 50%; transform: translateY(-50%); font: italic 3.4rem/1 var(--serif); letter-spacing: -.06em; opacity: .83; text-align: center; }
+.library-cover img { position: absolute; z-index: 2; top: 0; left: 0; width: 100%; height: 100%; object-fit: cover; }
+.library-badge {
+  position: absolute; z-index: 3; bottom: .43rem; left: .43rem; display: inline-flex; align-items: center;
+  color: #fff; background: rgba(17,15,13,.9); border: 1px solid rgba(255,255,255,.22); border-radius: 6px;
+  padding: .22rem .36rem; font-size: .7rem; font-weight: 700; line-height: 1.25;
+}
+.library-badge .ico { margin-right: .2rem; width: .85em; height: .85em; }
+.library-progress { position: absolute; z-index: 3; bottom: 0; left: 0; right: 0; height: .21rem; background: rgba(0,0,0,.66); }
+.library-progress i { display: block; height: 100%; background: var(--accent-bright); }
+.library-caption { display: block; width: 100%; padding: .58rem .66rem .67rem; }
+.library-caption strong, .library-caption small { display: block; overflow-wrap: break-word; word-wrap: break-word; }
+.library-caption strong {
+  font-size: .95rem; font-weight: 650; line-height: 1.23; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.library-caption small { color: var(--muted); font-size: .77rem; line-height: 1.35; margin-top: .2rem; }
+.library-card[data-action] * { pointer-events: none; }
+.library-more { display: block; margin: 1.25rem auto 0; padding: .65rem 1.05rem; border-radius: 10px; }
+.library-more span { color: var(--muted-2); font-size: .85em; }
+.library-empty { display: flex; align-items: center; padding: 1.5rem 1rem; margin-top: .8rem; background: var(--surface); border: 1px dashed var(--hairline); border-radius: 12px; }
+.library-empty > .ico { width: 2rem; height: 2rem; margin-right: .85rem; color: var(--accent-bright); flex-shrink: 0; }
+.library-empty h3 { font-size: 1rem; margin-bottom: .2rem; }
+.library-page .library-card:focus, .tv .library-page button:focus { outline: 3px solid var(--accent-bright); outline-offset: 2px; }
+@media (hover:hover) {
+  .library-card:hover, .library-tool:hover, .library-filter:hover, .library-collection:hover, .library-more:hover { border-color: var(--accent-bright); color: var(--text); }
+  .library-collection[aria-pressed="true"]:hover { color: var(--on-accent); }
+}
+@media (min-width: 540px) { .library-grid { grid-template-columns: repeat(3,minmax(0,1fr)); } }
+@media (min-width: 740px) { .library-grid { grid-template-columns: repeat(4,minmax(0,1fr)); } }
+@media (min-width: 980px) { .library-grid { grid-template-columns: repeat(5,minmax(0,1fr)); } }
+@media (min-width: 1280px) { .library-grid { grid-template-columns: repeat(6,minmax(0,1fr)); } }
+@media (min-width: 1600px) { .library-grid { grid-template-columns: repeat(7,minmax(0,1fr)); } }
+@media (max-width: 539px) {
+  .library-page { padding-top: .5rem; }
+  .library-mast { padding: .85rem 1rem .95rem; }
+  .library-mast::after { right: -12rem; opacity: .55; }
+  .library-mast h1 { font-size: 2.15rem; }
+  .library-collections { margin-bottom: .8rem; }
+  .library-collection { font-size: .8rem; padding: .42rem .62rem; }
+  .library-heading h2 { font-size: 1.45rem; }
+  .library-grid { grid-gap: .85rem .62rem; }
+}
+.tv .library-mast { padding: .62rem 1.1rem .75rem; }
+.tv .library-mast h1 { font-size: 2.15rem; }
+.tv .library-mast p { display: none; }
+.tv .library-collections { margin-top: .45rem; margin-bottom: .7rem; }
+.tv .library-grid { grid-template-columns: repeat(6,minmax(0,1fr)); }
+.tv .library-page .library-card:focus { outline-width: 4px; z-index: 1; }
+/* Keep the first row's title captions above the fold on 540p logical TV viewports. */
+.tv .library-page { display: grid; grid-template-columns: auto minmax(0,1fr); grid-gap: .45rem 1.1rem; align-items: center; padding-top: .35rem; }
+.tv .library-mast { padding: .35rem 0; background: none; border: 0; overflow: visible; }
+.tv .library-mast::after { display: none; }
+.tv .library-mast h1 { margin: .1rem 0 0; font-size: 1.95rem; }
+.tv .library-eyebrow { font-size: .59rem; }
+.tv .library-eyebrow i { width: 1rem; }
+.tv .library-collections { margin: 0 -.2rem; justify-content: flex-end; }
+.tv .library-shelf { grid-column: 1 / -1; min-width: 0; }
+.tv .library-heading { border-top: 1px solid var(--hairline); padding-top: .5rem; }
+.tv .library-heading > div:first-child { display: flex; align-items: baseline; flex-wrap: wrap; }
+.tv .library-heading h2 { font-size: 1.45rem; margin-right: .6rem; }
+.tv .library-heading p { font-size: .8rem; }
+.tv .library-filters { margin: .1rem 0 .55rem; }
+@media (max-width: 359px) {
+  .library-page { padding-top: .25rem; }
+  .library-mast { padding: .5rem .75rem; }
+  .library-mast .library-eyebrow, .library-mast p { display: none; }
+  .library-mast h1 { font-size: 1.7rem; margin: 0; }
+  .library-collections { display: grid; grid-template-columns: repeat(3,minmax(0,1fr)); grid-gap: .3rem; margin: .45rem 0 .7rem; }
+  .library-collection { flex-direction: column; justify-content: center; min-width: 0; margin: 0; padding: .35rem .2rem; min-height: 2.75rem; font-size: .74rem; }
+  .library-collection .ico, .library-collection b { display: none; }
+  .library-heading { flex-wrap: nowrap; }
+  .library-heading > div:first-child { min-width: 0; margin-right: .25rem; }
+  .library-heading h2 { font-size: 1.2rem; }
+  .library-heading p { font-size: .72rem; margin-top: .05rem; }
+  .library-tools { flex-wrap: nowrap; flex-shrink: 0; }
+  .library-tool { font-size: .72rem; padding: .4rem .55rem; }
+  .library-filters { margin: .1rem 0 .45rem; }
+}

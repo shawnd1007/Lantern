@@ -169,7 +169,7 @@ test("local history keeps finished episodes and remains scoped when profiles swi
   values.set("vortx.web.cw.v1", JSON.stringify([old]));
   assert.equal(localPlaybackHistory()[0].resumeId, old.resumeId, "existing unfinished playback appears in history");
 
-  const finalEpisode = entry({ episode: "S5E16 · Felina" });
+  const finalEpisode = entry({ episode: "S5E16 · Felina", poster: "https://example.org/poster.jpg" });
   const played = captureLocalPlayback(finalEpisode, () => true);
   played(false);
   played(true);
@@ -186,5 +186,6 @@ test("local history keeps finished episodes and remains scoped when profiles swi
   values.delete(key);
   assert.equal(importBackup(backup), true);
   assert.equal(localPlaybackHistory()[0].episode, "S5E16 · Felina");
+  assert.equal(localPlaybackHistory()[0].poster, finalEpisode.poster, "artwork survives completion and backup");
   assert.equal(localPlaybackHistory()[0].watched, true);
 });

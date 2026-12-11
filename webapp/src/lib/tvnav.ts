@@ -227,7 +227,7 @@ function preferredFocus(roots: HTMLElement[]): HTMLElement | null {
     if (primary) return primary;
   }
   if (!detailActive) {
-    const entry = pick(".featured .btn-primary") ?? pick("a.poster");
+    const entry = pick('.library-collection[aria-pressed="true"]') ?? pick(".featured .btn-primary") ?? pick("a.poster");
     if (entry) return entry;
   }
   const activeTab = document.querySelector<HTMLElement>(".tab.active");
@@ -254,14 +254,14 @@ function move(dir: Dir): void {
   const from = current.getBoundingClientRect();
   const candidates = focusablesIn(roots);
   const horizontal = dir === "left" || dir === "right";
-  const rail = isAndroidTv() && horizontal ? current.closest(".rail, .tabbar, .search-group .grid") : null;
-  const searchGrid = rail?.matches(".search-group .grid");
+  const rail = isAndroidTv() && horizontal ? current.closest(".rail, .tabbar, .search-group .grid, #library-grid") : null;
+  const tileGrid = rail?.matches(".search-group .grid, #library-grid");
   let best: HTMLElement | null = null;
   let bestCost = Infinity;
   for (const cand of candidates) {
     if (cand === current || rail && !rail.contains(cand)) continue;
     const bounds = cand.getBoundingClientRect();
-    if (searchGrid && overlap(from.top, from.bottom, bounds.top, bounds.bottom) === 0) continue;
+    if (tileGrid && overlap(from.top, from.bottom, bounds.top, bounds.bottom) === 0) continue;
     const c = cost(from, bounds, dir);
     if (c < bestCost) {
       bestCost = c;
@@ -281,6 +281,10 @@ function back(): void {
   }
   const detail = el("detail-host");
   if (detail && detail.classList.contains("active")) {
+    if (document.querySelector("#main .library-page") && history.length > 1) {
+      history.back();
+      return;
+    }
     if (isAndroidTv() && document.querySelector(".search-page") && history.length > 1) history.back();
     else navigate({ name: "home" });
     return;
@@ -428,7 +432,7 @@ function onAndroidRemote(event: Event): void {
   if (isPlayerOpen()) return;
   if (action !== "menu") return;
   if (document.querySelector(".ctx-menu")) { closeRemoteMenu(); return; }
-  const poster = document.activeElement?.closest<HTMLElement>(".poster");
+  const poster = document.activeElement?.closest<HTMLElement>(".poster, a.library-card");
   if (!poster) return;
   const bounds = poster.getBoundingClientRect();
   poster.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: bounds.left, clientY: bounds.top }));

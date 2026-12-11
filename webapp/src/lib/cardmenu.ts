@@ -5,6 +5,7 @@
 // the card's existing DOM (href -> type/id, title -> name, .poster-art -> poster) so no card markup changes.
 
 import { icon } from "./icons";
+import { parseRoute } from "./router";
 import { toggleLibrary, inLibrary } from "./store";
 import type { MetaItem } from "./types";
 
@@ -15,19 +16,19 @@ interface CardRef {
   type: string;
   id: string;
   item: MetaItem;
+  anchor: HTMLElement;
 }
 
 /** Pull the item identity out of a `.poster` anchor's existing DOM (no data attributes needed). */
 function readCard(poster: HTMLElement): CardRef | null {
   const href = poster.getAttribute("href") ?? "";
-  const m = href.match(/^#\/detail\/([^/]+)\/(.+)$/);
-  if (!m) return null;
-  const type = decodeURIComponent(m[1]);
-  const id = decodeURIComponent(m[2]);
+  const route = parseRoute(href);
+  if (route.name !== "detail") return null;
+  const { type, id } = route;
   const name = poster.getAttribute("title") ?? "";
-  const poster_art = poster.querySelector<HTMLImageElement>(".poster-art");
+  const poster_art = poster.querySelector<HTMLImageElement>(".poster-art, .library-cover img");
   const poster_url = poster_art?.getAttribute("src") ?? undefined;
-  return { href, type, id, item: { id, type, name, poster: poster_url } };
+  return { href, type, id, anchor: poster, item: { id, type, name, poster: poster_url } };
 }
 
 let openMenuEl: HTMLElement | null = null;
@@ -58,10 +59,11 @@ function openMenu(card: CardRef, x: number, y: number): void {
 
   menu.append(
     buildItem("Open", "play", () => {
-      location.hash = card.href.replace(/^#/, "");
+      card.anchor.click();
     }),
     buildItem(inLibrary(card.id) ? "Remove from Library" : "Add to Library", "bookmark", () => {
       toggleLibrary(card.item);
+      window.dispatchEvent(new Event("vortx:watchlist-changed"));
     }),
     buildItem("Copy link", "share", () => {
       const url = location.origin + location.pathname + card.href;
@@ -84,7 +86,7 @@ function openMenu(card: CardRef, x: number, y: number): void {
 /** Attach the global context-menu behavior once, at app start. */
 export function initCardMenu(): void {
   document.addEventListener("contextmenu", (ev) => {
-    const poster = (ev.target as HTMLElement | null)?.closest<HTMLElement>(".poster");
+    const poster = (ev.target as HTMLElement | null)?.closest<HTMLElement>(".poster, a.library-card");
     if (!poster) return;
     const card = readCard(poster);
     if (!card) return;
@@ -103,7 +105,7 @@ export function initCardMenu(): void {
   document.addEventListener(
     "touchstart",
     (ev) => {
-      const poster = (ev.target as HTMLElement | null)?.closest<HTMLElement>(".poster");
+      const poster = (ev.target as HTMLElement | null)?.closest<HTMLElement>(".poster, a.library-card");
       if (!poster) return;
       pressPoster = poster;
       const t = ev.touches[0];
