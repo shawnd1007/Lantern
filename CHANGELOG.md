@@ -2,6 +2,12 @@
 
 User-visible changes by platform. See the [downloads table](README.md#downloads) for the current builds.
 
+## [Windows 0.6.1](https://github.com/shawnd1007/Lantern/releases/tag/v0.6.1) · 2026-12-10
+
+- Search compatible installed catalogs from one field. Exact title matches appear first, with the media type and year when available.
+- Open **Show related results** to see other title matches, grouped by media type. Listings that do not match the search title are filtered out.
+- **See more** in Genres keeps both the selected streaming service and genre.
+
 ## [Android and TV 0.6.0](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.0) · 2026-12-10
 
 - Exact title matches appear first with the media type and year. Open **Show related results** to see other matching titles.
