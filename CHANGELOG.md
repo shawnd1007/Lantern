@@ -6,6 +6,11 @@ User-visible changes by platform. See the [downloads table](README.md#downloads)
 
 - Retry playback using the Windows certificate store when the bundled player cannot verify the stream certificate.
 
+## [Android and TV 0.6.1](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.1) · 2026-12-10
+
+- Fixed blank search results on Android TV and Fire TV devices with older WebView versions.
+- Restored Real-Debrid playback on older Android devices that lack the public certificate root used by its media servers.
+
 ## [Windows 0.6.1](https://github.com/shawnd1007/Lantern/releases/tag/v0.6.1) · 2026-12-10
 
 - Search compatible installed catalogs from one field. Exact title matches appear first, with the media type and year when available.
