@@ -254,8 +254,8 @@ function move(dir: Dir): void {
   const from = current.getBoundingClientRect();
   const candidates = focusablesIn(roots);
   const horizontal = dir === "left" || dir === "right";
-  const rail = isAndroidTv() && horizontal ? current.closest(".rail, .tabbar, .search-group .grid, #library-grid") : null;
-  const tileGrid = rail?.matches(".search-group .grid, #library-grid");
+  const rail = isAndroidTv() && horizontal ? current.closest(".rail, .tabbar, .search-group .grid, #library-grid, .streaming-directory-grid") : null;
+  const tileGrid = rail?.matches(".search-group .grid, #library-grid, .streaming-directory-grid");
   let best: HTMLElement | null = null;
   let bestCost = Infinity;
   for (const cand of candidates) {

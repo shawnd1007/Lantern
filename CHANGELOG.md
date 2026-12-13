@@ -2,6 +2,11 @@
 
 Record user-visible features and fixes here when pushing them to GitHub. When publishing a build, include the same highlights in its release notes.
 
+## Android and TV 0.6.4 · 2026-12-13
+
+- Browse by provider logo in **Streaming Services**, then choose Movies or TV Shows.
+- Browse New Releases or My Services and switch between Rows, Grid, and List while keeping the selected catalog filters.
+
 ## Android and TV 0.6.3 · 2026-12-13
 
 - Fire TV and Android TV keep the remote focused on the selected source when the list redraws.

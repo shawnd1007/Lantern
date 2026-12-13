@@ -28,6 +28,7 @@ import { renderGuidedSetup } from "./views/guided-setup";
 import { renderLibrary, refreshLibraryAfterRemoval } from "./views/library";
 import { loadLive, renderLive } from "./views/live";
 import { disposeGenres, renderCatalog, renderGenres } from "./views/genres";
+import { renderStreamingServices } from "./views/streaming-services";
 import { isLiveType } from "./lib/genre-catalogs";
 import { closeDetail, handleDetailClick, openDetail } from "./views/detail";
 import { handleSettingsClick, renderSettings } from "./views/settings";
@@ -63,6 +64,8 @@ const APP_SHELL = `
     ${globalThis.lantern
       ? `<a class="tab" data-nav="genres" href="#/genres">${icon("genres")}<span>Genres</span></a>`
       : `<a class="tab" data-nav="live" href="#/live">${icon("live")}<span>Live</span></a>`}
+    ${globalThis.lantern
+      ? `<a class="tab" data-nav="services" href="#/services/movie">${icon("pip")}<span>Streaming Services</span></a>` : ""}
     <a class="tab" data-nav="library" href="#/library">${icon("library")}<span>Library</span></a>
     <a class="tab" data-nav="search" href="#/search/">${icon("search")}<span>Search</span></a>
     <a class="tab" data-nav="addons" href="#/addons">${icon("addons")}<span>Add-ons</span></a>
@@ -77,7 +80,7 @@ function mainHost(): HTMLElement {
 /** Highlight the active top-nav link for the current route. */
 function markActiveNav(route: Route): void {
   const active = route.name === "setup" ? "addons"
-    : route.name === "catalog" ? (route.fromHome ? "home" : "genres") : route.name;
+    : route.name === "catalog" ? (route.fromServices ? "services" : route.fromHome ? "home" : "genres") : route.name;
   document.querySelectorAll<HTMLElement>(".tab").forEach((link) => {
     const current = link.dataset.nav === active;
     link.classList.toggle("active", current);
@@ -105,6 +108,8 @@ function pageTitle(route: Route): string {
       return "Discover · Lantern Player";
     case "genres":
       return "Genres · Lantern Player";
+    case "services":
+      return "Streaming Services · Lantern Player";
     case "search":
       return route.query ? `${route.query} · Search · Lantern Player` : "Search · Lantern Player";
     case "library":
@@ -122,6 +127,7 @@ function pageTitle(route: Route): string {
 let lastSurface: Route["name"] = "home";
 let previousRoute: Route["name"] = "home";
 let browseHash: string | undefined;
+let browseReturn: HTMLAnchorElement | null = null;
 let libraryReturn: { key: string; scroll: number } | undefined;
 
 function closeDetailPage(): void {
@@ -157,12 +163,15 @@ async function renderRoute(route: Route): Promise<void> {
   if (returningToBrowse) {
     const title = mainHost().querySelector("h1")?.textContent;
     if (title) document.title = title + " · Lantern Player";
+    if (browseReturn?.isConnected) browseReturn.focus({ preventScroll: true });
+    browseReturn = null;
     return;
   }
   if (route.name !== "detail") {
     if (changingSurface && document.documentElement.classList.contains("lantern-android-tv")) window.scrollTo(0, 0);
     disposeGenres();
     browseHash = undefined;
+    browseReturn = null;
   }
 
   switch (route.name) {
@@ -212,6 +221,11 @@ async function renderRoute(route: Route): Promise<void> {
       if (!globalThis.lantern) { navigate({ name: "home" }); return; }
       browseHash = location.hash;
       renderGenres(mainHost(), addons);
+      return;
+    }
+    case "services": {
+      if (!globalThis.lantern) { navigate({ name: "genres" }); return; }
+      renderStreamingServices(mainHost(), addons, route.type);
       return;
     }
     case "catalog": {
@@ -269,6 +283,10 @@ function wireGlobalClicks(): void {
     // The player overlay owns its own close button.
     const tile = ev.target instanceof Element ? ev.target.closest<HTMLAnchorElement>("#library-grid a[data-tv-key]") : null;
     if (tile?.dataset.tvKey) libraryReturn = { key: tile.dataset.tvKey, scroll: window.scrollY };
+    if (globalThis.lantern && ev.target instanceof Element) {
+      const card = ev.target.closest<HTMLAnchorElement>("[data-catalog-grid] a.poster");
+      if (card) browseReturn = card;
+    }
     const hit = actionOf(ev.target);
     if (hit?.action === "detail-back") {
       closeDetailPage();

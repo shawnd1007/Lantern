@@ -9,11 +9,13 @@ export interface CatalogRoute {
   name: "catalog";
   genre?: string;
   service?: string;
+  myServices?: boolean;
   type?: OnDemandType;
   sort?: "newest";
   decade?: number;
   query?: string;
   fromHome?: boolean;
+  fromServices?: OnDemandType;
 }
 
 export type Route =
@@ -26,6 +28,7 @@ export type Route =
   | { name: "library" }
   | { name: "live" }
   | { name: "genres" }
+  | { name: "services"; type: OnDemandType }
   | CatalogRoute
   | { name: "settings" }
   | { name: "login" }
@@ -69,17 +72,23 @@ function parseHash(rawHash: string): Route {
       return { name: "live" };
     case "genres":
       return { name: "genres" };
+    case "services":
+      return { name: "services", type: tail === "series" ? "series" : "movie" };
     case "catalog": {
       const query = new URLSearchParams(rawPath.split("?")[1]);
       const type = query.get("type");
       const decade = Number(query.get("decade"));
+      const from = query.get("from");
       return {
         name: "catalog", genre: query.get("genre") || undefined, service: query.get("service") || undefined,
+        ...(query.get("services") === "mine" && !query.get("service") ? { myServices: true } : {}),
         type: type === "movie" || type === "series" ? type : undefined,
         sort: query.get("sort") === "newest" ? "newest" : undefined,
         decade: decade >= 1900 && decade <= 2100 && decade % 10 === 0 ? decade : undefined,
         query: query.get("q")?.trim().slice(0, 120) || undefined,
-        fromHome: query.get("from") === "home" || undefined,
+        fromHome: from === "home" || undefined,
+        ...(from === "services-movie" || from === "services-series"
+          ? { fromServices: from === "services-series" ? "series" : "movie" } as const : {}),
       };
     }
     case "settings":
@@ -115,15 +124,19 @@ export function hashFor(route: Route): string {
       return "#/live";
     case "genres":
       return "#/genres";
+    case "services":
+      return "#/services/" + route.type;
     case "catalog": {
       const query = new URLSearchParams();
       if (route.service) query.set("service", route.service);
+      else if (route.myServices) query.set("services", "mine");
       if (route.genre) query.set("genre", route.genre);
       if (route.type) query.set("type", route.type);
       if (route.sort) query.set("sort", route.sort);
       if (route.decade) query.set("decade", String(route.decade));
       if (route.query) query.set("q", route.query);
       if (route.fromHome) query.set("from", "home");
+      else if (route.fromServices) query.set("from", "services-" + route.fromServices);
       return "#/catalog?" + query;
     }
     case "settings":

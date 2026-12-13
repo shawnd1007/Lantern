@@ -24,6 +24,34 @@ test("catalog links restore the provider, genre, type and date filters", () => {
   assert.deepEqual(parseRoute(), route);
 });
 
+test("My Services keeps its scope and filters and merges only the selected provider catalogs", async () => {
+  const route = { name: "catalog", service: undefined, myServices: true, genre: "documentary",
+    type: "movie", sort: "newest", decade: 2020, query: "ocean", fromHome: true };
+  assert.deepEqual(parseRoute(hashFor(route)), route);
+
+  const requests = [];
+  globalThis.lantern = { requestServiceCatalog: async (request) => {
+    requests.push(request);
+    return { items: [title("tt1"), title(request.provider === "nfx" ? "tt2" : "tt3")], country: "US" };
+  } };
+  const services = streamingCatalogServices([]).filter((entry) => ["nfx", "hbm"].includes(entry.id));
+  const feed = createGenreFeed([], { ...route, genre: documentary, services });
+  await feed.next();
+  assert.deepEqual(requests.map((entry) => entry.provider), ["nfx", "hbm"]);
+  assert.ok(requests.every((entry) => entry.type === "movie" && entry.genre === "doc" &&
+    entry.sort === "newest" && entry.decade === 2020 && entry.query === "ocean"));
+  assert.deepEqual(feed.items.map((item) => item.id), ["tt1", "tt2", "tt3"]);
+  assert.equal(createGenreFeed([], { services: [] }).more, false);
+});
+
+test("streaming catalog links return to the chosen Movies or TV Shows directory", () => {
+  const route = parseRoute(hashFor({ name: "catalog", service: "hlu", type: "series", fromServices: "series" }));
+  assert.equal(route.service, "hlu");
+  assert.equal(route.type, "series");
+  assert.equal(route.fromServices, "series");
+  assert.deepEqual(parseRoute(hashFor({ name: "services", type: route.fromServices })), { name: "services", type: "series" });
+});
+
 test("provider pages advance independently and de-duplicate titles across pages", async () => {
   const offsets = [];
   globalThis.lantern = { requestServiceCatalog: async (request) => {

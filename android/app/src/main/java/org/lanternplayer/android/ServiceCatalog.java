@@ -47,6 +47,7 @@ final class ServiceCatalog {
         String provider = text(input, "provider");
         String genre = text(input, "genre");
         String query = text(input, "query");
+        boolean releasedOnly = input.optBoolean("releasedOnly");
         int offset = input.has("offset") ? integer(input.opt("offset"), -1) : 0;
         int decade = integer(input.opt("decade"), 0);
         if (!("movie".equals(type) || "series".equals(type))
@@ -54,6 +55,7 @@ final class ServiceCatalog {
                 || (provider != null && !provider.matches("[a-z0-9]{2,24}"))
                 || (genre != null && !genre.matches("[a-z]{3}"))
                 || (query != null && query.length() > 120)
+                || (input.has("releasedOnly") && !(input.opt("releasedOnly") instanceof Boolean))
                 || (input.has("decade") && (decade < 1900 || decade > 2100 || decade % 10 != 0))
                 || offset < 0 || offset > MAX_OFFSET) {
             throw new JSONException("Invalid streaming catalog request.");
@@ -67,7 +69,15 @@ final class ServiceCatalog {
         if (provider != null) filter.put("packages", packages(provider));
         if (genre != null) filter.put("genres", new JSONArray().put(genre));
         if (query != null && !query.isEmpty()) filter.put("searchQuery", query);
-        if (decade != 0) filter.put("releaseYear", new JSONObject().put("min", decade).put("max", decade + 9));
+        int currentYear = java.time.Year.now().getValue();
+        if (releasedOnly && decade > currentYear) return new JSONObject().put("items", new JSONArray()).put("country", country);
+        if (decade != 0 || releasedOnly) {
+            JSONObject range = new JSONObject();
+            if (decade != 0) range.put("min", decade);
+            int latest = decade == 0 ? currentYear : decade + 9;
+            range.put("max", releasedOnly ? Math.min(latest, currentYear) : latest);
+            filter.put("releaseYear", range);
+        }
         JSONObject variables = new JSONObject().put("country", country).put("filter", filter)
                 .put("sort", "newest".equals(sort) ? "RELEASE_YEAR" : "POPULAR").put("offset", offset);
         JSONObject body = new JSONObject().put("operationName", "LanternCatalog").put("query", QUERY)

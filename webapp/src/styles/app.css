@@ -2586,6 +2586,115 @@ html:has(.lantern-playback:not(.hidden)) { overflow: hidden; }
 .catalog-title-search { max-width: 34rem; margin-top: 1rem; }
 .catalog-status { min-height: 1.4em; margin-block: 1rem; }
 .catalog-card-meta { display: block; color: var(--muted); font-size: 0.78rem; }
+.home-browse { display: flex; flex-wrap: wrap; gap: 0.65rem; }
+.home-browse .chip { min-height: 40px; padding-inline: 1.05rem; font-weight: 600; }
+.home-browse .ico { color: var(--accent); }
+#streaming-services-heading a { color: inherit; text-decoration: none; }
+#streaming-services-heading a:hover { text-decoration: underline; }
+.catalog-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; }
+.catalog-view-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border: 1px solid color-mix(in srgb, var(--text) 15%, transparent);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+.catalog-view-switch :is(button, a) {
+  display: inline-grid;
+  place-items: center;
+  min-width: 4.1rem;
+  min-height: 33px;
+  padding: 0 0.6rem;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 0.84rem;
+  text-decoration: none;
+  cursor: pointer;
+}
+.catalog-view-switch :is(button, a):hover { color: var(--text); }
+.catalog-view-switch :is([aria-pressed="true"], [aria-current="page"]) {
+  background: color-mix(in srgb, var(--accent) 18%, var(--surface-2));
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  color: var(--text);
+}
+.streaming-directory-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 170px), 1fr));
+  gap: 0.85rem;
+  margin-top: 1.35rem;
+}
+.streaming-directory-card {
+  display: flex;
+  min-height: 99px;
+  min-width: 0;
+  align-items: center;
+  gap: 0.78rem;
+  padding: 0.82rem;
+  border: 1px solid color-mix(in srgb, var(--text) 13%, transparent);
+  border-radius: 13px;
+  background: var(--surface-2);
+  color: var(--text);
+  font-weight: 600;
+  line-height: 1.25;
+  text-decoration: none;
+}
+.streaming-directory-card:hover, .streaming-directory-card:focus-visible {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 11%, var(--surface-2));
+}
+.streaming-directory-logo {
+  position: relative;
+  display: grid;
+  flex: 0 0 3.35rem;
+  aspect-ratio: 1;
+  overflow: hidden;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--bg);
+  color: var(--muted);
+  font-size: 1.55rem;
+  font-weight: 700;
+}
+.streaming-directory-logo img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.catalog-service-editor {
+  margin-top: 1rem;
+  padding: 0.7rem 0.95rem;
+  border: 1px solid color-mix(in srgb, var(--text) 16%, transparent);
+  border-radius: 12px;
+  background: var(--surface-2);
+}
+.catalog-service-editor summary { cursor: pointer; font-weight: 600; }
+.catalog-service-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr));
+  gap: 0.3rem 0.9rem;
+  max-height: min(250px, 36vh);
+  overflow-y: auto;
+  margin-block: 0.9rem;
+}
+.catalog-service-options label { display: flex; align-items: center; gap: 0.45rem; min-height: 30px; font-size: 0.86rem; }
+.catalog-service-options input { accent-color: var(--accent); }
+.catalog-result-row + .catalog-result-row { margin-top: 1.4rem; }
+.catalog-result-rows .rail-title { margin-bottom: 0; }
+.catalog-result-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.35rem; }
+.catalog-result-list .poster {
+  display: grid;
+  grid-template-columns: 38px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 0.9rem;
+  min-width: 0;
+  padding: 0.42rem 0.7rem;
+  border-radius: 9px;
+}
+.catalog-result-list .poster:hover { transform: none; background: var(--surface-2); }
+.catalog-result-list .poster + .poster { border-top: 1px solid color-mix(in srgb, var(--text) 10%, transparent); }
+.catalog-result-list .poster-art { width: 38px; border-radius: 5px; font-size: 1.2rem; }
+.catalog-result-list .poster-name { margin: 0; font-size: 0.95rem; }
+.catalog-result-list .catalog-card-meta { text-align: end; }
 .detail-page-back { align-self: start; margin-bottom: 0.9rem; }
 .external-player-status:empty { display: none; }
 .detail-reviews { margin-top: 0.55rem; }
@@ -2749,4 +2858,8 @@ html:has(.lantern-playback:not(.hidden)) { overflow: hidden; }
   .lantern-android:not(.lantern-android-tv) .lantern-player-settings select { min-height: 44px; min-width: 44px; }
   .lantern-android .streaming-service-select { order: -1; flex-basis: 100%; }
   .lantern-android .streaming-service-select select { min-height: 44px; }
+}
+
+@media (max-width: 760px) {
+  .tab[data-nav="services"] span { max-width: 100%; white-space: normal; text-align: center; line-height: 1.1; }
 }

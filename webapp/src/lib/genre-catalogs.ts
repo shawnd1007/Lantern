@@ -46,6 +46,7 @@ export interface ServiceCatalogRequest {
   decade?: number;
   offset?: number;
   query?: string;
+  releasedOnly?: boolean;
 }
 
 export interface ServiceCatalogPage {
@@ -186,23 +187,25 @@ function roundRobin(pages: MetaItem[][]): MetaItem[] {
   return items;
 }
 
-function popularGenreSource(addons: Addon[], type: OnDemandType, genre?: Genre): Source {
+function popularGenreSource(addons: Addon[], type: OnDemandType, genre?: Genre, decade?: number, query?: string): Source {
   const ref = catalogRefs(addons).find((entry) => entry.addon.manifest.id === cinemeta.manifest.id
     && entry.def.type === type && entry.def.id === "top");
   return addonSource(ref ?? { addon: cinemeta, def: {
     id: "top", type, extraSupported: ["genre", "skip"],
-  } }, type, genre);
+  } }, type, genre, decade, query);
 }
 
 export function createGenreFeed(
   addons: Addon[],
-  { service, genre, type, sort = "popular", decade, query }: {
+  { service, services, genre, type, sort = "popular", decade, query, releasedOnly }: {
     service?: StreamingService;
+    services?: readonly StreamingService[];
     genre?: Genre;
     type?: OnDemandType;
     sort?: "popular" | "newest";
     decade?: number;
     query?: string;
+    releasedOnly?: boolean;
   },
 ) {
   const types = onDemandTypes.filter((entry) => (!type || type === entry) && (!genre?.seriesOnly || entry === "series"));
@@ -211,21 +214,23 @@ export function createGenreFeed(
   let loading = false;
   const seen = new Set<string>();
   const items: MetaItem[] = [];
-  const sources = types.map((mediaType) => {
-    const fallback = service
-      ? service.catalogs.filter((ref) => ref.def.type === mediaType)
+  const releaseCutoff = releasedOnly ? new Date() : undefined;
+  const sources = types.flatMap((mediaType) => (services ?? [service]).map((entry) => {
+    const fallback = entry
+      ? entry.catalogs.filter((ref) => ref.def.type === mediaType)
         .map((ref) => addonSource(ref, mediaType, genre, decade, query))
-      : [popularGenreSource(addons, mediaType, genre)];
+      : [popularGenreSource(addons, mediaType, genre, decade, query)];
     if (!fallback.length) return { active: [], fallback: [] };
-    if ((service && !service.availabilityId) || (genre && !genre.providerCode) || !globalThis.lantern?.requestServiceCatalog) {
-      usingFallback = !!service;
+    if ((entry && !entry.availabilityId) || (genre && !genre.providerCode) || !globalThis.lantern?.requestServiceCatalog) {
+      usingFallback ||= !!entry;
       return { active: fallback, fallback: [] };
     }
     const primary = providerSource({
-      provider: service?.availabilityId, type: mediaType, genre: genre?.providerCode, sort, decade, query,
+      provider: entry?.availabilityId, type: mediaType, genre: genre?.providerCode, sort, decade, query,
+      ...(releasedOnly ? { releasedOnly } : {}),
     }, (region) => { country = region; });
     return { active: [primary], fallback };
-  });
+  }));
 
   async function loadSources(sourcesForType: Source[]): Promise<MetaItem[]> {
     return roundRobin(await Promise.all(sourcesForType.filter((source) => !source.done && !source.failed)
@@ -252,6 +257,8 @@ export function createGenreFeed(
           return loadSources(source.active);
         }));
         const fresh = roundRobin(pages).filter((item) => {
+          if (releaseCutoff && (titleYear(item) > releaseCutoff.getFullYear()
+            || (item.released && /^\d{4}-\d{2}-\d{2}$/.test(item.released) && Date.parse(item.released) > releaseCutoff.getTime()))) return false;
           const key = item.type + ":" + item.id;
           if (seen.has(key)) return false;
           seen.add(key);

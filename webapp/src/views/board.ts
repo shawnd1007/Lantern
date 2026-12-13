@@ -3,7 +3,7 @@ import { catalogRefs, fetchCatalog, fetchTopPicks, type CatalogRef } from "../li
 import { escapeHtml, httpUrl, cssImageURL } from "../lib/dom";
 import { hashFor } from "../lib/router";
 import { icon } from "../lib/icons";
-import { continueWatching, hiddenRailCount, isRailHidden, libraryItems } from "../lib/store";
+import { continueWatching, hiddenRailCount, isRailHidden, libraryItems, localPlaybackHistory } from "../lib/store";
 import { featuredServiceIds } from "../lib/streaming-catalogs";
 import { createGenreFeed, isLiveType, mediaLabels, onDemandTypes, streamingCatalogServices } from "../lib/genre-catalogs";
 import { servicePicker, wireServicePicker } from "../lib/streaming-picker";
@@ -20,11 +20,51 @@ function boardCatalogs(addons: Addon[]): CatalogRef[] {
   return catalogRefs(addons).filter((ref) => !globalThis.lantern || !isLiveType(ref.def.type));
 }
 
+function homeBrowse(): string {
+  if (!globalThis.lantern) return "";
+  return `<nav class="home-browse" aria-label="Browse">
+    <a class="chip" href="${hashFor({ name: "catalog", type: "movie", fromHome: true })}">${icon("trailer")}Movies</a>
+    <a class="chip" href="${hashFor({ name: "catalog", type: "series", fromHome: true })}">${icon("pip")}TV Shows</a>
+    <a class="chip" href="${hashFor({ name: "catalog", myServices: true, fromHome: true })}">${icon("bookmark")}My Services</a>
+  </nav>`;
+}
+
+function newReleasesSection(): string {
+  if (!globalThis.lantern) return "";
+  const href = hashFor({ name: "catalog", sort: "newest", fromHome: true });
+  return `<section class="rail-section" id="new-releases" aria-labelledby="new-releases-heading" hidden>
+    <div class="rail-head catalog-rail-head"><h2 class="rail-title" id="new-releases-heading">New releases</h2>
+      <a class="chip catalog-more" href="${href}" aria-label="See more new releases">See more</a>
+    </div>
+    <div class="rail" id="new-releases-body" role="list" aria-labelledby="new-releases-heading"></div>
+  </section>`;
+}
+
+async function loadNewReleases(addons: Addon[], generation: number): Promise<void> {
+  const section = document.getElementById("new-releases");
+  const body = document.getElementById("new-releases-body");
+  if (!section || !body) return;
+  const feed = createGenreFeed(addons, { sort: "newest", releasedOnly: true });
+  await feed.next();
+  if (generation !== boardGeneration || !section.isConnected) return;
+  const today = new Date();
+  const currentYear = today.getFullYear();
+  const latest = feed.items.filter((item) => {
+    const year = Number(String(item.released ?? item.releaseInfo ?? "").match(/^\d{4}/)?.[0]);
+    return year >= currentYear - 1 && year <= currentYear &&
+      (!item.released || item.released <= today.toISOString().slice(0, 10));
+  }).slice(0, 18);
+  if (!latest.length) return;
+  body.innerHTML = latest.map(exactTitlePosterCard).join("");
+  section.hidden = false;
+}
+
 function streamingServicesSection(addons: Addon[]): string {
   if (!globalThis.lantern) return "";
   const services = streamingCatalogServices(addons);
+  const title = '<a href="#/services/movie">Streaming Services</a>';
   return `<section class="rail-section" id="streaming-services" aria-labelledby="streaming-services-heading">
-    <h2 class="rail-title" id="streaming-services-heading">Streaming Services</h2>
+    <h2 class="rail-title" id="streaming-services-heading">${title}</h2>
     ${servicePicker(services, "Streaming services")}
     <div data-service-catalogs aria-busy="false"></div>
   </section>`;
@@ -85,7 +125,7 @@ export function renderBoardShell(host: HTMLElement, addons: Addon[]): void {
   const refs = boardCatalogs(addons);
   if (!refs.length) {
     const services = streamingServicesSection(addons);
-    host.innerHTML = (services ? `<div class="board">${services}</div>` : "") + emptyBoard();
+    host.innerHTML = (services ? `<div class="board">${homeBrowse()}${newReleasesSection()}${services}</div>` : "") + emptyBoard();
     return;
   }
   // Skip hidden rails, but keep the ORIGINAL index so loadBoard's rail-body-${i} lookups stay aligned
@@ -106,7 +146,10 @@ export function renderBoardShell(host: HTMLElement, addons: Addon[]): void {
     .join("");
   const hidden = hiddenRailCount();
   const tools = `<div class="board-tools"><button id="rail-unhide" class="board-unhide" data-action="show-hidden"${hidden ? "" : " hidden"}>Show ${hidden} hidden row${hidden === 1 ? "" : "s"}</button></div>`;
-  host.innerHTML = `<div class="board">${tools}<section class="featured" id="featured" aria-label="Featured" hidden></section>${continueWatchingRail()}${streamingServicesSection(addons)}${topPicksPlaceholder()}${rails}</div>`;
+  const services = streamingServicesSection(addons);
+  const picks = topPicksPlaceholder();
+  const discovery = globalThis.lantern ? newReleasesSection() + picks + services : services + picks;
+  host.innerHTML = `<div class="board">${homeBrowse()}${tools}<section class="featured" id="featured" aria-label="Featured" hidden></section>${continueWatchingRail()}${discovery}${rails}</div>`;
 }
 
 /** The seed titles for Top Picks: recent watch history then library, de-duped by id (recency-first). */
@@ -124,7 +167,8 @@ function topPicksSeeds(): MetaItem[] {
 /** A hidden "Top Picks for You" placeholder, rendered only when the user has seeds (watch history /
  *  library). loadTopPicks fills + reveals it, or removes it if there are no recommendations. */
 function topPicksPlaceholder(): string {
-  if (!topPicksSeeds().length) return "";
+  const hasWatched = globalThis.lantern && localPlaybackHistory().some((item) => item.watched);
+  if (!hasWatched && !topPicksSeeds().length) return "";
   return `
     <section class="rail-section" id="top-picks" aria-labelledby="rail-top-picks" hidden>
       <h2 class="rail-title" id="rail-top-picks">Top Picks for You</h2>
@@ -138,14 +182,20 @@ async function loadTopPicks(addons: Addon[], generation: number): Promise<void> 
   const section = document.getElementById("top-picks");
   const body = document.getElementById("top-picks-body");
   if (!section || !body) return;
-  const seeds = topPicksSeeds();
-  const exclude = new Set(seeds.map((s) => s.id));
+  const history = globalThis.lantern ? localPlaybackHistory() : [];
+  const watched = history.find((item) => item.watched);
+  const seeds = watched ? [watched] : topPicksSeeds();
+  const exclude = new Set((watched ? history : seeds).map((s) => s.id));
   const picks = await fetchTopPicks(addons, seeds, exclude);
   if (generation !== boardGeneration || document.getElementById("top-picks") !== section
     || document.getElementById("top-picks-body") !== body) return;
   if (!picks.length) {
     section.remove();
     return;
+  }
+  if (watched) {
+    const heading = section.querySelector("h2");
+    if (heading) heading.textContent = "Because you watched " + watched.name;
   }
   body.innerHTML = picks.map((m) => posterCard(m)).join("");
   section.hidden = false;
@@ -181,6 +231,7 @@ export async function loadBoard(addons: Addon[]): Promise<void> {
   const generation = ++boardGeneration;
   const refs = boardCatalogs(addons);
   loadStreamingServices(addons, generation);
+  void loadNewReleases(addons, generation);
   void loadTopPicks(addons, generation); // personalized rail; fills/removes itself, never blocks the catalog rails
   let heroSeeded = false;
   await Promise.all(

@@ -8,7 +8,7 @@ import { servicePicker, wireServicePicker } from "../lib/streaming-picker";
 import type { StreamingService } from "../lib/streaming-catalogs";
 import { enhanceTvCatalogSelect, openTvCatalogDialog } from "../lib/tvCatalogPicker";
 import type { Addon, MetaItem } from "../lib/types";
-import { catalogPosterCard, railSkeleton } from "./board";
+import { catalogPosterCard, exactTitlePosterCard, railSkeleton } from "./board";
 
 const railLimit = 15;
 const filters = new Map<string, string>();
@@ -202,44 +202,108 @@ function wireCatalogSearch(page: HTMLElement, service: string, route: CatalogRou
   };
 }
 
+const catalogViews = ["Rows", "Grid", "List"] as const;
+type CatalogView = typeof catalogViews[number];
+const catalogViewKey = "lantern.catalog-view";
+const myServicesKey = "lantern.my-services";
+let catalogView: CatalogView = "Grid";
+let myServiceIds = new Set<string>();
+
+function getMyServices(): Set<string> {
+  try {
+    const stored: unknown = JSON.parse(localStorage.getItem(myServicesKey) ?? "null");
+    if (Array.isArray(stored)) myServiceIds = new Set(stored.filter((id): id is string => typeof id === "string"));
+  } catch { /* Use this session's selection. */ }
+  return myServiceIds;
+}
+
+function serviceChoices(services: StreamingService[], selected: Set<string>): string {
+  return `<details class="catalog-service-editor"${selected.size ? "" : " open"}>
+    <summary id="catalog-manage-services" tabindex="0">Choose my services</summary>
+    <form>
+      <div class="catalog-service-options" role="group" aria-label="My streaming services">
+        ${services.map(({ id, name }) => `<label><input type="checkbox" name="service" value="${escapeHtml(id)}"${selected.has(id) ? " checked" : ""}> ${escapeHtml(name)}</label>`).join("")}
+      </div>
+      <button class="chip" type="submit">Apply services</button>
+    </form>
+  </details>`;
+}
+
+function catalogRows(items: MetaItem[]): string {
+  const rows = new Map<string, MetaItem[]>();
+  const mixedTypes = new Set(items.map((item) => item.type)).size > 1;
+  for (const item of items) {
+    const genre = Array.isArray(item.genres) ? item.genres.find((entry) => typeof entry === "string" && entry.trim())?.trim() : undefined;
+    const type = item.type === "series" ? mediaLabels.series : mediaLabels.movie;
+    const year = Number(String(item.released ?? item.releaseInfo ?? "").match(/^\d{4}/)?.[0]);
+    const name = mixedTypes ? type : genre || (year > 0 ? `${Math.floor(year / 10) * 10}s` : type);
+    const row = rows.get(name);
+    if (row) row.push(item);
+    else rows.set(name, [item]);
+  }
+  return Array.from(rows, ([name, row]) => `<section class="catalog-result-row" aria-label="${escapeHtml(name)}">
+    <h2 class="rail-title">${escapeHtml(name)}</h2>
+    <div class="rail" role="list" data-browse-row="${escapeHtml(name)}">${row.map(exactTitlePosterCard).join("")}</div>
+  </section>`).join("");
+}
+
 export function renderCatalog(host: HTMLElement, addons: Addon[], route: CatalogRoute): void {
+  const nativeBrowse = !!globalThis.lantern;
   const tv = document.documentElement.classList.contains("lantern-android-tv");
   const wasCatalog = !!host.querySelector(".catalog-page");
   const services = streamingCatalogServices(addons);
   const service = services.find((entry) => entry.id === route.service);
+  const myServices = nativeBrowse && route.myServices;
+  const chosenIds = myServices ? getMyServices() : new Set<string>();
+  const selectedServices = services.filter((entry) => chosenIds.has(entry.id));
   const genre = genreDefinitions.find((entry) => entry.id === route.genre);
   const forType = (entry: StreamingService, type: OnDemandType) => entry.catalogs.some((ref) => ref.def.type === type);
   const types = onDemandTypes.filter((type) => (!genre?.seriesOnly || type === "series") && (!service || forType(service, type)));
   const type = route.type && types.includes(route.type) ? route.type : (types.length === 1 ? types[0] : undefined);
-  const title = [service?.name, genre?.name ?? (type ? mediaLabels[type] : "Catalog")].filter(Boolean).join(" ");
+  const scope = service?.name ?? (myServices ? "My Services" : "");
+  const subject = genre?.name ?? (type ? mediaLabels[type] : nativeBrowse && route.sort === "newest" ? "New releases" : "");
+  const title = nativeBrowse ? [scope, subject].filter(Boolean).join(" · ") || "Catalog" : [scope, subject || "Catalog"].filter(Boolean).join(" ");
   const focused = host.contains(document.activeElement) ? document.activeElement?.id : undefined;
-  const backText = route.fromHome ? "Back to Home" : "All genres";
+  const backText = route.fromServices ? "All streaming services" : route.fromHome ? "Back to Home" : "All genres";
+  const backLink = route.fromServices ? hashFor({ name: "services", type: route.fromServices }) : route.fromHome ? "#/" : "#/genres";
+  if (nativeBrowse) {
+    try {
+      const saved = localStorage.getItem(catalogViewKey);
+      const view = catalogViews.find((entry) => entry === saved);
+      if (view) catalogView = view;
+    } catch { /* Use this session's view. */ }
+  }
+  let view: CatalogView = nativeBrowse ? catalogView : "Grid";
+  const viewButtons = nativeBrowse ? `<div class="catalog-view-switch" role="group" aria-label="Catalog layout">
+    ${catalogViews.map((entry) => `<button type="button" data-catalog-view="${entry}" aria-pressed="${entry === view}">${entry}</button>`).join("")}
+  </div>` : "";
   host.innerHTML = `<div class="discover catalog-page">
-    <a class="chip catalog-back" id="catalog-back" href="${route.fromHome ? "#/" : "#/genres"}">${backText}</a>
-    <div class="discover-head"><h1 class="page-title">${escapeHtml(title)}</h1></div>
+    <a class="chip catalog-back" id="catalog-back" href="${backLink}">${backText}</a>
+    <div class="discover-head catalog-heading"><h1 class="page-title">${escapeHtml(title)}</h1>${viewButtons}</div>
     <div class="catalog-filters" aria-label="Catalog filters">
       <label class="streaming-service-select">Service
-        <select id="catalog-service">${option("", "All services")}${services
+        <select id="catalog-service" aria-label="Service">${option("", "All services")}${nativeBrowse ? option("my-services", "My Services", myServices ? "my-services" : undefined) : ""}${services
           .filter((entry) => !genre?.seriesOnly || forType(entry, "series"))
           .map((entry) => option(entry.id, entry.name, service?.id)).join("")}</select>
       </label>
       <label class="streaming-service-select">Genre
-        <select id="catalog-genre">${service ? option("", "All genres") : ""}${genreDefinitions
-          .filter((entry) => !entry.seriesOnly || !service || forType(service, "series"))
+        <select id="catalog-genre" aria-label="Genre">${service || nativeBrowse ? option("", "All genres") : ""}${genreDefinitions
+          .filter((entry) => !entry.seriesOnly || ((!nativeBrowse || type !== "movie") && (!service || forType(service, "series"))))
           .map((entry) => option(entry.id, entry.name, genre?.id)).join("")}</select>
       </label>
       <label class="streaming-service-select">Type
-        <select id="catalog-type">${types.length > 1 ? option("", "Movies & TV Shows") : ""}${types
+        <select id="catalog-type" aria-label="Type">${types.length > 1 ? option("", "Movies & TV Shows") : ""}${types
           .map((entry) => option(entry, mediaLabels[entry], type)).join("")}</select>
       </label>
-      ${service ? `<label class="streaming-service-select">Sort by
-        <select id="catalog-sort">${option("", "Popular")}${option("newest", "Newest releases", route.sort)}</select>
+      ${service || nativeBrowse ? `<label class="streaming-service-select">Sort by
+        <select id="catalog-sort" aria-label="Sort by">${option("", "Popular")}${option("newest", "Newest releases", route.sort)}</select>
       </label>
       <label class="streaming-service-select">Release decade
-        <select id="catalog-decade">${option("", "Any decade")}${decadeOptions(route.decade)}</select>
+        <select id="catalog-decade" aria-label="Release decade">${option("", "Any decade")}${decadeOptions(route.decade)}</select>
       </label>` : ""}
     </div>
-    ${service ? renderCatalogSearch(service.name, route, tv) : ""}
+    ${myServices ? serviceChoices(services, new Set(selectedServices.map(({ id }) => id))) : ""}
+    ${service || nativeBrowse ? renderCatalogSearch(scope || "catalog", route, tv) : ""}
     <p class="muted catalog-status" role="status" data-catalog-status></p>
     <div class="grid" data-catalog-grid role="list" aria-label="${escapeHtml(title)}" aria-busy="true">${railSkeleton(12)}</div>
     <div class="discover-more-wrap"><button type="button" class="chip discover-more" id="catalog-more" data-catalog-more hidden>Load more</button></div>
@@ -256,33 +320,71 @@ export function renderCatalog(host: HTMLElement, addons: Addon[], route: Catalog
     const label = control.parentElement?.firstChild?.textContent?.trim();
     if (label) enhanceTvCatalogSelect(control, label);
     control.onchange = () => {
-      const nextService = select("service")?.value || undefined;
+      const selectedService = select("service")?.value;
+      const nextMyServices = nativeBrowse && selectedService === "my-services";
+      const nextService = nextMyServices ? undefined : selectedService || undefined;
       const nextGenre = (control.id === "catalog-genre" ? control.value : genre?.id) || undefined;
-      if (!nextService && !nextGenre) {
+      if (!nativeBrowse && !nextService && !nextGenre) {
         navigate({ name: "genres" });
         return;
       }
       navigate({
-        ...route, service: nextService, genre: nextGenre,
+        ...route, service: nextService, myServices: nextMyServices, genre: nextGenre,
         type: control.id === "catalog-type" ? (control.value as OnDemandType || undefined) : route.type,
-        sort: nextService && select("sort")?.value === "newest" ? "newest" : undefined,
-        decade: nextService ? Number(select("decade")?.value) || undefined : undefined,
-        query: nextService ? route.query : undefined,
+        sort: (nextService || nativeBrowse) && select("sort")?.value === "newest" ? "newest" : undefined,
+        decade: nextService || nativeBrowse ? Number(select("decade")?.value) || undefined : undefined,
+        query: nextService || nativeBrowse ? route.query : undefined,
       }, { replace: tv });
     };
   });
-  if (service) wireCatalogSearch(page, service.name, route);
+  if (service || nativeBrowse) wireCatalogSearch(page, scope || "catalog", route);
+  const servicesForm = page.querySelector<HTMLFormElement>(".catalog-service-editor form");
+  if (servicesForm) servicesForm.onsubmit = (event) => {
+    event.preventDefault();
+    myServiceIds = new Set(new FormData(servicesForm).getAll("service").filter((id): id is string => typeof id === "string"));
+    try { localStorage.setItem(myServicesKey, JSON.stringify([...myServiceIds])); } catch { /* Keep the session selection. */ }
+    renderCatalog(host, addons, route);
+    host.querySelector<HTMLElement>("#catalog-manage-services")?.focus({ preventScroll: true });
+  };
   if (focused?.startsWith("catalog-") && focused !== "catalog-more") {
     const target = document.getElementById(focused === "catalog-clear" && tv ? "catalog-search-tv" : focused);
     (target ?? (tv ? page.querySelector<HTMLElement>("#catalog-genre-tv") : null))?.focus({ preventScroll: true });
   }
 
   const missing = !!route.service && !service;
-  const feed = createGenreFeed(addons, { service, genre, type, sort: service ? route.sort : undefined,
-    decade: service ? route.decade : undefined, query: service ? route.query : undefined });
+  const feed = createGenreFeed(addons, { service, services: myServices ? selectedServices : undefined, genre, type,
+    sort: service || nativeBrowse ? route.sort : undefined, decade: service || nativeBrowse ? route.decade : undefined,
+    query: service || nativeBrowse ? route.query : undefined, releasedOnly: nativeBrowse && route.sort === "newest" });
   let rendered = 0;
   let first = true;
   let loading = false;
+  function paint(replace: boolean) {
+    grid.className = view === "Grid" ? "grid" : view === "List" ? "catalog-result-list" : "catalog-result-rows";
+    grid.setAttribute("role", view === "Rows" ? "region" : "list");
+    if (view === "Rows") {
+      const offsets = new Map(Array.from(grid.querySelectorAll<HTMLElement>("[data-browse-row]"),
+        (row) => [row.dataset.browseRow, row.scrollLeft]));
+      grid.innerHTML = catalogRows(feed.items);
+      grid.querySelectorAll<HTMLElement>("[data-browse-row]").forEach((row) => {
+        row.scrollLeft = offsets.get(row.dataset.browseRow) ?? 0;
+      });
+    } else {
+      const card = nativeBrowse ? exactTitlePosterCard : catalogPosterCard;
+      if (replace) grid.innerHTML = feed.items.map(card).join("");
+      else grid.insertAdjacentHTML("beforeend", feed.items.slice(rendered).map(card).join(""));
+    }
+    rendered = feed.items.length;
+  }
+  const buttons = Array.from(page.querySelectorAll<HTMLButtonElement>("[data-catalog-view]"));
+  buttons.forEach((button) => button.onclick = () => {
+    const next = catalogViews.find((entry) => entry === button.dataset.catalogView);
+    if (!next || next === view) return;
+    view = catalogView = next;
+    try { localStorage.setItem(catalogViewKey, view); } catch { /* Keep the session view. */ }
+    buttons.forEach((entry) => entry.setAttribute("aria-pressed", String(entry === button)));
+    paint(true);
+  });
+  if (view !== "Grid") paint(true);
   async function load() {
     if (loading) return;
     loading = true;
@@ -302,14 +404,13 @@ export function renderCatalog(host: HTMLElement, addons: Addon[], route: Catalog
     const fresh = feed.items;
     const advanceFocus = tv && document.activeElement === more;
     const previousLinks = advanceFocus ? new Set(Array.from(grid.querySelectorAll("a.poster"), (node) => node.getAttribute("href"))) : undefined;
-    if (first || route.sort === "newest") grid.innerHTML = cards(fresh);
-    else grid.insertAdjacentHTML("beforeend", cards(fresh.slice(rendered)));
-    rendered = fresh.length;
+    paint(first || route.sort === "newest");
     first = false;
     grid.setAttribute("aria-busy", "false");
     const parts: string[] = [];
     if (fresh.length) parts.push(fresh.length.toLocaleString() + (fresh.length === 1 ? " title shown" : " titles shown"));
-    if (!fresh.length && !feed.more && !feed.failed) parts.push("No titles found for these filters.");
+    if (myServices && !selectedServices.length) parts.push("Choose the services you want to browse.");
+    else if (!fresh.length && !feed.more && !feed.failed) parts.push("No titles found for these filters.");
     if (!fresh.length && feed.more) parts.push("Keep browsing to check more pages.");
     if (feed.country) parts.push(feed.country + " streaming catalog");
     if (feed.usingFallback) parts.push("Add-on catalog coverage");

@@ -149,6 +149,8 @@ html.lantern-android-tv {
 
 .lantern-android-tv .tab.active { color: var(--on-accent); background: var(--accent); }
 .lantern-android-tv .tab .ico { display: none; }
+.lantern-android-tv .tab[data-nav="services"] span { line-height: 1.1; }
+.lantern-android-tv .streaming-directory-card { scroll-margin-block: 5rem 2rem; }
 
 .lantern-android-tv .content {
   padding: var(--tv-nav-height) var(--tv-edge) 5vh;
