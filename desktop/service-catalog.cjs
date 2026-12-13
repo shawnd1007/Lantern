@@ -22,24 +22,30 @@ function posterUrl(value) {
 }
 
 async function requestServiceCatalog(input, locale, fetcher = fetch) {
-  const { provider, type, genre, sort, decade, query, offset = 0 } = input ?? {};
+  const { provider, type, genre, sort, decade, query, releasedOnly, offset = 0 } = input ?? {};
   if ((provider !== undefined && (typeof provider !== "string" || !/^[a-z0-9]{2,24}$/.test(provider)))
     || !["movie", "series"].includes(type)
     || (genre !== undefined && (typeof genre !== "string" || !/^[a-z]{3}$/.test(genre)))
     || !["popular", "newest"].includes(sort)
     || (decade !== undefined && (!Number.isInteger(decade) || decade < 1900 || decade > 2100 || decade % 10 !== 0))
     || (query !== undefined && (typeof query !== "string" || query.length > 120))
+    || (releasedOnly !== undefined && typeof releasedOnly !== "boolean")
     || (!Number.isInteger(offset) || offset < 0 || offset > 1000000)) {
     throw new Error("Invalid streaming catalog request.");
   }
   const country = new Intl.Locale(locale || "en-US").maximize().region;
+  const currentYear = new Date().getFullYear();
+  if (releasedOnly && decade > currentYear) return { items: [], country };
+  const releaseYear = decade ? { min: decade, max: releasedOnly ? Math.min(decade + 9, currentYear) : decade + 9 }
+    : releasedOnly ? { max: currentYear } : undefined;
+  const availabilityProvider = country === "US" && provider === "hbm" ? "mxx" : provider;
   const filter = {
-    ...(provider ? { packages: [provider] } : {}),
+    ...(availabilityProvider ? { packages: [availabilityProvider] } : {}),
     objectTypes: [type === "movie" ? "MOVIE" : "SHOW"],
     monetizationTypes: ["FLATRATE", "FREE", "ADS"],
     ...(genre ? { genres: [genre] } : {}),
     ...(query ? { searchQuery: query } : {}),
-    ...(decade ? { releaseYear: { min: decade, max: decade + 9 } } : {})
+    ...(releaseYear ? { releaseYear } : {})
   };
   const response = await fetcher(ENDPOINT, {
     method: "POST", redirect: "error", signal: AbortSignal.timeout(6500),

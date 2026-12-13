@@ -41,6 +41,17 @@ test("the popular genre feed can use availability across streaming providers", a
   assert.equal(result.nextOffset, undefined);
 });
 
+test("US HBO Max uses the active package and released-only browsing caps the year", async () => {
+  const currentYear = new Date().getFullYear();
+  await requestServiceCatalog({ provider: "hbm", type: "movie", sort: "newest", releasedOnly: true }, "en-US",
+    async (_url, options) => {
+      const { filter } = JSON.parse(options.body).variables;
+      assert.deepEqual(filter.packages, ["mxx"]);
+      assert.deepEqual(filter.releaseYear, { max: currentYear });
+      return Response.json({ data: { popularTitles: { pageInfo: { hasNextPage: false }, edges: [] } } });
+    });
+});
+
 test("invalid inputs stay local and upstream errors allow the add-on fallback", async () => {
   const valid = { provider: "nfx", type: "movie", sort: "popular" };
   await assert.rejects(requestServiceCatalog({ ...valid, offset: -1 }, "en-US", () => assert.fail("sent invalid input")),

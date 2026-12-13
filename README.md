@@ -15,7 +15,7 @@
 
 | Platform | Get Lantern | Requirements |
 | --- | --- | --- |
-| **Windows** | [Download Windows installer](https://github.com/shawnd1007/Lantern/releases/download/v0.6.3/Lantern-Player-0.6.3-windows-x64-setup.exe) · [Release notes](https://github.com/shawnd1007/Lantern/releases/tag/v0.6.3) | Windows x64 |
+| **Windows** | [Download Windows installer](https://github.com/shawnd1007/Lantern/releases/download/v0.6.4/Lantern-Player-0.6.4-windows-x64-setup.exe) · [Release notes](https://github.com/shawnd1007/Lantern/releases/tag/v0.6.4) | Windows x64 |
 | **macOS** | [Build from source](docs/building.md#macos-on-apple-silicon) | Apple Silicon. The tested package requires macOS 27.2 or later. |
 | **Android phone and tablet** | [Download signed APK](https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk) · [Release notes](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.2) | Android 8.0 or later and updated Android System WebView |
 | **Android TV and NVIDIA Shield** | [Download signed APK](https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk) · [TV setup](docs/getting-started.md#android-tv-and-nvidia-shield) | Android TV 8.0 or later and updated WebView |
@@ -43,7 +43,7 @@ Choose **Continue Watching**, **Watchlist**, or **Playback History** in Library.
 
 ## What Lantern does
 
-- Browse **Genres** or open a streaming-service catalog. Filter by movie or series, genre, and release decade. Cards show a release year and IMDb rating when available.
+- Open **Streaming Services** to choose a provider by logo, then browse movies or TV shows in Rows, Grid, or List. Filter by genre and release decade or combine your picks with **My Services**.
 - Search compatible installed catalogs from one field. Android, TV, and the current desktop source put exact titles first and tuck related titles behind **Show related results**.
 - Connect Stremio-compatible add-ons through guided setup or by pasting their manifest URLs. Lantern browses public catalogs before you connect playback sources.
 - Select **Watch** to try ranked direct and HLS sources in order. Use the on-device library for Watchlist, Continue Watching, and Playback History.

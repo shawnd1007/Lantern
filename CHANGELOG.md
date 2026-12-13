@@ -2,6 +2,11 @@
 
 User-visible changes by platform. See the [downloads table](README.md#downloads) for the current builds.
 
+## Desktop 0.6.4 · 2026-12-13
+
+- Browse by provider logo in **Streaming Services**, then choose Movies or TV Shows.
+- Browse New Releases or My Services and switch between Rows, Grid, and List while keeping the selected catalog filters.
+
 ## [Windows 0.6.3](https://github.com/shawnd1007/Lantern/releases/tag/v0.6.3) and [Android and TV 0.6.2](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.2) · 2026-12-11
 
 - Browse Continue Watching, Watchlist and Playback History in a wrapping poster grid. Tiles show titles, episode details and progress when available.
