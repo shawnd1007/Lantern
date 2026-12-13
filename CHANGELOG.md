@@ -2,6 +2,11 @@
 
 Record user-visible features and fixes here when pushing them to GitHub. When publishing a build, include the same highlights in its release notes.
 
+## Android and TV 0.6.3 · 2026-12-13
+
+- Fire TV and Android TV keep the remote focused on the selected source when the list redraws.
+- A manual source or quality selection on Android plays that stream. If it fails, Lantern lets you go back and pick another. Watch and Resume still try alternatives automatically.
+
 ## Android and TV 0.6.2 · 2026-12-11
 
 - Browse Continue Watching, Watchlist and Playback History in a wrapping poster grid. Tiles show titles, episode details and progress when available.

@@ -837,10 +837,8 @@ function closeTrailer(): void {
 
 // ---- Playback wiring ---------------------------------------------------------------------------
 
-/** Play a stream, trying the chosen source before the remaining ranked alternatives. `stream` is the user's chosen source; the rest of
- *  the ranked pool becomes the ordered fallback chain the player auto-advances through on a decode /
- *  silent-audio failure (D6), with browser-decodable audio preferred. */
-async function playStream(stream: Stream): Promise<void> {
+/** Play the requested stream. Automatic playback can try ranked alternatives if it fails. */
+async function playStream(stream: Stream, selection: "automatic" | "manual"): Promise<void> {
   const detail = state;
   const episode = detail?.openEpisode;
   const next = episode ? nextEpisode(episode) : null;
@@ -856,10 +854,11 @@ async function playStream(stream: Stream): Promise<void> {
     const playback = getSettings();
     const runtimeMinutes = Number(/^(\d+)\s*min/i.exec(nativeMeta?.runtime ?? "")?.[1] ?? 0);
     await playNative(stream, title, {
-      fallbacks: globalThis.lantern ? playbackFallbacks(rankedFiltered(), {
-        maxResolution: playback.preferredQuality,
-        keepAddonOrder: playback.useAddonOrder,
-      }) : undefined,
+      fallbacks: globalThis.lantern && (selection === "automatic" || globalThis.lantern.platform !== "android")
+        ? playbackFallbacks(rankedFiltered(), {
+          maxResolution: playback.preferredQuality,
+          keepAddonOrder: playback.useAddonOrder,
+        }) : undefined,
       media: {
         longForm: (detail?.type === "movie" || !!episode) && runtimeMinutes >= 5,
         live: detail?.type === "tv" || detail?.type === "channel",
@@ -970,7 +969,7 @@ async function playBest(): Promise<boolean> {
   if (!state) return true;
   // Honor the user's preferred-quality cap (Settings): the best stream at or under it, else the absolute best.
   const top = pickPreferred(rankedFiltered(), getSettings().preferredQuality);
-  if (top) await playStream(top);
+  if (top) await playStream(top, "automatic");
   return true;
 }
 
@@ -981,7 +980,7 @@ async function playVariant(node: HTMLElement): Promise<boolean> {
   if (!tier || Number.isNaN(index)) return true;
   const variants = variantOptions(rankedFiltered(), tier);
   const stream = variants[index]?.stream;
-  if (stream) await playStream(stream);
+  if (stream) await playStream(stream, "manual");
   return true;
 }
 
@@ -993,7 +992,7 @@ async function playStreamRow(node: HTMLElement): Promise<boolean> {
   const groups = rankedFiltered();
   const group = groups.find((g) => g.base === base);
   const stream = group?.streams[index];
-  if (stream) await playStream(stream);
+  if (stream) await playStream(stream, "manual");
   return true;
 }
 

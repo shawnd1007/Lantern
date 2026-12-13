@@ -184,7 +184,7 @@ function contextFocus(node: HTMLElement): FocusSeat | null {
   const group = rail?.id || rail?.closest<HTMLElement>(".rail-section")?.id || rail?.getAttribute("aria-label") || "";
   const href = node.getAttribute("href");
   const key = node.dataset.tvKey || node.id || (href && group ? `${group}|${href}` : href) || [node.dataset.action, node.dataset.id, node.dataset.page,
-    node.dataset.tier, node.dataset.base, node.dataset.streamIndex, node.dataset.streamingService].filter(Boolean).join("|");
+    node.dataset.tier, node.dataset.base, node.dataset.index, node.dataset.streamingService].filter(Boolean).join("|");
   return scope && key ? { scope, target: key } : null;
 }
 

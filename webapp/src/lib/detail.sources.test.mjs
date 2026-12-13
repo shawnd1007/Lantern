@@ -75,6 +75,37 @@ test("source pages keep add-on order, exact click identity and reset on filterin
   assert.match(host.innerHTML, /Sources 1–40 of 50/);
   closeDetail();
 });
+test("Android manual source and quality selections play only the requested stream", async t => {
+  documentClasses.add("lantern-android-tv");
+  globalThis.lantern = { platform: "android" };
+  t.after(() => {
+    documentClasses.clear();
+    delete globalThis.lantern;
+    closeDetail();
+  });
+  const f = fixture(movie, async () => {
+    const first = group("a", 3);
+    first.streams[0].name = "1080p WEB";
+    return [first, group("b", 2)];
+  });
+  const host = new Element();
+  await openDetail(host, [], "movie", "tt1");
+  await flush();
+  await action("toggle-sources");
+  await action("play-stream", { base: "b", index: "1" });
+  assert.equal(f.played[0].url, "https://media.invalid/b/1");
+  assert.equal(f.played[0].options.fallbacks, undefined);
+
+  await action("toggle-picker");
+  await action("picker-tier", { tier: "1080p" });
+  await action("play-variant", { tier: "1080p", index: "1" });
+  assert.equal(f.played[1].url, "https://media.invalid/a/1");
+  assert.equal(f.played[1].options.fallbacks, undefined);
+
+  await action("play-best");
+  assert.equal(f.played[2].url, "https://media.invalid/a/0");
+  assert.ok(f.played[2].options.fallbacks.some(stream => stream.url === "https://media.invalid/b/1"));
+});
 test("no-source refresh is recoverable and double clicks start only one request", async () => {
   const pending = deferred(); let calls = 0;
   fixture(movie, async () => ++calls === 1 ? [] : pending.promise);

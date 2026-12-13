@@ -272,7 +272,7 @@ export async function playNative(stream: Stream, title: string, options: NativeP
       }
       if (mine !== session) return;
       setStatus(host, sources.length === 1
-        ? "This source could not be played. Go back to refresh sources."
+        ? "This source could not be played. Go back to choose another source or refresh the list."
         : "None of the " + sources.length + " sources could be played. Go back to refresh sources.");
       windowsPlayer?.sync({ state: "failed" });
       await stopTorrent(true);
