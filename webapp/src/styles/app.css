@@ -2646,6 +2646,12 @@ html:has(.lantern-playback:not(.hidden)) { overflow: hidden; }
   border-color: var(--accent);
   background: color-mix(in srgb, var(--accent) 11%, var(--surface-2));
 }
+.streaming-directory-name {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: break-word;
+  overflow-wrap: anywhere;
+}
 .streaming-directory-logo {
   position: relative;
   display: grid;

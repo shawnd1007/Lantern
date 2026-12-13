@@ -33,7 +33,7 @@ export function renderStreamingServices(host: HTMLElement, addons: Addon[], type
             ${escapeHtml(name.slice(0, 1))}
             ${logo ? `<img src="https://images.justwatch.com/icon/${logo}/s100/img" alt="" loading="lazy" referrerpolicy="no-referrer">` : ""}
           </span>
-          <span>${escapeHtml(name)}</span>
+          <span class="streaming-directory-name">${escapeHtml(name)}</span>
         </a>`;
       }).join("")}
     </div>

@@ -2,6 +2,10 @@
 
 Record user-visible features and fixes here when pushing them to GitHub. When publishing a build, include the same highlights in its release notes.
 
+## Android and TV 0.6.5 · 2026-12-13
+
+- Fire TV and Android TV show Streaming Services in a grid with each provider name wrapped beneath its logo, including at larger app text sizes.
+
 ## Android and TV 0.6.4 · 2026-12-13
 
 - Browse by provider logo in **Streaming Services**, then choose Movies or TV Shows.
