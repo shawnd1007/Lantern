@@ -1,0 +1,129 @@
+/* The native remote is first responder. WebKit may keep an active element
+   without painting :focus. A white ring distinguishes it from the orange page. */
+.lantern-android-tv body [data-lantern-focus] {
+  outline: max(4px, .24vw) solid white !important;
+  outline-offset: 2px !important;
+  box-shadow: 0 0 0 2px #17130f, 0 0 0 8px #17130faa;
+}
+
+.lantern-android-tv .tab[data-lantern-focus]:not(.active) {
+  color: white;
+  background: var(--surface-3);
+}
+
+/* Limit only the always-visible header so all eight tabs fit at 140% text. */
+.lantern-android-tv .brand { font-size: min(1.85rem, 2.85vw); }
+.lantern-android-tv .tabbar {
+  gap: min(.25rem, .42vw);
+  padding: min(.35rem, .6vw);
+}
+.lantern-android-tv .tab {
+  font-size: min(.85rem, 1.5vw);
+  padding-inline: min(.62rem, 1vw);
+}
+
+.lantern-android-tv #main:empty::before {
+  content: "Loading catalogs…";
+  display: block;
+  padding-top: 1rem;
+  color: var(--muted);
+}
+
+/* Discover starts behind the fixed header. Home has shortcuts and an
+   optional "Show hidden rows" toolbar before the full-bleed artwork. */
+.lantern-android-tv .featured:not([hidden]) {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  height: auto;
+  min-height: 50vh;
+  padding-top: calc(var(--tv-nav-height) + .75rem);
+}
+
+.lantern-android-tv .board > .home-browse { padding-top: .45rem; }
+.lantern-android-tv .board > .board-tools:has(> .board-unhide[hidden]) { display: none; }
+.lantern-android-tv .board > .home-browse ~ .featured:not([hidden]) {
+  margin-top: 0;
+  margin-bottom: 0;
+  padding-top: .75rem;
+  min-height: 45vh;
+}
+
+.lantern-android-tv .featured-content {
+  position: relative;
+  max-width: max(760px, 50vw);
+  gap: .45rem;
+  padding-bottom: 1rem;
+}
+.lantern-android-tv .featured-logo { max-height: 12vh; }
+.lantern-android-tv .featured-synopsis { -webkit-line-clamp: 2; }
+.lantern-android-tv .featured-scrim {
+  background: linear-gradient(90deg, #15120ede, #15120e80 40%, transparent 75%),
+              linear-gradient(transparent 25%, #15120e80 70%, var(--bg));
+}
+
+/* Keep the web form active for submission without showing two dialogs. */
+.lantern-android-tv [data-tv-catalog-picker][data-native-editing] { opacity: 0; }
+
+.lantern-android-tv .catalog-view-switch :is(button,a) {
+  min-height: 2.35rem;
+  padding-inline: .85rem;
+  font-size: .95rem;
+}
+.lantern-android-tv .catalog-switch {
+  padding: 8px;
+  margin-inline: -8px;
+}
+
+.lantern-android-tv .guided-input input {
+  font-size: 0.9rem;
+}
+
+.lantern-android-tv .streaming-directory-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 9.5rem), 1fr));
+  gap: 0.85rem;
+}
+
+.lantern-android-tv .streaming-directory-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto;
+  align-content: start;
+  justify-items: center;
+  gap: .56rem;
+  padding: .78rem .5rem .71rem;
+  border-radius: .68rem;
+  background: linear-gradient(160deg, var(--surface-2), var(--surface));
+}
+
+.lantern-android-tv .streaming-directory-card > span:last-child {
+  width: 100%;
+  font-size: .91rem;
+  font-weight: 600;
+  line-height: 1.24;
+  letter-spacing: -.01em;
+  text-align: center;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.lantern-android-tv .streaming-directory-logo {
+  width: min(3.1rem, 100%);
+  border-radius: .6rem;
+  box-shadow: 0 .1rem .3rem #0004;
+}
+
+.lantern-android-tv .streaming-directory-logo:not(:has(img)) {
+  background: linear-gradient(145deg, #55351d, #281e16);
+  color: #ffd491;
+  font-size: 1.25rem;
+  letter-spacing: -.035em;
+}
+
+.lantern-android-tv .streaming-directory-logo img { object-fit: contain; }
+
+.lantern-android-tv .streaming-directory-card[data-lantern-focus] {
+  background: var(--surface-3);
+  color: white;
+}
