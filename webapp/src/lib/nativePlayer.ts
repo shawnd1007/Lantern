@@ -33,6 +33,7 @@ export interface NativePlayOptions {
   onClose?: () => void;
   subtitles?: Promise<SubtitleTrack[]>;
   fallbacks?: Stream[];
+  onSourceStarted?: (stream: Stream, changedManually: boolean) => void;
   media?: { longForm: boolean; live: boolean };
 }
 
@@ -204,7 +205,7 @@ export async function playNative(stream: Stream, title: string, options: NativeP
   let polling = false;
   let playing = false;
 
-  async function advance(): Promise<void> {
+  async function advance(manual = false): Promise<void> {
     if (mine !== session || advancing) return;
     advancing = true;
     playing = false;
@@ -226,6 +227,7 @@ export async function playNative(stream: Stream, title: string, options: NativeP
         if (mine !== session) return;
         if (!started) continue;
         playing = true;
+        if (attempt === 0 || manual) options.onSourceStarted?.(sources[attempt], manual);
         setStatus(host, "");
         windowsPlayer?.showSource(attempt + 1, sources.length, false);
         if (desktop && options.subtitles) {
@@ -287,7 +289,7 @@ export async function playNative(stream: Stream, title: string, options: NativeP
     }
   }
 
-  wireControls(host, mine, skip, () => { if (playing && index + 1 < sources.length) void advance(); });
+  wireControls(host, mine, skip, () => { if (playing && index + 1 < sources.length) void advance(true); });
   unlistenSleep = globalThis.lantern?.onSleepElapsed(() => {
     if (mine === session) void closeNative();
   }) ?? null;

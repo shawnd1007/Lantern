@@ -48,8 +48,10 @@ values.set(
 values.set("vortx.web.activeProfile.v1", "owner");
 
 const { setActiveProfile } = await import("./profiles.ts");
+const { describeSource, parseSourcePreference } = await import("./sourcePreference.ts");
 const {
   captureLocalPlayback,
+  capturePlaybackSource,
   clearProgress,
   continueWatching,
   exportBackup,
@@ -59,6 +61,8 @@ const {
   localPlaybackIdentity,
   localWatchedIds,
   recordProgress,
+  registerCwSyncPusher,
+  savedPlaybackSource,
 } = await import("./store.ts");
 
 const entry = (patch = {}) => ({
@@ -75,10 +79,78 @@ const entry = (patch = {}) => ({
 
 const clearCW = () => {
   for (const key of [...values.keys()]) {
-    if (key.startsWith("vortx.web.cw.")) values.delete(key);
+    if (key.startsWith("vortx.web.cw.") || key.startsWith("lantern.playback-source.")) values.delete(key);
   }
   values.set("vortx.web.activeProfile.v1", "owner");
 };
+
+function sourcePreference(edition) {
+  const stream = { url: `https://streams.invalid/episode-01-${edition.toLowerCase()}.mkv`, name: `1080p ${edition}` };
+  const groups = [{ base: "https://addon.invalid/manifest.json", addon: "Example", streams: [stream] }];
+  const preference = parseSourcePreference(describeSource(groups, stream));
+  assert.ok(preference);
+  return preference;
+}
+
+test("opening a saved episode uses its source and a new episode uses the latest series preference", () => {
+  clearCW();
+  const type = "series";
+  const title = "tt0903747";
+  const first = `${title}:1:1`;
+  const second = `${title}:1:2`;
+  const third = `${title}:1:3`;
+  const subbed = sourcePreference("Subbed");
+  const dubbed = sourcePreference("Dubbed");
+  assert.equal(savedPlaybackSource(type, title, first), undefined);
+
+  capturePlaybackSource(type, title, first)(subbed);
+  assert.deepEqual(savedPlaybackSource(type, title, first), { preference: subbed, sameVideo: true });
+  assert.deepEqual(savedPlaybackSource(type, title, second), { preference: subbed, sameVideo: false });
+
+  const episode = entry({ id: title, resumeId: first });
+  recordProgress(episode, 50, 100);
+  assert.equal(continueWatching()[0].resumeId, first);
+  recordProgress(episode, 95, 100);
+  assert.deepEqual(continueWatching(), []);
+  assert.deepEqual(savedPlaybackSource(type, title, first), { preference: subbed, sameVideo: true });
+  assert.deepEqual(savedPlaybackSource(type, title, second), { preference: subbed, sameVideo: false });
+
+  capturePlaybackSource(type, title, second)(dubbed);
+  assert.deepEqual(savedPlaybackSource(type, title, first), { preference: subbed, sameVideo: true });
+  assert.deepEqual(savedPlaybackSource(type, title, second), { preference: dubbed, sameVideo: true });
+  assert.deepEqual(savedPlaybackSource(type, title, third), { preference: dubbed, sameVideo: false });
+});
+
+test("source choices are scoped to their profile and callbacks respect playback admission", () => {
+  clearCW();
+  const type = "series";
+  const title = "tt0903747";
+  const video = `${title}:1:1`;
+  const subbed = sourcePreference("Subbed");
+  const dubbed = sourcePreference("Dubbed");
+  const ownerPlayback = capturePlaybackSource(type, title, video);
+  ownerPlayback(subbed);
+
+  setActiveProfile("overlay");
+  ownerPlayback(dubbed);
+  assert.equal(savedPlaybackSource(type, title, video), undefined, "a late owner callback cannot write to the overlay");
+  capturePlaybackSource(type, title, video)(dubbed);
+  assert.deepEqual(savedPlaybackSource(type, title, video), { preference: dubbed, sameVideo: true });
+
+  setActiveProfile("owner");
+  assert.deepEqual(savedPlaybackSource(type, title, video), { preference: subbed, sameVideo: true });
+
+  let admitted = true;
+  registerCwSyncPusher(null, () => () => admitted);
+  try {
+    const pendingPlayback = capturePlaybackSource(type, title, video);
+    admitted = false;
+    pendingPlayback(dubbed);
+    assert.deepEqual(savedPlaybackSource(type, title, video), { preference: subbed, sameVideo: true });
+  } finally {
+    registerCwSyncPusher(null);
+  }
+});
 
 test("web Continue Watching rejects zero duration and tombstones the exact finish boundary", () => {
   clearCW();

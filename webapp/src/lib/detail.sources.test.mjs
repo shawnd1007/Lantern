@@ -15,7 +15,18 @@ const mocks = {
     export const close=()=>globalThis.detailFixture.closePlayer?.();
     export const isPlayerOpen=()=>globalThis.detailFixture.playerOpen?.() ?? false;`,
   "../lib/desktop": `export const isDesktop=()=>false; export const nativePlaybackOwned=()=>false;`,
-  "../lib/store": `export const cwPosition=()=>0; export const cwProgress=()=>0; export const cwResumeId=()=>null;
+  "../lib/store": `export const cwPosition=(id)=>globalThis.detailFixture.positions?.get(id) ?? 0;
+    export const cwProgress=()=>0; export const cwResumeId=()=>null;
+    export const capturePlaybackSource=(type,title,video)=>(preference,seriesChoice)=>{
+      const sources=globalThis.detailFixture.sources;
+      sources.set(video, preference);
+      if(seriesChoice) sources.set(title, preference);
+    };
+    export const savedPlaybackSource=(type,title,video)=>{
+      const sources=globalThis.detailFixture.sources;
+      if(sources.has(video)) return {preference:sources.get(video),sameVideo:true};
+      if(sources.has(title)) return {preference:sources.get(title),sameVideo:false};
+    };
     export const inLibrary=()=>false; export const toggleLibrary=()=>{};
     export const localPlaybackIdentity=(type,id)=>type+":"+id;
     export const localWatchedIds=()=>globalThis.detailFixture.watched??new Set();
@@ -27,7 +38,8 @@ const mocks = {
   "./board": `export const posterCard=()=>""; export const watchedBadge=()=>"Watched";`,
 };
 const nativeMocks = {
-  "./store": `export const cwPosition=()=>0; export const captureLocalPlayback=()=>()=>{};
+  "./store": `export const cwPosition=(id)=>globalThis.detailFixture.positions?.get(id) ?? 0;
+    export const captureLocalPlayback=()=>()=>{};
     export const captureProgressAdmission=()=>null; export const recordProgress=()=>{};`,
   "./settings": `export const getSettings=()=>({skipStep:10,subtitleScale:1});`,
   "./windowsPlayback": `export class WindowsPlayback {
@@ -71,7 +83,7 @@ const movie = id => ({ id, type: "movie", name: id });
 const series = { id: "tt123", type: "series", name: "Series", videos: [1, 2, 3].map(episode =>
   ({ id: `tt123:1:${episode}`, season: 1, episode, title: `Episode ${episode}` })) };
 function fixture(meta = movie, streams = async () => []) {
-  globalThis.detailFixture = { meta: async id => meta(id), streams, played: [] };
+  globalThis.detailFixture = { meta: async id => meta(id), streams, played: [], sources: new Map(), positions: new Map() };
   return globalThis.detailFixture;
 }
 function deferred() { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; }
@@ -140,7 +152,7 @@ test("closing an episode prevents late sources from appearing on the series over
   closeDetail();
 });
 
-async function windowsSeries(t, streams = async id => [group(id)]) {
+async function windowsSeries(t, streams = async id => [group(id)], { platform, choose } = {}) {
   t.mock.timers.enable({ apis: ["setInterval"] });
   const show = { ...series, videos: [...series.videos, { id: "tt123:2:1", season: 2, episode: 1 }] };
   const f = fixture(() => show, streams);
@@ -155,6 +167,7 @@ async function windowsSeries(t, streams = async id => [group(id)]) {
   let elapsed, progress;
   const sleep = new SleepTimer(() => elapsed?.(), { now: () => 10000, schedule: () => 1, clear() {} });
   globalThis.lantern = {
+    platform,
     async stop(keepPlaybackSettings) {
       if (!keepPlaybackSettings) sleep.cancel();
       state = { state: "idle" };
@@ -174,11 +187,13 @@ async function windowsSeries(t, streams = async id => [group(id)]) {
     delete globalThis.lantern;
     closeDetail();
   });
-  await openDetail(new Element(), [], "series", show.id);
-  await action("open-episode", { videoId: "tt123:1:2" });
-  await action("play-best");
+  const host = new Element();
+  const open = () => openDetail(host, [], "series", show.id, "tt123:1:2");
+  await open(); await flush();
+  if (choose) await action("play-stream", { base: "anime", index: "1" });
+  else await action("play-best");
   return {
-    ...f, sleep,
+    ...f, sleep, host, open,
     async endEpisode() {
       progress?.({ positionMs: 24000, durationMs: 24000 });
       state = { state: "idle", reason: "eof" };
@@ -190,7 +205,7 @@ async function windowsSeries(t, streams = async id => [group(id)]) {
 }
 
 test("Windows autoplay keeps the original sleep deadline across episodes and seasons", async t => {
-  const f = await windowsSeries(t);
+  const f = await windowsSeries(t, undefined, { platform: "windows" });
   const armed = f.sleep.set({ option: 15, action: "sleep-displays" });
   await f.endEpisode();
   assert.equal(f.played[1]?.title, "Series · S1E3");
@@ -198,6 +213,52 @@ test("Windows autoplay keeps the original sleep deadline across episodes and sea
   await f.endEpisode();
   assert.equal(f.played[2]?.title, "Series · S2E1");
   assert.deepEqual(f.sleep.status(), armed);
+});
+
+function animeGroup(id, { skipDub = false, ticket = "first" } = {}) {
+  const streams = ["Sub", "Dub"].filter((edition) => !skipDub || edition !== "Dub").map((edition) => ({
+    name: `1080p ${edition}`,
+    url: `https://media.invalid/${id}/${edition}.mkv?token=${ticket}`,
+    behaviorHints: { filename: `Series - ${id.split(":").at(-1)} [${edition}].mkv`, bingeGroup: `Series-${edition}-1080p` },
+  }));
+  return { transportUrl: "anime", addonName: "Anime", streams };
+}
+
+test("Windows resumes the selected dub with a fresh link and carries it into autoplay", async t => {
+  let ticket = "first";
+  const f = await windowsSeries(t, async id => [animeGroup(id, { ticket })], { platform: "windows", choose: true });
+  assert.match(f.played[0].url, /Dub\.mkv/);
+  await closeNative();
+  ticket = "refreshed";
+  f.positions.set("tt123:1:2", 18);
+  await f.open(); await flush();
+  assert.match(f.host.innerHTML, /Saved source/);
+  assert.match(f.host.innerHTML, /Choose source/);
+  await action("choose-source");
+  assert.match(f.host.innerHTML, /class="badge">Saved</);
+  await action("play-best");
+  assert.match(f.played[1].url, /Dub\.mkv\?token=refreshed/);
+  assert.equal(f.played[1].start, 18);
+  await f.endEpisode();
+  assert.match(f.played[2].url, /tt123:1:3\/Dub\.mkv/);
+});
+
+test("Windows offers source selection if the saved edition is gone and keeps the episode position", async t => {
+  let skipDub = false;
+  const f = await windowsSeries(t, async id => [animeGroup(id, { skipDub })], { platform: "windows", choose: true });
+  await closeNative();
+  skipDub = true;
+  f.positions.set("tt123:1:2", 27);
+  await f.open(); await flush();
+  await action("play-best");
+  assert.equal(f.played.length, 1);
+  assert.match(f.host.innerHTML, /Saved source unavailable/);
+  assert.match(f.host.innerHTML, /data-action="play-stream"/);
+  await action("play-stream", { base: "anime", index: "0" });
+  assert.match(f.played[1].url, /Sub\.mkv/);
+  assert.equal(f.played[1].start, 27);
+  await f.endEpisode();
+  assert.match(f.played[2].url, /tt123:1:3\/Sub\.mkv/);
 });
 
 test("end-of-video sleep wins over Windows episode autoplay", async t => {

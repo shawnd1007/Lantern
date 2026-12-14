@@ -215,6 +215,7 @@ export function continueWatchingRail(): string {
             "cw",
             "Remove from Continue Watching",
             item.duration > 0 ? item.position / item.duration : undefined,
+            globalThis.lantern?.platform === "windows" && item.resumeId !== item.id ? item.resumeId : undefined,
           ),
         )
         .join("")}</div>
@@ -394,10 +395,10 @@ export function exactTitlePosterCard(item: MetaItem): string {
   return renderPosterCard(item, undefined, true, label);
 }
 
-function renderPosterCard(item: MetaItem, progress: number | undefined, showMetadata: boolean, mediaLabel?: string): string {
+function renderPosterCard(item: MetaItem, progress: number | undefined, showMetadata: boolean, mediaLabel?: string, videoId?: string): string {
   const name = escapeHtml(item.name ?? "");
   const art = httpUrl(item.poster);
-  const href = hashFor({ name: "detail", type: item.type, id: item.id });
+  const href = hashFor({ name: "detail", type: item.type, id: item.id, videoId });
   const inner = art
     ? `<img class="poster-art" loading="lazy" referrerpolicy="no-referrer" src="${escapeHtml(art)}" alt="${name}" />`
     : `<div class="poster-art poster-art-empty" aria-hidden="true">${name.slice(0, 1)}</div>`;
@@ -418,8 +419,8 @@ function renderPosterCard(item: MetaItem, progress: number | undefined, showMeta
 
 /** A poster card wrapped with a remove (×) control, for the Continue Watching + Library rails. The button
  *  is a SIBLING of the card anchor (not nested) so clicking it removes rather than navigating. */
-export function removableCard(item: MetaItem, kind: "cw" | "lib" | "watchlist", label: string, progress?: number): string {
-  return `<div class="card-wrap">${posterCard(item, progress)}<button class="card-remove" type="button" data-action="remove-saved" data-id="${escapeHtml(item.id)}" data-type="${escapeHtml(item.type ?? "")}" data-kind="${kind}" aria-label="${escapeHtml(label)}">×</button></div>`;
+export function removableCard(item: MetaItem, kind: "cw" | "lib" | "watchlist", label: string, progress?: number, videoId?: string): string {
+  return `<div class="card-wrap">${renderPosterCard(item, progress, false, undefined, videoId)}<button class="card-remove" type="button" data-action="remove-saved" data-id="${escapeHtml(item.id)}" data-type="${escapeHtml(item.type ?? "")}" data-kind="${kind}" aria-label="${escapeHtml(label)}">×</button></div>`;
 }
 
 const RAIL_TYPE_LABEL: Record<string, string> = { movie: "Movies", series: "Series", channel: "Channels", tv: "TV" };
