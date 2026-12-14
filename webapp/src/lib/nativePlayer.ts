@@ -35,6 +35,7 @@ export interface NativePlayOptions {
   subtitles?: (source: Stream) => Promise<SubtitleTrack[]>;
   fallbacks?: Stream[];
   media?: { longForm: boolean; live: boolean };
+  onSourcePlayback?: (source: Stream) => void;
 }
 
 const SEEK_STEP_SECONDS = 10;
@@ -229,6 +230,7 @@ export async function playNative(stream: Stream, title: string, options: NativeP
   let resume = item ? cwPosition(item.resumeId ?? item.id) : 0;
   let last: NativeProgress | null = null;
   let index = -1;
+  let rememberedSourceIndex = -1;
   let advancing = false;
   let polling = false;
   let playing = false;
@@ -352,6 +354,10 @@ export async function playNative(stream: Stream, title: string, options: NativeP
     last = progress;
     if (!options.media?.live) resume = progress.positionMs / 1000;
     rememberPlayback(progress);
+    if (progress.positionMs > 0 && index !== rememberedSourceIndex && admitted()) {
+      rememberedSourceIndex = index;
+      options.onSourcePlayback?.(sources[index]);
+    }
     if (item) recordProgress(item, progress.positionMs / 1000, progress.durationMs / 1000, admitted);
   });
   if (mine !== session) {

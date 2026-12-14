@@ -2,6 +2,7 @@ import type { Addon, MetaItem } from "./types";
 import { CINEMETA_URL, loadAddon, normalizeAddonUrl } from "./addon";
 import { activeScope, activeProfileId } from "./profiles";
 import { nativeAddonIdentity, type NativeSyncProjection } from "./nativeSyncProjection";
+import { parseSourcePreference, type SourcePreference } from "./sourcePreference";
 import {
   canonicalPlaybackIdentity,
   continueWatchingIdentityKeys,
@@ -372,6 +373,7 @@ export function clearHiddenRails(): void {
 const CW_KEY = "vortx.web.cw.v1";
 const CW_TOMBSTONE_KEY = "vortx.web.cw.removed.v1";
 const HISTORY_KEY = "lantern.playback-history.v1";
+const SOURCE_PREFERENCE_KEY = "lantern.playback-source.v1";
 
 export interface CWEntry extends MetaItem {
   /** The actual PLAYED id the position belongs to: the episode id for a series, the title id for a movie.
@@ -418,6 +420,66 @@ function readLocalHistory(key: string): LocalPlaybackEntry[] {
 
 export function localPlaybackIdentity(type: string, videoId: string): string {
   return `${type}:${canonicalPlaybackIdentity(videoId, type) ?? videoId}`;
+}
+
+interface SavedPlaybackSource {
+  video: string;
+  preference: SourcePreference;
+}
+
+interface PlaybackSources {
+  videos: SavedPlaybackSource[];
+  series?: SourcePreference;
+}
+
+function playbackSourceKey(type: string, titleId: string): string {
+  return `${scopedKey(SOURCE_PREFERENCE_KEY)}:${encodeURIComponent(localPlaybackIdentity(type, titleId))}`;
+}
+
+function readPlaybackSources(key: string): PlaybackSources {
+  try {
+    const record = JSON.parse(localStorage.getItem(key) ?? "{}");
+    if (!record || typeof record !== "object") return { videos: [] };
+    const rows: unknown[] = Array.isArray(record.videos) ? record.videos : [];
+    const videos = rows.flatMap((row): SavedPlaybackSource[] => {
+      if (!row || typeof row !== "object" || !("video" in row) || typeof row.video !== "string") return [];
+      const preference = parseSourcePreference("preference" in row ? row.preference : undefined);
+      return preference ? [{ video: row.video, preference }] : [];
+    });
+    return { videos, series: parseSourcePreference(record.series) };
+  } catch {
+    return { videos: [] };
+  }
+}
+
+/** Keep source choices local to the active profile and independent of synced progress or completion. */
+export function savedPlaybackSource(type: string, titleId: string, videoId: string): { preference: SourcePreference; sameVideo: boolean } | undefined {
+  if (!canReadLocalHistory()) return;
+  const video = localPlaybackIdentity(type, videoId);
+  const source = readPlaybackSources(playbackSourceKey(type, titleId));
+  const selected = source.videos.find((row) => row.video === video);
+  if (selected) return { preference: selected.preference, sameVideo: true };
+  if (video !== localPlaybackIdentity(type, titleId) && source.series) {
+    return { preference: source.series, sameVideo: false };
+  }
+}
+
+export function capturePlaybackSource(type: string, titleId: string, videoId: string): (preference: SourcePreference, seriesChoice?: boolean) => void {
+  const key = playbackSourceKey(type, titleId);
+  const video = localPlaybackIdentity(type, videoId);
+  const episode = video !== localPlaybackIdentity(type, titleId);
+  const admitted = captureProgressAdmission();
+  return (preference, seriesChoice = true) => {
+    if (!canReadLocalHistory() || playbackSourceKey(type, titleId) !== key || !admitted()) return;
+    const source = readPlaybackSources(key);
+    const next: PlaybackSources = {
+      videos: [{ video, preference }, ...source.videos.filter((row) => row.video !== video)],
+      series: episode && seriesChoice ? preference : source.series,
+    };
+    try {
+      localStorage.setItem(key, JSON.stringify(next));
+    } catch { /* storage disabled or full */ }
+  };
 }
 
 export function localPlaybackHistory(): LocalPlaybackEntry[] {

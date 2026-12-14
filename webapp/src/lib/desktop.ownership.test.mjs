@@ -83,6 +83,9 @@ function httpSourcePlayer(played) {
     nativePlaybackActive: desktop.nativePlaybackActive,
     releaseNative,
     rankedFiltered: () => [],
+    sourceForPlayback: () => ({}),
+    describeSource: () => undefined,
+    getSettings: () => ({}),
     playbackFallbacks: () => [],
     play: (...args) => { played.push(args); return Promise.resolve(); },
     currentPlayToken: () => 0,
@@ -131,7 +134,7 @@ test("an actual HTTP source switch revokes native preparation without awaiting t
   const native = request();
   await waitFor(() => creates.length === 1);
   const played = [];
-  const switching = httpSourcePlayer(played)({ url: "https://media.invalid/new.mp4" });
+  const switching = httpSourcePlayer(played)({ url: "https://media.invalid/new.mp4" }, "automatic");
   assert.equal(played.length, 1, "in-page play stays in the synchronous user-activation path");
   assert.equal(desktop.nativePlaybackOwned(), false);
   assert.equal(desktop.nativePlaybackActive(), false);

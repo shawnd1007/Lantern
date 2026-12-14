@@ -13,10 +13,21 @@ const mocks = {
     export const currentPlayToken=()=>1; export const setSkipSegments=()=>{};
     export const close=()=>{}; export const isPlayerOpen=()=>false;`,
   "../lib/desktop": `export const isDesktop=()=>false; export const nativePlaybackOwned=()=>false;`,
-  "../lib/nativePlayer": `export const playNative=async(stream,title,options)=>{globalThis.detailFixture.played.push({url:stream.url,title,options});};
+  "../lib/nativePlayer": `export const playNative=async(stream,title,options)=>{globalThis.detailFixture.played.push({url:stream.url,stream,title,options});};
     export const releaseNative=()=>{};`,
-  "../lib/store": `export const cwPosition=()=>0; export const cwProgress=()=>0;
+  "../lib/store": `export const cwPosition=()=>globalThis.detailFixture.position??0; export const cwProgress=()=>0;
     export const cwResumeId=()=>globalThis.detailFixture.resumeId??null;
+    export const savedPlaybackSource=(type,title,video)=>{
+      const fixture=globalThis.detailFixture;
+      const exact=fixture.sourcesByVideo.get(video);
+      return exact ? {preference:exact,sameVideo:true} : fixture.seriesChoice && video!==title
+        ? {preference:fixture.seriesChoice,sameVideo:false} : undefined;
+    };
+    export const capturePlaybackSource=(type,title,video)=>(preference,seriesChoice)=>{
+      const fixture=globalThis.detailFixture;
+      fixture.sourcesByVideo.set(video,preference);
+      if (seriesChoice) fixture.seriesChoice=preference;
+    };
     export const inLibrary=()=>false; export const toggleLibrary=()=>{};
     export const localPlaybackIdentity=(type,id)=>type+":"+id;
     export const localWatchedIds=()=>globalThis.detailFixture.watched??new Set();
@@ -56,7 +67,7 @@ const movie = id => ({ id, type: "movie", name: id });
 const series = { id: "tt123", type: "series", name: "Series", videos: [1, 2, 3].map(episode =>
   ({ id: `tt123:1:${episode}`, season: 1, episode, title: `Episode ${episode}` })) };
 function fixture(meta = movie, streams = async () => []) {
-  globalThis.detailFixture = { meta: async id => meta(id), streams, played: [] };
+  globalThis.detailFixture = { meta: async id => meta(id), streams, played: [], sourcesByVideo: new Map() };
   return globalThis.detailFixture;
 }
 function deferred() { let resolve; const promise = new Promise(done => { resolve = done; }); return { promise, resolve }; }
@@ -105,6 +116,75 @@ test("Android manual source and quality selections play only the requested strea
   await action("play-best");
   assert.equal(f.played[2].url, "https://media.invalid/a/0");
   assert.ok(f.played[2].options.fallbacks.some(stream => stream.url === "https://media.invalid/b/1"));
+});
+
+test("Android reopens a manually chosen dub after source links rotate, and keeps it for the next episode", async t => {
+  globalThis.lantern = { platform: "android" };
+  t.after(() => { delete globalThis.lantern; closeDetail(); });
+  let signature = "before";
+  let hasThirdEpisodeDub = false;
+  const addOn = "https://addon.invalid/manifest.json";
+  const f = fixture(() => series, async id => {
+    const sub = { url: `https://media.invalid/anime/${id}/sub.mkv?sig=${signature}`, name: "4K Subbed" };
+    const dub = { url: `https://media.invalid/anime/${id}/dub.mkv?sig=${signature}`, name: "1080p English Dub",
+      behaviorHints: { bingeGroup: "dub-release" } };
+    return [{ transportUrl: addOn, addonName: "Anime add-on", streams: id.endsWith(":3") && !hasThirdEpisodeDub ? [sub] : [sub, dub] }];
+  });
+  const [first, second, third] = series.videos;
+  const host = new Element();
+  await openDetail(host, [], "series", series.id, first.id);
+  await flush();
+  await action("toggle-sources");
+  await action("play-stream", { base: addOn, index: "1" });
+  const chosen = f.played[0];
+  assert.match(chosen.url, /dub\.mkv\?sig=before$/);
+  assert.equal(f.sourcesByVideo.size, 0, "opening a source alone does not save a failed attempt");
+  chosen.options.onSourcePlayback(chosen.stream);
+
+  f.position = 120;
+  signature = "updated";
+  await openDetail(host, [], "series", series.id, first.id);
+  await flush();
+  assert.match(host.innerHTML, /Resume.+2:00/);
+  assert.match(host.innerHTML, /Saved source.+Anime add-on.+Dubbed/);
+  await action("play-best");
+  const resumed = f.played[1];
+  assert.equal(resumed.options.item.resumeId, first.id);
+  assert.match(resumed.url, /dub\.mkv\?sig=updated$/);
+  assert.ok(resumed.options.fallbacks.every(({ name }) => name.includes("English Dub")));
+  resumed.options.onNextEpisode(); await flush();
+  const advanced = f.played[2];
+  assert.equal(advanced.options.item.resumeId, second.id);
+  assert.match(advanced.url, /dub\.mkv/);
+  advanced.options.onSourcePlayback(advanced.stream);
+  advanced.options.onNextEpisode(); await flush();
+  assert.equal(f.played.length, 3, "a subbed release cannot silently replace the chosen dub");
+  assert.match(host.innerHTML, /Your saved source is unavailable/);
+  assert.match(host.innerHTML, /data-action="play-stream"/);
+
+  await action("play-stream", { base: addOn, index: "0" });
+  const switched = f.played[3];
+  assert.equal(switched.options.item.resumeId, third.id);
+  assert.match(switched.url, /sub\.mkv/);
+  switched.options.onSourcePlayback(switched.stream);
+  hasThirdEpisodeDub = true;
+  await openDetail(host, [], "series", series.id, third.id); await flush();
+  await action("play-best");
+  assert.match(f.played[4].url, /sub\.mkv/);
+});
+
+test("Android remembers ordinary automatic playback without requiring a choice for the next episode", async t => {
+  globalThis.lantern = { platform: "android" };
+  t.after(() => { delete globalThis.lantern; closeDetail(); });
+  const f = fixture(() => series, async id => [group(id)]);
+  const host = new Element();
+  await openDetail(host, [], "series", series.id, series.videos[0].id); await flush();
+  await action("play-best");
+  const first = f.played[0];
+  first.options.onSourcePlayback(first.stream);
+  assert.ok(f.sourcesByVideo.has(series.videos[0].id));
+  first.options.onNextEpisode(); await flush();
+  assert.equal(f.played[1].options.item.resumeId, series.videos[1].id);
 });
 test("no-source refresh is recoverable and double clicks start only one request", async () => {
   const pending = deferred(); let calls = 0;

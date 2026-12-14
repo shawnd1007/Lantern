@@ -25,7 +25,8 @@ import { isDesktop, nativePlaybackOwned } from "../lib/desktop";
 import { playNative, releaseNative } from "../lib/nativePlayer";
 import { externalPlaybackMessage, openInExternalPlayer } from "../lib/androidExternal";
 import { cwPosition, cwProgress, cwResumeId, inLibrary, toggleLibrary, hasNativeAccountProjection, localPlaybackIdentity, localWatchedIds,
-  canEditAccountWatchlist, inAccountWatchlist, setAccountWatchlist } from "../lib/store";
+  canEditAccountWatchlist, inAccountWatchlist, setAccountWatchlist, savedPlaybackSource, capturePlaybackSource } from "../lib/store";
+import { describeSource, findPreferredSource, sameSourceEdition, sourcePreferenceLabel } from "../lib/sourcePreference";
 import { getSettings } from "../lib/settings";
 import { fetchRatings, ratingsText, type Ratings } from "../lib/mdblist";
 import { resolveBackendTrailer, userTrailerLang } from "../lib/trailer";
@@ -107,7 +108,8 @@ export async function openDetail(host: HTMLElement, installed: Addon[], type: st
   if (!isSeries(type, meta)) {
     void loadStreams(type, id);
   } else if (videoId) {
-    const video = meta.videos?.find((entry) => entry.id === videoId);
+    const resumeKey = localPlaybackIdentity(type, videoId);
+    const video = meta.videos?.find((entry) => localPlaybackIdentity(type, entry.id) === resumeKey);
     if (video) {
       state.openEpisode = video;
       state.selectedSeason = video.season ?? 0;
@@ -241,9 +243,12 @@ export async function handleDetailClick(target: EventTarget | null): Promise<boo
       closeTrailer();
       return true;
     case "toggle-sources":
-      state.showAllSources = !state.showAllSources;
+      if (!state.showAllSources) return showSourcePicker();
+      state.showAllSources = false;
       render();
       return true;
+    case "choose-source":
+      return showSourcePicker();
     case "toggle-picker":
       state.pickerOpen = !state.pickerOpen;
       state.pickerTier = null;
@@ -301,6 +306,7 @@ function render(): void {
 function renderMovie(host: HTMLElement, meta: MetaItem): void {
   if (!state) return;
   const groups = rankedFiltered();
+  const source = sourceForPlayback(groups);
   const bg = httpUrl(meta.background) || httpUrl(meta.poster);
   const logo = httpUrl(meta.logo);
   const extra = `${hasTrailer(meta) ? trailerButton() : ""}${libraryButton(meta)}${shareButton()}`;
@@ -308,11 +314,11 @@ function renderMovie(host: HTMLElement, meta: MetaItem): void {
     bg,
     "",
     `${titleBlock(meta, logo)}
-     ${heroActions(groups, extra)}
+     ${heroActions(groups, source, extra)}
      ${externalPlayerStatus()}
-     ${streamStatusNote(groups)}
+     ${streamStatusNote(groups, source)}
      ${meta.description ? `<p class="desc t-body">${escapeHtml(meta.description)}</p>` : ""}
-     ${streamPanel(groups)}
+     ${streamPanel(groups, source.saved ? source.stream : undefined)}
      ${creditsRow(meta)}
      ${moreLikeThis()}`,
   );
@@ -331,16 +337,17 @@ function renderSeries(host: HTMLElement, meta: MetaItem): void {
   if (open) {
     const bg = httpUrl(open.thumbnail) || httpUrl(meta.background) || httpUrl(meta.poster);
     const groups = rankedFiltered();
+    const source = sourceForPlayback(groups);
     const overview = open.overview || open.description;
     host.innerHTML = detailShell(
       bg,
       `<button class="back" data-action="close-episode">${icon("back")}<span>Episodes</span></button>`,
       `${titleBlock(meta, logo, open)}
-       ${heroActions(groups, "")}
+       ${heroActions(groups, source, "")}
        ${externalPlayerStatus()}
-       ${streamStatusNote(groups)}
+       ${streamStatusNote(groups, source)}
        ${overview ? `<p class="desc t-body">${escapeHtml(overview)}</p>` : ""}
-       ${streamPanel(groups)}`,
+       ${streamPanel(groups, source.saved ? source.stream : undefined)}`,
     );
     return;
   }
@@ -440,20 +447,41 @@ function episodeMetaRow(episode: Video, meta: MetaItem): string {
 // The action cluster, the status note, and the sources panel are rendered separately so they slot into
 // the immersive hero body in the app's order: title -> actions -> note -> synopsis -> panel.
 
+function sourceForPlayback(groups: RankedGroup[]) {
+  const meta = state?.meta;
+  const videoId = state?.openEpisode?.id ?? meta?.id;
+  const saved = meta && videoId && state?.type !== "tv" && state?.type !== "channel"
+    ? savedPlaybackSource(meta.type, meta.id, videoId) : undefined;
+  const stream = saved
+    ? findPreferredSource(groups, saved.preference, saved.sameVideo)
+    : pickPreferred(groups, getSettings().preferredQuality);
+  return { saved, stream };
+}
+
+function showSourcePicker(): true {
+  if (state) {
+    state.showAllSources = true;
+    state.sourceFilter = null;
+    state.sourcePage = 0;
+    render();
+    hostEl?.querySelector<HTMLElement>('[data-action="play-stream"]')?.focus();
+  }
+  return true;
+}
+
 /** The action cluster: the one primary CTA (Watch / Resume / loading / no-source) + Quality + Sources +
  *  the extra chips (Save / Share / Trailer), all one wrapping, equal-height row. */
-function heroActions(groups: RankedGroup[], extraActions: string): string {
+function heroActions(groups: RankedGroup[], { saved, stream }: ReturnType<typeof sourceForPlayback>, extraActions: string): string {
   if (!state) return "";
   const streamCount = groups.reduce((n, g) => n + g.streams.length, 0);
-  const top = best(groups);
 
-  if (!top && !state.streamsLoading) {
+  if (!streamCount && !state.streamsLoading) {
     return `<div class="hero-actions">
       <button class="btn-primary is-disabled" disabled>${icon("play")}<span>No playable sources</span></button>
       <button class="chip" data-action="refresh-sources">Refresh sources</button>
       ${extraActions}</div>`;
   }
-  if (!top) {
+  if (!streamCount) {
     return `<div class="hero-actions">
       <button class="btn-primary is-disabled" disabled><span class="spinner" aria-hidden="true"></span><span>Finding the best source…</span></button>
       ${extraActions}</div>`;
@@ -462,15 +490,17 @@ function heroActions(groups: RankedGroup[], extraActions: string): string {
   // Saved resume position -> the primary reads "Resume · 12:34" (playback already seeks to it).
   const resumeId = state.openEpisode?.id ?? state.meta?.id;
   const resumePos = resumeId ? cwPosition(resumeId) : 0;
-  const watchText =
-    resumePos > 0 ? `Resume · ${formatTime(resumePos)}` : `Watch · ${escapeHtml(watchLabel(top))}`;
+  const needsChoice = !!saved && !stream;
+  let watchText = "Watch";
+  if (needsChoice) watchText = "Choose source";
+  else if (resumePos > 0) watchText = `Resume · ${formatTime(resumePos)}`;
+  else if (stream) watchText = `Watch · ${escapeHtml(watchLabel(stream))}`;
+  const sourcesText = state.showAllSources ? "Hide sources" : saved || resumePos > 0 ? "Choose source" : `Sources · ${streamCount}`;
   return `<div class="hero-actions">
-    <button class="btn-primary" data-action="play-best">${icon("play")}<span>${watchText}</span></button>
-    ${globalThis.lantern?.playExternal ? '<button class="chip" data-action="play-external">External player</button>' : ""}
+    <button class="btn-primary" data-action="${needsChoice ? "choose-source" : "play-best"}">${icon(needsChoice ? "sources" : "play")}<span>${watchText}</span></button>
+    ${globalThis.lantern?.playExternal && !needsChoice ? '<button class="chip" data-action="play-external">External player</button>' : ""}
     <button class="chip" data-action="toggle-picker" aria-expanded="${state.pickerOpen}">${icon("quality")}<span>Quality</span></button>
-    <button class="chip${state.showAllSources ? " selected" : ""}" data-action="toggle-sources">${icon("sources")}<span>${
-      state.showAllSources ? "Hide sources" : `Sources · ${streamCount}`
-    }</span></button>
+    ${needsChoice && !state.showAllSources ? "" : `<button class="chip${state.showAllSources ? " selected" : ""}" data-action="toggle-sources" aria-expanded="${state.showAllSources}">${icon("sources")}<span>${sourcesText}</span></button>`}
     <button class="chip" data-action="refresh-sources" ${state.streamsLoading ? "disabled" : ""}>Refresh sources</button>
     ${extraActions}</div>`;
 }
@@ -483,7 +513,7 @@ function externalPlayerStatus(): string {
 }
 
 /** A slim status line under the actions: the "no playable web source" explainer, or "still finding more". */
-function streamStatusNote(groups: RankedGroup[]): string {
+function streamStatusNote(groups: RankedGroup[], { saved, stream }: ReturnType<typeof sourceForPlayback>): string {
   if (!state) return "";
   const top = best(groups);
   if (!top && !state.streamsLoading) {
@@ -495,15 +525,20 @@ function streamStatusNote(groups: RankedGroup[]): string {
     return `<p class="stream-note">${explain} <a class="inline-link" href="#/addons" data-action="nav-addons">Manage add-ons</a></p>`;
   }
   if (top && state.streamsLoading) return `<p class="muted small">Still finding more sources…</p>`;
-  return "";
+  if (saved && !stream) return `<p class="stream-note">Your saved source is unavailable. Choose another source to continue.</p>`;
+  if (!saved) return "";
+  const label = sourcePreferenceLabel(saved.preference);
+  const provider = groups.find((group) => stream && group.streams.includes(stream))?.addon;
+  const source = [provider, label === "Saved source" ? undefined : label].filter(Boolean).join(" · ");
+  return `<p class="stream-note">Saved source${source ? ` · ${escapeHtml(source)}` : ""}</p>`;
 }
 
 /** The elevated panel holding the quality picker + the all-sources list, shown only when toggled open. */
-function streamPanel(groups: RankedGroup[]): string {
+function streamPanel(groups: RankedGroup[], savedStream?: Stream): string {
   if (!state || !(state.pickerOpen || state.showAllSources)) return "";
   const streamCount = groups.reduce((n, g) => n + g.streams.length, 0);
   return `<div class="surface-card stream-panel">${qualityPicker(groups)}${
-    state.showAllSources ? sourceList(groups, streamCount) : ""
+    state.showAllSources ? sourceList(groups, streamCount, savedStream) : ""
   }</div>`;
 }
 
@@ -528,7 +563,7 @@ function qualityPicker(groups: RankedGroup[]): string {
   return `<div class="quality-panel"><span class="quality-eyebrow">Pick a quality</span><div class="quality-tiers">${chips}</div></div>`;
 }
 
-function sourceList(groups: RankedGroup[], total: number): string {
+function sourceList(groups: RankedGroup[], total: number, savedStream?: Stream): string {
   if (!state) return "";
   const filterBar =
     groups.length > 1
@@ -546,7 +581,7 @@ function sourceList(groups: RankedGroup[], total: number): string {
       : "";
   const visible = groups.filter((g) => state!.sourceFilter === null || g.base === state!.sourceFilter);
   const page = paginateSourceRows(sourceRows(visible), state.sourcePage);
-  const rows = page.rows.map(({ group, stream, index }) => streamRow(group, stream, index)).join("");
+  const rows = page.rows.map(({ group, stream, index }) => streamRow(group, stream, index, stream === savedStream)).join("");
   const pageNav = page.pageCount > 1
     ? `<nav class="source-filter source-pagination" aria-label="Source pages">
         <button class="chip" data-action="source-page" data-page="${page.page - 1}" ${page.page === 0 ? "disabled" : ""}>Previous</button>
@@ -565,7 +600,7 @@ function qtagKind(tag: string): string {
   return "res";
 }
 
-function streamRow(group: RankedGroup, stream: Stream, index: number): string {
+function streamRow(group: RankedGroup, stream: Stream, index: number, saved: boolean): string {
   const badge = `<span class="badge">${escapeHtml(group.addon.toUpperCase())}</span>`;
   const torrentBadge = isTorrent(stream) ? `<span class="badge badge-torrent">TORRENT</span>` : "";
   const tags = sourceTagList(stream)
@@ -578,7 +613,7 @@ function streamRow(group: RankedGroup, stream: Stream, index: number): string {
     <button class="stream" data-action="play-stream" data-base="${escapeHtml(group.base)}" data-index="${index}">
       <span class="stream-icon">${icon("play")}</span>
       <span class="stream-text">
-        <span class="stream-meta">${badge}${torrentBadge}${tags}</span>
+        <span class="stream-meta">${badge}${saved ? '<span class="badge">Saved</span>' : ""}${torrentBadge}${tags}</span>
         ${name}${desc}
       </span>
     </button>`;
@@ -618,7 +653,9 @@ function seriesPrimaryEpisode(videos: Video[]): { video: Video; label: string } 
   if (!eps.length) return null;
   const rid = state?.meta ? cwResumeId(state.meta.id) : null;
   if (rid) {
-    const v = eps.find((e) => e.id === rid);
+    const type = state?.type ?? "series";
+    const resumeKey = localPlaybackIdentity(type, rid);
+    const v = eps.find((e) => localPlaybackIdentity(type, e.id) === resumeKey);
     if (v) return { video: v, label: `Resume S${v.season ?? 0}E${v.episode ?? 0}` };
   }
   // First episode of the DEFAULT season (skips season-0 specials, matching the episode list), not the
@@ -841,6 +878,30 @@ function closeTrailer(): void {
 async function playStream(stream: Stream, selection: "automatic" | "manual"): Promise<void> {
   const detail = state;
   const episode = detail?.openEpisode;
+  const meta = detail?.meta;
+  const live = detail?.type === "tv" || detail?.type === "channel";
+  const groups = rankedFiltered();
+  const saved = selection === "automatic" ? sourceForPlayback(groups).saved : undefined;
+  const edition = saved?.preference ?? describeSource(groups, stream);
+  const playback = getSettings();
+  const fallbackOptions = globalThis.lantern ? {
+    maxResolution: playback.preferredQuality,
+    keepAddonOrder: playback.useAddonOrder,
+  } : undefined;
+  const fallbacks = selection === "automatic"
+    ? playbackFallbacks(groups, fallbackOptions).filter((candidate) => !edition || sameSourceEdition(edition, candidate))
+    : undefined;
+  const saveSource = meta && !live ? capturePlaybackSource(meta.type, meta.id, episode?.id ?? meta.id) : undefined;
+  const onSourcePlayback = saveSource ? (source: Stream) => {
+    // A temporary failure must not replace a saved choice with a different release.
+    if (saved && source !== stream) return;
+    const preference = describeSource(groups, source);
+    if (preference) saveSource({
+      ...preference,
+      edition: preference.edition ?? saved?.preference.edition,
+      audio: preference.audio ?? saved?.preference.audio,
+    }, selection === "manual");
+  } : undefined;
   const next = episode ? nextEpisode(episode) : null;
   const onNextEpisode = next ? () => {
     if (state === detail && detail?.openEpisode === episode) void openEpisode(next.id, true);
@@ -849,34 +910,29 @@ async function playStream(stream: Stream, selection: "automatic" | "manual"): Pr
   if (globalThis.lantern ? !!stream.url && /^https?:\/\//i.test(stream.url) : isDesktop() && isTorrent(stream)) {
     // One player at a time: the native session takes over the host from a running in-page player.
     if (isPlayerOpen()) closePlayer();
-    const nativeMeta = detail?.meta;
     const subtitleAddons = addons;
-    const playback = getSettings();
-    const runtimeMinutes = Number(/^(\d+)\s*min/i.exec(nativeMeta?.runtime ?? "")?.[1] ?? 0);
+    const runtimeMinutes = Number(/^(\d+)\s*min/i.exec(meta?.runtime ?? "")?.[1] ?? 0);
     await playNative(stream, title, {
-      fallbacks: globalThis.lantern && (selection === "automatic" || globalThis.lantern.platform !== "android")
-        ? playbackFallbacks(rankedFiltered(), {
-          maxResolution: playback.preferredQuality,
-          keepAddonOrder: playback.useAddonOrder,
-        }) : undefined,
+      fallbacks: globalThis.lantern ? fallbacks : undefined,
+      onSourcePlayback,
       media: {
         longForm: (detail?.type === "movie" || !!episode) && runtimeMinutes >= 5,
-        live: detail?.type === "tv" || detail?.type === "channel",
+        live,
       },
-      item: nativeMeta
+      item: meta
         ? {
-            id: nativeMeta.id,
-            type: nativeMeta.type,
-            name: nativeMeta.name,
-            poster: nativeMeta.poster,
-            resumeId: episode?.id ?? nativeMeta.id,
+            id: meta.id,
+            type: meta.type,
+            name: meta.name,
+            poster: meta.poster,
+            resumeId: episode?.id ?? meta.id,
             episode: episode ? `S${episode.season ?? 0}E${episode.episode ?? 0} · ${episode.title || episode.name || `Episode ${episode.episode ?? 0}`}` : undefined,
           }
         : undefined,
       onNextEpisode,
       onClose: () => { if (state === detail) render(); },
-      subtitles: globalThis.lantern && nativeMeta
-        ? (source) => fetchSubtitles(subtitleAddons, nativeMeta.type, episode?.id ?? nativeMeta.id,
+      subtitles: globalThis.lantern && meta
+        ? (source) => fetchSubtitles(subtitleAddons, meta.type, episode?.id ?? meta.id,
           globalThis.lantern?.platform === "android" ? source : undefined)
         : undefined,
     });
@@ -887,13 +943,8 @@ async function playStream(stream: Stream, selection: "automatic" | "manual"): Pr
   // below still starts inside the click's user-activation window).
   if (nativePlaybackOwned()) releaseNative();
 
-  // Fallback chain: the chosen url first, then the decodable-audio-preferred pool (deduped). So an
-  // undecodable-audio pick still starts where the user asked but can auto-advance to a source with sound.
-  const pool = playbackFallbacks(rankedFiltered())
-    .map((s) => s.url)
-    .filter((u): u is string => !!u && /^https?:\/\//i.test(u));
-  const fallbacks = [stream.url, ...pool.filter((u) => u !== stream.url)];
-  const meta = detail?.meta;
+  const browserSources = [stream, ...(fallbacks ?? []).filter((candidate) => candidate.url !== stream.url)];
+  const browserUrls = browserSources.map((candidate) => candidate.url).filter((url): url is string => !!url && /^https?:\/\//i.test(url));
 
   // Start playback SYNCHRONOUSLY inside the click's user-activation window: any `await` between the click and
   // play() (e.g. fetching skip segments) consumes the gesture, so the browser rejects unmuted autoplay and
@@ -909,7 +960,11 @@ async function playStream(stream: Stream, selection: "automatic" | "manual"): Pr
         }
       : undefined,
     subtitles: meta ? fetchSubtitles(addons, meta.type, episode?.id ?? meta.id) : undefined,
-    fallbacks,
+    fallbacks: browserUrls,
+    onSourcePlayback: onSourcePlayback && ((url) => {
+      const source = browserSources.find((candidate) => candidate.url === url);
+      if (source) onSourcePlayback(source);
+    }),
     onNextEpisode,
   });
 
@@ -935,8 +990,8 @@ function playbackTitle(detail: DetailState | null): string {
 async function playExternal(): Promise<boolean> {
   const detail = state;
   if (!detail || detail.externalPending || !globalThis.lantern?.playExternal) return true;
-  const stream = pickPreferred(rankedFiltered(), getSettings().preferredQuality);
-  if (!stream) return true;
+  const { saved, stream } = sourceForPlayback(rankedFiltered());
+  if (!stream) return saved ? showSourcePicker() : true;
   const episodeId = detail.openEpisode?.id;
   const showNotice = (message: string) => {
     detail.externalNotice = { episodeId, message };
@@ -966,10 +1021,10 @@ function nextEpisode(current: Video): Video | null {
 }
 
 async function playBest(): Promise<boolean> {
-  if (!state) return true;
-  // Honor the user's preferred-quality cap (Settings): the best stream at or under it, else the absolute best.
-  const top = pickPreferred(rankedFiltered(), getSettings().preferredQuality);
-  if (top) await playStream(top, "automatic");
+  if (!state || state.streamsLoading) return true;
+  const { saved, stream } = sourceForPlayback(rankedFiltered());
+  if (!stream && saved) return showSourcePicker();
+  if (stream) await playStream(stream, "automatic");
   return true;
 }
 

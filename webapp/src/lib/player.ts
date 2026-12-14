@@ -28,6 +28,7 @@ export interface PlayOptions {
   /** Best-first alternative sources (from streamRanking.playbackFallbacks) to auto-advance to when the
    *  current source fails to decode or plays silently. Includes the current url as its first entry. */
   fallbacks?: string[];
+  onSourcePlayback?: (url: string) => void;
   /** Intro / outro segments (seconds) that render a "Skip Intro" / "Skip Outro" button while inside them. */
   skipSegments?: SkipSegment[];
   /** Play the next episode; when present the player shows a "Next Episode" affordance (and auto-advances
@@ -206,7 +207,11 @@ async function mountAndLoad(
     onTryNextSource: hasNext ? () => advanceSource(host, "manual") : undefined,
   });
 
-  if (opts.item) wireProgress(vid, opts.item);
+  const rememberSource = opts.onSourcePlayback;
+  const saveCurrentSource = rememberSource && (() => {
+    if (isCurrentSource()) rememberSource(url);
+  });
+  if (opts.item) wireProgress(vid, opts.item, sessionProgressAdmission, saveCurrentSource);
   wireKeyboard(vid);
   wireMobileAudio(vid);
   wireAudioFailure(host, vid, myGen);
@@ -415,7 +420,7 @@ function advanceSource(host: HTMLElement, reason: "decode" | "silent" | "manual"
 
 /** Record Continue Watching progress for `item` while it plays, and resume from the saved position.
  *  Throttled to once every 5s; passing 95% drops it from Continue Watching (treated as finished). */
-function wireProgress(video: HTMLVideoElement, item: CWItem, admitted = sessionProgressAdmission): void {
+function wireProgress(video: HTMLVideoElement, item: CWItem, admitted = sessionProgressAdmission, rememberSource?: () => void): void {
   video.addEventListener(
     "loadedmetadata",
     () => {
@@ -427,6 +432,10 @@ function wireProgress(video: HTMLVideoElement, item: CWItem, admitted = sessionP
   );
   let last = 0;
   video.addEventListener("timeupdate", () => {
+    if (rememberSource && video.currentTime > 0 && video.duration > 0 && admitted()) {
+      rememberSource();
+      rememberSource = undefined;
+    }
     const now = Date.now();
     if (now - last < 5000) return;
     last = now;
