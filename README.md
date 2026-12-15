@@ -20,7 +20,7 @@
 | **Android phone and tablet** | [Download signed APK](https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk) · [Release notes](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.2) | Android 8.0 or later and updated Android System WebView |
 | **Android TV and NVIDIA Shield** | [Download signed APK](https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk) · [TV setup](docs/getting-started.md#android-tv-and-nvidia-shield) | Android TV 8.0 or later and updated WebView |
 | **Amazon Fire TV** | Downloader code [**1999708**](https://aftv.news/1999708) · [Direct APK](https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk) · [Fire TV setup](docs/getting-started.md#amazon-fire-tv) | Compatible Android-based Fire TV devices running Fire OS 7 or later |
-| **Apple TV** | [Download unsigned Apple TV IPA](https://github.com/shawnd1007/Lantern/releases/download/apple-preview-v0.6.4/Lantern-0.6.4-Apple-TV-unsigned.ipa) · [Apple source and build guides](https://github.com/shawnd1007/Lantern/releases/download/apple-preview-v0.6.4/Lantern-0.6.4-Apple-source.zip) | tvOS 17 or later and device signing for personal sideloading. |
+| **Apple TV** | [Build Lantern 0.6.4 build 20 from source](tvos/README.md) | tvOS 17 or later and device signing for personal sideloading. |
 | **iPhone** | [Download unsigned iPhone IPA](https://github.com/shawnd1007/Lantern/releases/download/apple-preview-v0.6.4/Lantern-0.6.4-iPhone-unsigned.ipa) · [Apple source and build guides](https://github.com/shawnd1007/Lantern/releases/download/apple-preview-v0.6.4/Lantern-0.6.4-Apple-source.zip) | iOS 17 or later and device signing for personal sideloading. |
 
 ## Screenshots
@@ -47,7 +47,7 @@ Choose **Continue Watching**, **Watchlist**, or **Playback History** in Library.
 
 - Open **Streaming Services** to choose a provider by logo, then browse movies or TV shows in Rows, Grid, or List. Filter by genre and release decade or combine your picks with **My Services**.
 - Search compatible installed catalogs from one field. Android, TV, and the current desktop source put exact titles first and tuck related titles behind **Show related results**.
-- Connect Stremio-compatible add-ons through guided setup or by pasting their manifest URLs. Lantern browses public catalogs before you connect playback sources.
+- Connect Stremio-compatible add-ons through guided setup or by pasting their manifest URLs. On Apple TV, connect a catalog to browse titles. Fresh tvOS installs start with no add-ons.
 - Select **Watch** to try ranked direct and HLS sources in order. Use the on-device library for Watchlist, Continue Watching, and Playback History.
 
 ## Project links
