@@ -1,3 +1,4 @@
+import { watchNextPage } from "../lib/tvPaging";
 import { escapeHtml } from "../lib/dom";
 import {
   createGenreFeed, genreDefinitions, mediaLabels, onDemandTypes, streamingCatalogServices,
@@ -383,8 +384,14 @@ export function renderCatalog(host: HTMLElement, addons: Addon[], route: Catalog
     try { localStorage.setItem(catalogViewKey, view); } catch { /* Keep the session view. */ }
     buttons.forEach((entry) => entry.setAttribute("aria-pressed", String(entry === button)));
     paint(true);
+    if (!loading) updatePaging();
   });
   if (view !== "Grid") paint(true);
+  function updatePaging() {
+    const auto = watchNextPage(more.parentElement!,
+      !missing && feed.more && !feed.failed ? load : undefined, view === "Rows" ? grid : undefined);
+    more.hidden = auto || missing || (!feed.more && !feed.failed);
+  }
   async function load() {
     if (loading) return;
     loading = true;
@@ -394,7 +401,7 @@ export function renderCatalog(host: HTMLElement, addons: Addon[], route: Catalog
     status.textContent = "Loading titles…";
     if (!missing) {
       feed.retry();
-      // Some pages can be empty after filtering or matching IDs. Keep each click bounded.
+      // Some pages can be empty after filtering or matching IDs. Keep each request bounded.
       const count = feed.items.length;
       for (let pageIndex = 0; pageIndex < 3 && feed.more && feed.items.length === count; pageIndex++) {
         await feed.next();
@@ -404,7 +411,17 @@ export function renderCatalog(host: HTMLElement, addons: Addon[], route: Catalog
     const fresh = feed.items;
     const advanceFocus = tv && document.activeElement === more;
     const previousLinks = advanceFocus ? new Set(Array.from(grid.querySelectorAll("a.poster"), (node) => node.getAttribute("href"))) : undefined;
+    const active = tv && grid.contains(document.activeElement) ? document.activeElement as HTMLElement : null;
+    const top = active?.getBoundingClientRect().top;
     paint(first || route.sort === "newest");
+    if (active && !active.isConnected && top !== undefined) {
+      const restored = Array.from(grid.querySelectorAll<HTMLElement>("a.poster"))
+        .find(card => card.getAttribute("href") === active.getAttribute("href"));
+      if (restored) {
+        restored.focus({ preventScroll: true });
+        window.scrollBy(0, restored.getBoundingClientRect().top - top);
+      }
+    }
     first = false;
     grid.setAttribute("aria-busy", "false");
     const parts: string[] = [];
@@ -416,7 +433,7 @@ export function renderCatalog(host: HTMLElement, addons: Addon[], route: Catalog
     if (feed.usingFallback) parts.push("Add-on catalog coverage");
     if (feed.failed) parts.push("Some catalog results could not load.");
     status.textContent = missing ? "This streaming service is unavailable." : parts.join(" · ");
-    more.hidden = missing || (!feed.more && !feed.failed);
+    updatePaging();
     more.textContent = feed.failed ? "Retry" : "Load more";
     more.disabled = false;
     more.removeAttribute("aria-disabled");

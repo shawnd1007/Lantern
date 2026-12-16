@@ -1,3 +1,4 @@
+import { watchNextPage } from "../lib/tvPaging";
 import type { Addon, MetaItem } from "../lib/types";
 import { CINEMETA_URL, fetchSearchPage, searchableRefs, type CatalogRef } from "../lib/addon";
 import { isLiveType } from "../lib/genre-catalogs";
@@ -128,6 +129,7 @@ export function renderSearchShell(host: HTMLElement, addons: Addon[], initialQue
       section.hidden = true;
       section.querySelector(".grid")!.textContent = "";
     }
+    watchNextPage(more);
     relatedToggle.hidden = related.hidden = more.hidden = true;
     paintRecentQueries(query ? [] : recentSearches());
     status.textContent = query.length >= 2 ? "Searching…" : query ? "Enter at least two characters." :
@@ -211,6 +213,9 @@ export function renderSearchShell(host: HTMLElement, addons: Addon[], initialQue
       (related.querySelector<HTMLElement>("a.poster") ?? exact.querySelector<HTMLElement>("a.poster") ?? input).focus();
     }
     more.hidden = exhausted;
+    moreButton.hidden = watchNextPage(more, exhausted ? undefined : () => {
+      if (isCurrent(search)) void loadPage(search);
+    });
     if (!related.querySelector("a.poster") && exhausted && document.activeElement === relatedToggle) {
       (exact.querySelector<HTMLElement>("a.poster") ?? input).focus();
     }

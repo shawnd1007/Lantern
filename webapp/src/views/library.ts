@@ -1,3 +1,4 @@
+import { watchNextPage } from "../lib/tvPaging";
 import { browserLibraryItems, continueWatching, hasNativeAccountProjection, localPlaybackHistory, nativeLibraryItems, nativeWatchlistItems } from "../lib/store";
 import { activeProfileId } from "../lib/profiles";
 import { escapeHtml as esc, httpUrl } from "../lib/dom";
@@ -118,6 +119,18 @@ export function renderLibrary(host: HTMLElement): void {
     </section></div>`;
   const page = host.querySelector?.<HTMLElement>(".library-page");
   if (!page) return;
+  const more = page.querySelector?.<HTMLElement>("[data-library-more]");
+  const grid = page.querySelector?.<HTMLElement>("#library-grid");
+  if (more && grid) {
+    const append = () => {
+      const start = view.limit;
+      view.limit += PAGE_SIZE;
+      grid.insertAdjacentHTML("beforeend", rows.slice(start, view.limit)
+        .map((row, index) => tile(row, section, start + index)).join(""));
+      if (view.limit < rows.length) watchNextPage(grid.lastElementChild as HTMLElement, append);
+    };
+    if (grid.lastElementChild && watchNextPage(grid.lastElementChild as HTMLElement, append)) more.remove();
+  }
   page.addEventListener("error", event => { if (event.target instanceof HTMLImageElement) event.target.hidden = true; }, true);
   page.onclick = event => {
     if (!(event.target instanceof Element)) return;

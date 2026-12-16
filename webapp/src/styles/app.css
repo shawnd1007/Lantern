@@ -2869,3 +2869,8 @@ html:has(.lantern-playback:not(.hidden)) { overflow: hidden; }
 @media (max-width: 760px) {
   .tab[data-nav="services"] span { max-width: 100%; white-space: normal; text-align: center; line-height: 1.1; }
 }
+
+.lantern-android-tv .discover-more[hidden],
+.lantern-android-tv .search-more[hidden] {
+  display: none;
+}

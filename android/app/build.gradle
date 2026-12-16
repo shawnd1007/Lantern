@@ -10,8 +10,8 @@ android {
         applicationId 'org.lanternplayer.android'
         minSdk 26
         targetSdk 35
-        versionCode 17
-        versionName '0.6.6-android.17'
+        versionCode 18
+        versionName '0.6.7-android.18'
     }
 
     compileOptions {
