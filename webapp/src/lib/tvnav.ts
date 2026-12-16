@@ -149,6 +149,8 @@ function cost(a: DOMRect, b: DOMRect, dir: Dir): number {
  *  scroll-margin so it clears the fixed brand/tab bars). */
 function focusEl(node: HTMLElement): void {
   node.focus({ preventScroll: true });
+  // The Library scrolls its own grid on focus, including after a view is restored.
+  if (isAndroidTv() && node.closest(".library-page")) return;
   node.scrollIntoView({ block: "nearest", inline: "nearest" });
   if (!isAndroidTv() || !node.closest("#main, #detail-host")) return;
   const navBottom = document.querySelector(".brandbar")?.getBoundingClientRect().bottom ?? 0;
@@ -156,10 +158,10 @@ function focusEl(node: HTMLElement): void {
   const topEdge = Math.max(navBottom, genreHead ? genreHead.getBoundingClientRect().bottom : 0);
   const safeGap = navBottom * .12;
   const target = node.getBoundingClientRect();
-  const services = node.closest("#streaming-services")?.getBoundingClientRect();
-  // Keep the service picker and its title in view when they fit above the focused item.
-  const showServices = services && target.bottom - services.top <= window.innerHeight - topEdge - 2 * safeGap;
-  const delta = topEdge + safeGap - (showServices ? services.top : target.top);
+  const section = node.closest(".rail-section, .featured")?.getBoundingClientRect();
+  // Reveal the row heading with its cards when they fit between the fixed header and bottom edge.
+  const showHeading = section && target.bottom - section.top <= window.innerHeight - topEdge - 2 * safeGap;
+  const delta = topEdge + safeGap - (showHeading ? section.top : target.top);
   if (delta <= 0) return;
   const detail = node.closest<HTMLElement>("#detail-host");
   if (detail) detail.scrollTop -= delta;
@@ -183,7 +185,8 @@ function contextFocus(node: HTMLElement): FocusSeat | null {
   const rail = node.closest<HTMLElement>(".rail, .rail-section");
   const group = rail?.id || rail?.closest<HTMLElement>(".rail-section")?.id || rail?.getAttribute("aria-label") || "";
   const href = node.getAttribute("href");
-  const key = node.dataset.tvKey || node.id || (href && group ? `${group}|${href}` : href) || [node.dataset.action, node.dataset.id, node.dataset.page,
+  const setting = node.dataset.action && node.closest(".settings-page") ? JSON.stringify(node.dataset) : "";
+  const key = node.dataset.tvKey || node.id || setting || (href && group ? `${group}|${href}` : href) || [node.dataset.action, node.dataset.id, node.dataset.page,
     node.dataset.tier, node.dataset.base, node.dataset.index, node.dataset.streamingService].filter(Boolean).join("|");
   return scope && key ? { scope, target: key } : null;
 }
@@ -223,6 +226,8 @@ function preferredFocus(roots: HTMLElement[]): HTMLElement | null {
     const primary = detailActive ? pick(".hero-actions .btn-primary:not(:disabled), .episode-row button:not(:disabled)")
       ?? pick(".hero-actions button:not(:disabled)") :
       pick("[data-guided-finish]:not(:disabled)") ?? pick("[data-guided-later], #search-tv, #search-input, .addons-head a, .featured .btn-primary")
+        // Continue Watching paints before the asynchronous Home banner pushes it down.
+        ?? pick(".home-browse .chip")
         ?? pick('.genre-board [data-tv-key="genre-jump"], .catalog-page [data-tv-key="catalog-service"]');
     if (primary) return primary;
   }
@@ -245,23 +250,138 @@ function ensureSeated(roots: HTMLElement[]): HTMLElement | null {
   return target;
 }
 
-/** Move focus one step in `dir` to the lowest-cost candidate in scope. */
+function toActiveTab(): void {
+  const tab = document.querySelector<HTMLElement>(".tab.active");
+  if (!tab) return;
+  window.scrollTo(0, 0);
+  focusEl(tab);
+}
+
+/** The fixed Library header and the scrolling titles are distinct rows. Walk the grid by
+ *  index so even clipped cards and an incomplete final row stay in the right order. */
+function moveInLibrary(page: HTMLElement, current: HTMLElement, dir: Dir): void {
+  const horizontal = dir === "left" || dir === "right";
+  const step = dir === "left" || dir === "up" ? -1 : 1;
+  const go = (selector: string) => {
+    const target = page.querySelector<HTMLElement>(selector);
+    if (target) focusEl(target);
+  };
+  const collection = ".library-collection[aria-pressed=true]";
+  const filter = ".library-filter[aria-pressed=true]";
+  const grid = page.querySelector<HTMLElement>("#library-grid");
+  if (grid && current.matches(".library-card")) {
+    const tiles = grid.children;
+    const columns = getComputedStyle(grid).gridTemplateColumns.split(" ").length;
+    const index = Array.prototype.indexOf.call(tiles, current.parentElement);
+    const row = Math.floor(index / columns);
+    const next = index + step * (horizontal ? 1 : columns);
+    if (horizontal && Math.floor(next / columns) !== row) return;
+    if (!horizontal && next < 0) return go(filter);
+    if (dir === "down" && (row + 1) * columns >= tiles.length) {
+      grid.scrollTop = 0;
+      return go('[data-library-collection="watching"]');
+    }
+    const card = tiles[Math.min(next, tiles.length - 1)]?.querySelector<HTMLElement>(".library-card");
+    if (card && card !== current) focusEl(card);
+    return;
+  }
+  const inCollections = current.matches(".library-collection");
+  if (horizontal) {
+    const row = Array.from(page.querySelectorAll<HTMLElement>(inCollections ? ".library-collection" : ".library-filter"));
+    if (!inCollections) row.push(...page.querySelectorAll<HTMLElement>(".library-tool"));
+    const target = row[row.indexOf(current) + step];
+    if (target) focusEl(target);
+  } else if (dir === "up") {
+    if (inCollections) toActiveTab();
+    else go(collection);
+  } else {
+    go(inCollections ? filter : ".library-card");
+  }
+}
+
+/** On TV the tab bar and sticky genre picker stay on screen while rows scroll underneath.
+ *  Only visit them at the start of the page. Prioritize the next row before column proximity. */
+function moveOnPage(main: HTMLElement, current: HTMLElement, dir: Dir): void {
+  const horizontal = dir === "left" || dir === "right";
+  const tab = current.closest(".tabbar");
+  if (tab) {
+    if (horizontal) {
+      const next = dir === "left" ? current.previousElementSibling : current.nextElementSibling;
+      if (next instanceof HTMLElement) focusEl(next);
+    } else if (dir === "down") {
+      const first = main.querySelector<HTMLElement>('.library-collection[aria-pressed=true]') ?? focusablesIn([main])[0];
+      if (first) focusEl(first);
+    }
+    return;
+  }
+  const library = current.closest<HTMLElement>(".library-page");
+  if (library) return moveInLibrary(library, current, dir);
+  // In Continue Watching the remove button sits over the poster. Keep Left/Right on
+  // titles and make removal a deliberate Up, with Down returning to that same poster.
+  const wrapper = current.closest(".card-wrap");
+  const removing = current.matches(".card-remove");
+  if (wrapper && (dir === "up" && !removing || dir === "down" && removing)) {
+    const target = wrapper.querySelector<HTMLElement>(removing ? ".poster" : ".card-remove");
+    if (target && isDisplayed(target)) return focusEl(target);
+  }
+  // Hide Row lives at the right of the heading. Only enter it deliberately from
+  // the right end of a rail, never while moving vertically between titles.
+  const rail = current.closest(".rail-section");
+  if (rail && dir === "right" && current.matches(".rail > .poster:last-child")) {
+    const hide = rail.querySelector<HTMLElement>(".rail-hide");
+    if (hide && isDisplayed(hide)) return focusEl(hide);
+  }
+  if (rail && current.matches(".rail-hide") && (dir === "left" || dir === "down")) {
+    const last = rail.querySelector<HTMLElement>(".rail > .poster:last-child");
+    if (last) return focusEl(last);
+  }
+  const from = current.getBoundingClientRect();
+  const head = current.closest(".genre-board-head");
+  if (head && dir === "up") return toActiveTab();
+  const group = horizontal && current.closest<HTMLElement>(".rail, .grid, .streaming-directory-grid, .genre-board-head");
+  let best: HTMLElement | undefined;
+  let distance = Infinity, offset = Infinity;
+  for (const node of focusablesIn([group || main])) {
+    if (node === current || node.matches(".rail-hide") || !head && node.closest(".genre-board-head")) continue;
+    const b = node.getBoundingClientRect();
+    const dx = (b.left + b.right - from.left - from.right) / 2;
+    const dy = (b.top + b.bottom - from.top - from.bottom) / 2;
+    // Focus transforms and wrapping text can move centers a few pixels within one row.
+    const sameRow = overlap(from.top, from.bottom, b.top, b.bottom) > Math.min(from.height, b.height) / 2;
+    if (horizontal !== sameRow || node.matches(".card-remove") !== (horizontal && removing)) continue;
+    const along = horizontal ? (dir === "right" ? dx : -dx) : (dir === "down" ? dy : -dy);
+    const across = Math.abs(horizontal ? dy : dx);
+    if (along <= 1) continue;
+    // Small differences in card heights should not outweigh staying in the same column.
+    const tolerance = horizontal ? 0 : Math.min(from.height, b.height) * .2;
+    if (along < distance - tolerance || (Math.abs(along - distance) <= tolerance && across < offset)) {
+      best = node;
+      distance = along;
+      offset = across;
+    }
+  }
+  if (best) focusEl(best);
+  else if (dir === "up") {
+    const picker = !head && main.querySelector<HTMLElement>(".genre-board-head [data-tv-key=genre-jump]");
+    if (picker) { window.scrollTo(0, 0); focusEl(picker); }
+    else toActiveTab();
+  }
+}
+
+/** Keep the platform's spatial navigation for overlays and other TV platforms. */
 function move(dir: Dir): void {
   const roots = scopeRoots();
   if (!roots.length) return;
   const current = ensureSeated(roots);
   if (!current) return;
+  if (isAndroidTv() && roots[0].id === "main") return moveOnPage(roots[0], current, dir);
   const from = current.getBoundingClientRect();
   const candidates = focusablesIn(roots);
-  const horizontal = dir === "left" || dir === "right";
-  const rail = isAndroidTv() && horizontal ? current.closest(".rail, .tabbar, .search-group .grid, #library-grid, .streaming-directory-grid") : null;
-  const tileGrid = rail?.matches(".search-group .grid, #library-grid, .streaming-directory-grid");
   let best: HTMLElement | null = null;
   let bestCost = Infinity;
   for (const cand of candidates) {
-    if (cand === current || rail && !rail.contains(cand)) continue;
+    if (cand === current) continue;
     const bounds = cand.getBoundingClientRect();
-    if (tileGrid && overlap(from.top, from.bottom, bounds.top, bounds.bottom) === 0) continue;
     const c = cost(from, bounds, dir);
     if (c < bestCost) {
       bestCost = c;

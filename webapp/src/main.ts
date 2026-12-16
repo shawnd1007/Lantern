@@ -128,7 +128,7 @@ let lastSurface: Route["name"] = "home";
 let previousRoute: Route["name"] = "home";
 let browseHash: string | undefined;
 let browseReturn: HTMLAnchorElement | null = null;
-let libraryReturn: { key: string; scroll: number } | undefined;
+let libraryReturn: { key: string; scroll: number; gridScroll: number } | undefined;
 
 function closeDetailPage(): void {
   if (["genres", "catalog", "search", "library"].includes(lastSurface) && history.length > 1) history.back();
@@ -209,10 +209,12 @@ async function renderRoute(route: Route): Promise<void> {
       const host = mainHost();
       renderLibrary(host);
       if (returningToLibrary && libraryReturn) {
-        const { key, scroll } = libraryReturn;
+        const { key, scroll, gridScroll } = libraryReturn;
         const tiles = Array.from(host.querySelectorAll<HTMLAnchorElement>("#library-grid a[data-tv-key]"));
         const target = tiles.find((tile) => tile.dataset.tvKey === key) ?? tiles[0];
         window.scrollTo(0, scroll);
+        const grid = host.querySelector("#library-grid");
+        if (grid) grid.scrollTop = gridScroll;
         target?.focus({ preventScroll: true });
       }
       return;
@@ -282,7 +284,9 @@ function wireGlobalClicks(): void {
   document.body.addEventListener("click", (ev) => {
     // The player overlay owns its own close button.
     const tile = ev.target instanceof Element ? ev.target.closest<HTMLAnchorElement>("#library-grid a[data-tv-key]") : null;
-    if (tile?.dataset.tvKey) libraryReturn = { key: tile.dataset.tvKey, scroll: window.scrollY };
+    if (tile?.dataset.tvKey) libraryReturn = {
+      key: tile.dataset.tvKey, scroll: window.scrollY, gridScroll: tile.closest("#library-grid")?.scrollTop ?? 0,
+    };
     if (globalThis.lantern && ev.target instanceof Element) {
       const card = ev.target.closest<HTMLAnchorElement>("[data-catalog-grid] a.poster");
       if (card) browseReturn = card;

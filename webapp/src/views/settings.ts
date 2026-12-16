@@ -408,7 +408,7 @@ function backupSection(): string {
   const body = `
     <div class="settings-actions">
       <button class="chip" data-action="export-backup">Export backup</button>
-      <label class="chip backup-import" role="button">Import backup<input type="file" accept="application/json,.json" data-import-backup hidden /></label>
+      <label class="chip backup-import" role="button" tabindex="0">Import backup<input type="file" accept="application/json,.json" data-import-backup hidden /></label>
     </div>`;
   return group(
     "Backup & Restore",

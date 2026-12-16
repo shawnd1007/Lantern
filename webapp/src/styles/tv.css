@@ -95,7 +95,7 @@ html.tv {
 /* The Android TV launcher surface uses a top navigation row and title-safe content. */
 html.lantern-android-tv {
   --tv-edge: 4.5vw;
-  --tv-nav-height: 4.6rem;
+  --tv-nav-height: 7.6vw;
   --space-page: var(--tv-edge);
   --space-edge: var(--tv-edge);
   --space-xs: .5rem;
@@ -113,6 +113,7 @@ html.lantern-android-tv {
 .lantern-android-tv .t-screen,
 .lantern-android-tv .page-title { font-size: 2rem; }
 .lantern-android-tv .t-body { font-size: 1rem; }
+.lantern-android-tv body { background: var(--bg); }
 
 .lantern-android-tv .brandbar {
   height: var(--tv-nav-height);
@@ -122,18 +123,19 @@ html.lantern-android-tv {
   padding-inline: var(--tv-edge);
   background: var(--bg);
 }
+.lantern-android-tv .brand { font-size: 3.05vw; }
 
 .lantern-android-tv .tabbar {
-  top: .9rem;
+  top: 1.48vw;
   right: var(--tv-edge);
   bottom: auto;
   left: auto;
-  gap: .25rem;
-  padding: .35rem;
+  gap: .41vw;
+  padding: .58vw;
   max-width: 77vw;
   border-radius: var(--radius-pill);
   transform: none;
-  background: #211c16;
+  background: var(--surface);
   backdrop-filter: none;
 }
 
@@ -142,9 +144,9 @@ html.lantern-android-tv {
   flex-direction: row;
   justify-content: center;
   gap: 0;
-  min-height: 2.35rem;
-  padding: .3rem .62rem;
-  font-size: .85rem;
+  min-height: 3.88vw;
+  padding: .5vw 1.02vw;
+  font-size: 1.4vw;
 }
 
 .lantern-android-tv .tab.active { color: var(--on-accent); background: var(--accent); }
@@ -186,14 +188,20 @@ html.lantern-android-tv {
   scroll-margin: calc(var(--tv-nav-height) + .5rem) .5rem 5vh;
 }
 
+.lantern-android-tv .board { gap: 1rem; }
+/* The banner must start below Home's browse controls, including on WebViews without flex gap. */
 .lantern-android-tv .featured {
-  margin: calc(-1 * var(--tv-nav-height)) calc(-1 * var(--tv-edge)) 1.1rem;
-  height: 58vh;
-  min-height: 19em;
+  margin: 0 calc(-1 * var(--tv-edge)) .5rem;
+  height: 51vh;
+  min-height: 16rem;
 }
-
-.lantern-android-tv .featured-content { padding: 0 var(--tv-edge) 1.4rem; }
-.lantern-android-tv .featured-logo { max-width: 20rem; max-height: 6rem; }
+.lantern-android-tv .home-browse { padding: .4rem 0; }
+.lantern-android-tv .home-browse + .board-tools { margin-top: -.4rem; }
+.lantern-android-tv .featured-content { padding: 0 var(--tv-edge) .8rem; gap: .5rem; max-width: 76vw; }
+.lantern-android-tv .featured-logo { max-width: 18rem; max-height: 4.5rem; }
+.lantern-android-tv .featured-title { font-size: 2rem; }
+.lantern-android-tv .featured-actions .btn-primary { padding: .65rem 1.35rem; }
+.lantern-android-tv .featured-synopsis { -webkit-line-clamp: 2; font-size: .93rem; }
 .lantern-android-tv .featured-meta,
 .lantern-android-tv .featured-rating { gap: 0; }
 .lantern-android-tv .featured-meta .featured-rating { margin-right: 1.1rem; }
@@ -214,11 +222,12 @@ html.lantern-android-tv {
 }
 
 .lantern-android-tv .rail > .poster,
-.lantern-android-tv .rail > .card-wrap { width: 11.5vw; }
+.lantern-android-tv .rail > .card-wrap { width: 9.2vw; }
 .lantern-android-tv .poster:focus { transform: translateY(-2px) scale(1.025); }
 .lantern-android-tv .rail .poster { scroll-margin-inline: .55rem; }
 .lantern-android-tv .rail-hide:focus,
 .lantern-android-tv .card-wrap:focus-within button { opacity: 1; }
+.lantern-android-tv .card-remove:focus { pointer-events: auto; }
 
 .lantern-android-tv .genre-board-head {
   position: sticky;
@@ -243,7 +252,132 @@ html.lantern-android-tv {
 .lantern-android-tv .catalog-tv-search #catalog-search-tv { max-width: 100%; overflow-wrap: anywhere; word-break: break-word; }
 .lantern-android-tv .catalog-tv-search #catalog-clear { margin: .25rem .4rem; }
 .lantern-android-tv .catalog-card-meta { font-size: .79rem; }
-.lantern-android-tv .grid { grid-template-columns: repeat(auto-fill, minmax(8.1rem, 1fr)); }
+.lantern-android-tv .grid {
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  grid-gap: 1.2vw 1vw;
+}
+.lantern-android-tv .grid .poster { min-width: 0; }
+.lantern-android-tv .rail .poster-name, .lantern-android-tv .grid .poster-name {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  line-height: 1.18;
+  white-space: normal;
+  overflow-wrap: break-word;
+  font-size: .77rem;
+  margin-top: .3rem;
+}
+.lantern-android-tv .rail .catalog-card-meta,
+.lantern-android-tv .grid .catalog-card-meta {
+  font-size: .7rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The three collections and title controls stay put. Only the two-row viewport scrolls. */
+.lantern-android-tv .library-page {
+  height: calc(100vh - var(--tv-nav-height));
+  margin-bottom: -5vh;
+  padding: .35vw 0 2.7vh;
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-row-gap: .55vw;
+}
+.lantern-android-tv .library-mast { padding: 0; }
+.lantern-android-tv .library-eyebrow { display: none; }
+.lantern-android-tv .library-mast h1 { font-size: 2.36vw; margin: 0; }
+.lantern-android-tv .library-collection {
+  min-height: 3.48vw;
+  padding: .45vw 1vw;
+  margin: .18vw .35vw;
+  font-size: 1.38vw;
+}
+.lantern-android-tv .library-collection b { font-size: .85em; min-width: 1.55em; margin-left: .5em; padding: .12em .36em; }
+.lantern-android-tv .library-collection .ico { width: 1.1em; height: 1.1em; }
+.lantern-android-tv .library-shelf {
+  display: grid;
+  align-self: stretch;
+  min-height: 0;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: auto minmax(0, 1fr);
+  grid-gap: 1vw 1.5vw;
+  border-top: 1px solid var(--hairline);
+  padding-top: .6vw;
+}
+.lantern-android-tv .library-filters {
+  grid-area: 1 / 1;
+  margin: 0;
+  flex-wrap: nowrap;
+  border: 0;
+}
+.lantern-android-tv .library-heading {
+  grid-area: 1 / 2;
+  flex-wrap: nowrap;
+  border: 0;
+  padding: 0;
+  min-width: 0;
+}
+.lantern-android-tv .library-heading > div:first-child { min-width: 0; flex: 1; justify-content: center; }
+.lantern-android-tv .library-heading h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.lantern-android-tv .library-heading p { font-size: 1.25vw; margin: 0; }
+.lantern-android-tv .library-current {
+  font-size: 1.43vw;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lantern-android-tv .library-current:not(:empty) + p { display: none; }
+.lantern-android-tv .library-tools { margin: 0; flex-wrap: nowrap; }
+.lantern-android-tv .library-tool, .lantern-android-tv .library-filter {
+  min-height: 3.22vw;
+  margin: 0 .35vw;
+  padding: .53vw 1.05vw;
+  font-size: 1.28vw;
+}
+.lantern-android-tv .library-empty { grid-column: 1 / -1; align-self: start; }
+.lantern-android-tv .library-grid {
+  grid-area: 2 / 1 / 3 / -1;
+  grid-template-columns: repeat(9, minmax(0, 1fr));
+  grid-auto-rows: calc(50% - .55vw);
+  grid-gap: 1.1vw 1vw;
+  margin: -.65vw;
+  padding: .65vw;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.lantern-android-tv .library-grid::-webkit-scrollbar { display: none; }
+.lantern-android-tv .library-card { border-radius: .8vw; scroll-margin: .65vw; }
+.lantern-android-tv .library-cover { flex: 1; min-height: 0; }
+.lantern-android-tv .library-cover::before { display: none; }
+.lantern-android-tv .library-caption {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 4.9vw;
+  padding: .29vw .42vw .34vw;
+}
+.lantern-android-tv .library-caption strong {
+  font-size: .74rem;
+  line-height: 1.15;
+}
+.lantern-android-tv .library-caption small {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: .63rem;
+  line-height: 1.15;
+  margin-top: .15vw;
+}
+.lantern-android-tv .library-page .library-card:focus {
+  outline: .28vw solid var(--accent-bright);
+  outline-offset: .14vw;
+  border-color: var(--accent-bright);
+  background: var(--surface-3);
+}
+.lantern-android-tv .library-page button:not(.library-card):focus { outline-width: .19vw; outline-offset: .13vw; }
+.lantern-android-tv .library-badge { font-size: 1.12vw; left: .38vw; bottom: .42vw; padding: .21vw .34vw; }
 .lantern-android-tv .tv-catalog-native-field { display: none; }
 
 .lantern-android-tv .tv-catalog-picker-button {

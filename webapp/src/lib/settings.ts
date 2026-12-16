@@ -212,11 +212,14 @@ const listeners = new Set<(s: Settings) => void>();
  *  long predates the fix) from feeding a legacy id straight back into the account on the next write-up. */
 export function getSettings(): Settings {
   if (cache) return cache;
+  // A stored preference wins on every platform. Only Android TV defaults to true black.
+  const defaults = { ...DEFAULTS };
+  if (globalThis.document?.documentElement?.classList?.contains?.("lantern-android-tv")) defaults.background = "oled";
   try {
     const raw = localStorage.getItem(KEY);
-    cache = canonicalizeSettings(raw ? { ...DEFAULTS, ...(JSON.parse(raw) as Partial<Settings>) } : { ...DEFAULTS });
+    cache = canonicalizeSettings(raw ? { ...defaults, ...(JSON.parse(raw) as Partial<Settings>) } : defaults);
   } catch {
-    cache = { ...DEFAULTS };
+    cache = defaults;
   }
   return cache;
 }

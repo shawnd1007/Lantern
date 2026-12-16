@@ -200,6 +200,11 @@ export function removeAddon(transportUrl: string): void {
 // Slim MetaItems (id/type/name/poster) are enough to render a poster card and link to Detail.
 const LIBRARY_KEY = "vortx.web.library.v1";
 
+/** Share the Library's profile and account boundaries, without changing saved title records. */
+export function libraryViewKey(): string {
+  return scopedKey("lantern.library-view.v1");
+}
+
 /** Saved titles, most-recently-added first. */
 export function libraryItems(): MetaItem[] {
   const native = nativeLibraryItems();
