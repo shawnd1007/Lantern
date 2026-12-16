@@ -2,6 +2,13 @@
 
 Record user-visible features and fixes here when pushing them to GitHub. When publishing a build, include the same highlights in its release notes.
 
+## Android and TV 0.6.8 · 2026-12-16
+
+- Use the D-pad across all eight tabs. In Library, press Down on the last row to return to Continue Watching. Press Select to open it. Back from a title returns to its poster.
+- The TV Library now fits two full rows of nine smaller posters on a 16:9 screen when enough titles are available.
+- Library remembers your sort order and each collection’s All, Movies or Series filter across restarts for each profile.
+- OLED Black is the default TV background. Keep your saved background or choose another in Settings → Appearance → Background.
+
 ## Android and TV 0.6.5 · 2026-12-13
 
 - Fire TV and Android TV show Streaming Services in a grid with each provider name wrapped beneath its logo, including at larger app text sizes.
