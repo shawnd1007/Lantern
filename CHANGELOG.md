@@ -2,6 +2,13 @@
 
 User-visible changes by platform. See the [downloads table](README.md#downloads) for the current builds.
 
+## [Android and TV 0.6.8](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.8) · 2026-12-16
+
+- Use the D-pad across all eight tabs. In Library, press Down on the last row to return to Continue Watching. Press Select to open it. Back from a title returns to its poster.
+- The TV Library now fits two full rows of nine smaller posters on a 16:9 screen when enough titles are available.
+- Library remembers your sort order and each collection’s All, Movies or Series filter across restarts for each profile.
+- OLED Black is the default TV background. Keep your saved background or choose another in Settings → Appearance → Background.
+
 ## Desktop 0.6.4 · 2026-12-13
 
 - Browse by provider logo in **Streaming Services**, then choose Movies or TV Shows.
