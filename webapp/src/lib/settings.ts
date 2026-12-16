@@ -207,6 +207,14 @@ export function canonicalizeSettings(s: Settings): Settings {
 let cache: Settings | null = null;
 const listeners = new Set<(s: Settings) => void>();
 
+// Older TV builds wrote "always" with an empty language even when subtitles
+// had never been configured. Apply the same migration on a profile switch.
+function tvSubtitleDefaults(s: Settings): Settings {
+  if (!globalThis.document?.documentElement?.classList?.contains?.("lantern-android-tv")) return s;
+  if (typeof s.subtitleLang === "string" && s.subtitleLang.trim()) return s;
+  return { ...s, subtitleLang: "en", subtitlesMode: s.subtitlesMode === "off" ? "off" : "forced" };
+}
+
 /** Read the persisted settings, merged over defaults (tolerant of corrupt / partial JSON) and forced onto the
  *  app's vocabulary. The canonicalize step is what stops a browser that still holds pre-fix values (this key
  *  long predates the fix) from feeding a legacy id straight back into the account on the next write-up. */
@@ -221,12 +229,13 @@ export function getSettings(): Settings {
   } catch {
     cache = defaults;
   }
+  cache = tvSubtitleDefaults(cache);
   return cache;
 }
 
 /** Patch + persist + apply + notify. Returns the new settings. */
 export function updateSettings(patch: Partial<Settings>): Settings {
-  const next = { ...getSettings(), ...patch };
+  const next = tvSubtitleDefaults({ ...getSettings(), ...patch });
   cache = next;
   try {
     localStorage.setItem(KEY, JSON.stringify(next));

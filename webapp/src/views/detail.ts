@@ -46,6 +46,7 @@ interface DetailState {
   meta: MetaItem | null;
   groups: StreamGroup[]; // streams for the current movie / open episode
   streamsLoading: boolean;
+  watchWhenReady: boolean;
   showAllSources: boolean;
   sourceFilter: string | null; // addon transport base, or null for "All"
   sourcePage: number;
@@ -82,6 +83,7 @@ export async function openDetail(host: HTMLElement, installed: Addon[], type: st
     meta: null,
     groups: [],
     streamsLoading: false,
+    watchWhenReady: false,
     showAllSources: false,
     sourceFilter: null,
     sourcePage: 0,
@@ -180,20 +182,29 @@ function rankedFiltered(): RankedGroup[] {
 }
 
 /** Fetch streams for a movie or episode id; only the newest request may repaint the surface. */
-async function loadStreams(type: string, id: string): Promise<boolean> {
-  if (!state) return false;
+async function loadStreams(type: string, id: string, playWhenReady = false): Promise<void> {
+  if (!state) return;
   const owner = state;
   const token = ++streamReqToken;
   state.streamsLoading = true;
+  state.watchWhenReady = playWhenReady;
   state.sourcePage = 0;
   state.groups = [];
   render();
+  // The series and all its episodes can share a route. Start on Watch once, even if
+  // Episodes was previously focused. Later redraws respect any deliberate D-pad move.
+  if (hostEl && isTvEpisode() && !isPlayerOpen()) {
+    hostEl.scrollTop = 0;
+    hostEl.querySelector<HTMLElement>('[data-action="play-best"]')?.focus();
+  }
   const groups = await fetchStreams(addons, type, id);
-  if (state !== owner || token !== streamReqToken) return false;
+  if (state !== owner || token !== streamReqToken) return;
+  const start = state.watchWhenReady;
+  state.watchWhenReady = false;
   state.groups = groups;
   state.streamsLoading = false;
   render();
-  return true;
+  if (start) await playBest();
 }
 
 async function refreshStreams(): Promise<boolean> {
@@ -469,6 +480,10 @@ function showSourcePicker(): true {
   return true;
 }
 
+function isTvEpisode(): boolean {
+  return !!state?.openEpisode && document.documentElement.classList.contains("lantern-android-tv");
+}
+
 /** The action cluster: the one primary CTA (Watch / Resume / loading / no-source) + Quality + Sources +
  *  the extra chips (Save / Share / Trailer), all one wrapping, equal-height row. */
 function heroActions(groups: RankedGroup[], { saved, stream }: ReturnType<typeof sourceForPlayback>, extraActions: string): string {
@@ -482,6 +497,14 @@ function heroActions(groups: RankedGroup[], { saved, stream }: ReturnType<typeof
       ${extraActions}</div>`;
   }
   if (!streamCount) {
+    // Keep the same focus identity while waiting. A disabled button would send
+    // the remote to the first enabled action, which is the way back to Episodes.
+    if (isTvEpisode()) {
+      const label = state.watchWhenReady ? "Starting when ready…" : "Watch · Finding the best source…";
+      return `<div class="hero-actions">
+        <button class="btn-primary" data-action="play-best" aria-busy="true"><span class="spinner" aria-hidden="true"></span><span>${label}</span></button>
+        ${extraActions}</div>`;
+    }
     return `<div class="hero-actions">
       <button class="btn-primary is-disabled" disabled><span class="spinner" aria-hidden="true"></span><span>Finding the best source…</span></button>
       ${extraActions}</div>`;
@@ -933,7 +956,7 @@ async function playStream(stream: Stream, selection: "automatic" | "manual"): Pr
       onClose: () => { if (state === detail) render(); },
       subtitles: globalThis.lantern && meta
         ? (source) => fetchSubtitles(subtitleAddons, meta.type, episode?.id ?? meta.id,
-          globalThis.lantern?.platform === "android" ? source : undefined)
+          globalThis.lantern?.platform === "android" ? source : undefined, getSettings().subtitleLang)
         : undefined,
     });
     return;
@@ -1021,7 +1044,14 @@ function nextEpisode(current: Video): Video | null {
 }
 
 async function playBest(): Promise<boolean> {
-  if (!state || state.streamsLoading) return true;
+  if (!state) return true;
+  if (state.streamsLoading) {
+    if (isTvEpisode() && !state.watchWhenReady) {
+      state.watchWhenReady = true;
+      render();
+    }
+    return true;
+  }
   const { saved, stream } = sourceForPlayback(rankedFiltered());
   if (!stream && saved) return showSourcePicker();
   if (stream) await playStream(stream, "automatic");
@@ -1086,22 +1116,28 @@ async function openEpisode(videoId: string | undefined, playWhenReady = false): 
   detail.sourceFilter = null;
   detail.pickerOpen = false;
   detail.pickerTier = null;
-  const loaded = await loadStreams(detail.type, episode.id);
-  if (playWhenReady && loaded && state === detail && detail.openEpisode === episode) return playBest();
+  await loadStreams(detail.type, episode.id, playWhenReady);
   return true;
 }
 
 async function closeEpisode(): Promise<boolean> {
   if (!state) return true;
+  const returnId = isTvEpisode() ? state.openEpisode?.id : undefined;
   streamReqToken++; // do not publish the closed episode's in-flight sources onto the series page
   state.openEpisode = null;
   state.groups = [];
   state.streamsLoading = false;
+  state.watchWhenReady = false;
   state.sourcePage = 0;
   state.showAllSources = false;
   state.sourceFilter = null;
   state.pickerOpen = false;
   state.pickerTier = null;
   render();
+  if (returnId) {
+    const list = hostEl?.querySelector(".episodes");
+    if (list) Array.from(list.querySelectorAll<HTMLButtonElement>(".episode"))
+      .find(row => row.dataset.videoId === returnId)?.focus();
+  }
   return true;
 }

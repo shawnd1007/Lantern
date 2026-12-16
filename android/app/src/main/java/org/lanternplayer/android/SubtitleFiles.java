@@ -2,6 +2,7 @@ package org.lanternplayer.android;
 
 import android.net.Uri;
 import android.util.Base64;
+import androidx.media3.common.C;
 import androidx.media3.common.Format;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
@@ -35,6 +36,7 @@ final class SubtitleFiles {
 
             Uri data = Uri.parse("data:" + mime + ";base64," + Base64.encodeToString(bytes, Base64.NO_WRAP));
             return new MediaItem.SubtitleConfiguration.Builder(data).setMimeType(mime)
+                    .setSelectionFlags(track.optBoolean("forced") ? C.SELECTION_FLAG_FORCED : 0)
                     .setLanguage(track.optString("lang")).setLabel(track.optString("label", null)).build();
         } catch (IOException | RuntimeException unavailable) {
             return null;

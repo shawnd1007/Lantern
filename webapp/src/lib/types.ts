@@ -77,6 +77,7 @@ export interface SubtitleTrack {
   url: string;
   lang: string;
   label?: string;
+  forced?: boolean;
 }
 
 /** A short manifest summary: name + the catalogs and resources an add-on exposes. */

@@ -2,6 +2,13 @@
 
 Record user-visible features and fixes here when pushing them to GitHub. When publishing a build, include the same highlights in its release notes.
 
+## Android and TV 0.6.9 · 2026-12-16
+
+- After you choose a TV episode, **Watch** stays focused while Lantern finds sources. Press Select during the search to start once a source is ready. Choosing **Episodes** returns to the same row.
+- On Fire TV and Android TV, **Forced only** now selects translations for foreign dialogue when available. The default language is English. Existing language preferences and an explicit Off setting are preserved.
+- In **Settings → Audio & Subtitles**, choose from 28 languages and select **Always** for full subtitles, **Forced only** for translations or **Off**. Your profile remembers the choice. Changes in the player apply to the current video.
+- Android now includes [OpenSubtitles v3](https://opensubtitles-v3.strem.io/manifest.json) by default for supported movies and series. Availability depends on the title and language.
+
 ## Android and TV 0.6.8 · 2026-12-16
 
 - Use the D-pad across all eight tabs. In Library, press Down on the last row to return to Continue Watching. Press Select to open it. Back from a title returns to its poster.

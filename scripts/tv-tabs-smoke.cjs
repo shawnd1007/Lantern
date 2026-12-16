@@ -10,8 +10,8 @@ const { once } = require("node:events");
 const { setTimeout: delay } = require("node:timers/promises");
 const assert = require("node:assert/strict");
 
-const renderer = join(__dirname, "../webapp/dist");
-const width = Number(process.argv[2] || 960);
+const renderer = process.env.LANTERN_RENDERER || join(__dirname, "../webapp/dist");
+const width = Number(process.argv.slice(2).find(arg => !arg.startsWith("--")) || 960);
 const mime = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml" };
 
 function installFixture() {
@@ -52,14 +52,14 @@ function installFixture() {
   };
 }
 
-const server = createServer(async (req, res) => {
+const rendererServer = fixture => createServer(async (req, res) => {
   const url = new URL(req.url, "http://localhost");
   const name = url.pathname === "/" ? "/index.html" : url.pathname;
   if (!/^\/[a-zA-Z0-9./_-]+$/.test(name) || name.includes("..")) return res.writeHead(404).end();
   try {
     const data = await readFile(join(renderer, name));
     res.writeHead(200, { "Content-Type": mime[extname(name)], "Content-Security-Policy": "img-src 'self' data:; connect-src 'self'" });
-    res.end(name === "/index.html" ? data.toString().replace("<script", "<script>(" + installFixture + ")()</script><script") : data);
+    res.end(name === "/index.html" ? data.toString().replace("<script", "<script>(" + fixture + ")()</script><script") : data);
   } catch { res.writeHead(404).end(); }
 });
 
@@ -72,7 +72,8 @@ async function until(test, description) {
   throw Error("Timed out waiting for " + description);
 }
 
-async function main() {
+async function main({ fixture = installFixture, hash = "#/", run } = {}) {
+  const server = rendererServer(fixture);
   const profile = await mkdtemp(join(tmpdir(), "lantern-tabs-"));
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -118,8 +119,13 @@ async function main() {
     }
     await cdp("Emulation.setDeviceMetricsOverride", { width, height: Math.round(width * 9 / 16), deviceScaleFactor: 1920 / width, mobile: false });
     await cdp("Runtime.enable");
-    await cdp("Page.navigate", { url: origin + "/#/" });
+    await cdp("Page.navigate", { url: origin + "/" + hash });
     const waitFor = selector => until(() => evaluate("!!document.querySelector(" + JSON.stringify(selector) + ")"), selector);
+    if (run) {
+      await run({ evaluate, press, waitFor, until, width });
+      assert.deepEqual(errors, []);
+      return;
+    }
     await waitFor(".featured .btn-primary");
     const background = () => evaluate("getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()");
     assert.equal(await background(), "#000000", "Android TV should start in OLED Black");
@@ -258,4 +264,5 @@ function focusInfo() {
   };
 }
 
-main().catch(error => { console.error(error); process.exitCode = 1; });
+module.exports = main;
+if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });

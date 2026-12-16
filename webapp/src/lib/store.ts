@@ -1,5 +1,6 @@
 import type { Addon, MetaItem } from "./types";
 import { CINEMETA_URL, loadAddon, normalizeAddonUrl } from "./addon";
+import { isOpenSubtitles, openSubtitles } from "./openSubtitles";
 import { activeScope, activeProfileId } from "./profiles";
 import { nativeAddonIdentity, type NativeSyncProjection } from "./nativeSyncProjection";
 import { parseSourcePreference, type SourcePreference } from "./sourcePreference";
@@ -147,11 +148,17 @@ function persist(urls: string[]): void {
  *  show its own error); a user add-on failing is dropped from this session's list. */
 export async function loadInstalledAddons(): Promise<Addon[]> {
   const urls = installedUrls();
-  const results = await Promise.allSettled(urls.map((u) => loadAddon(u)));
+  // Defaults belong to the APK, not the user's synced add-on list. Respect
+  // restricted profiles and an explicit account-level disable on upgrades.
+  const android = globalThis.lantern?.platform === "android";
+  const disabled = nativeProfile()?.settings.disabledAddons;
+  const includeSubtitles = android && urls.length && !(Array.isArray(disabled) && disabled.some(isOpenSubtitles));
+  const results = await Promise.allSettled(urls.filter(u => !android || !isOpenSubtitles(u)).map((u) => loadAddon(u)));
   const addons: Addon[] = [];
   for (const r of results) {
     if (r.status === "fulfilled") addons.push(r.value);
   }
+  if (includeSubtitles) addons.splice(addons[0]?.transportUrl === CINEMETA_URL ? 1 : 0, 0, openSubtitles);
   return addons;
 }
 

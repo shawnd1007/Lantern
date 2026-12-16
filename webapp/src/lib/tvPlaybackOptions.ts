@@ -107,6 +107,20 @@ export class TvPlaybackOptions {
       if (valueLabel.textContent !== value) valueLabel.textContent = value;
     }
     if (this.active?.field.disabled) this.close();
+    // The player can report the selected track after this menu was opened,
+    // particularly when an add-on delivers subtitles after playback starts.
+    if (this.active?.field.hasAttribute("data-native-subtitles")) {
+      const field = this.active.field;
+      const available = choices(field);
+      const buttons = Array.from(this.list.querySelectorAll("button"));
+      if (available.length !== buttons.length || available.some((choice, i) =>
+        choice.value !== buttons[i].value || choice.label !== buttons[i].textContent)) {
+        const focused = buttons.find(button => button === document.activeElement);
+        this.populate(this.active, available, focused);
+      } else {
+        for (const button of buttons) button.setAttribute("aria-pressed", String(button.value === field.value));
+      }
+    }
   }
 
   isOpen(): boolean {
@@ -135,12 +149,22 @@ export class TvPlaybackOptions {
     if (!available.length) return;
     this.active = control;
     this.heading.textContent = control.title;
+    this.host.classList.add("lantern-tv-options-open");
+    this.dialog.hidden = false;
+    control.button.setAttribute("aria-expanded", "true");
+    this.populate(control, available);
+  }
+
+  private populate(control: Control, available: Choice[], focused?: HTMLButtonElement): void {
     this.list.textContent = "";
     let selected: HTMLButtonElement | null = null;
+    let restore: HTMLButtonElement | null = null;
     for (const choice of available) {
       const option = document.createElement("button");
       option.type = "button";
+      option.value = choice.value;
       option.textContent = choice.label;
+      if (focused?.value === choice.value && focused.textContent === choice.label) restore = option;
       const active = control.field.value === choice.value;
       option.setAttribute("aria-pressed", String(active));
       if (active) selected = option;
@@ -156,9 +180,8 @@ export class TvPlaybackOptions {
       };
       this.list.append(option);
     }
-    this.host.classList.add("lantern-tv-options-open");
-    this.dialog.hidden = false;
-    control.button.setAttribute("aria-expanded", "true");
-    (selected ?? this.list.querySelector("button"))?.focus();
+    if (!this.dialog.contains(document.activeElement)) {
+      (restore ?? selected ?? this.list.querySelector("button"))?.focus();
+    }
   }
 }

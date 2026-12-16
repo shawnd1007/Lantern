@@ -56,7 +56,8 @@ import org.json.JSONObject;
 @UnstableApi
 final class MediaPlayback {
     private record Track(Tracks.Group group, int index) {}
-    private record SubtitleAttachment(MediaItem originalItem, TrackSelectionParameters originalSelection) {}
+    private record SubtitleAttachment(MediaItem originalItem, TrackSelectionParameters originalSelection,
+                                      Tracks originalTracks) {}
 
     private static final class PendingSubtitles {
         final MediaItem.SubtitleConfiguration[] tracks;
@@ -143,6 +144,7 @@ final class MediaPlayback {
     private MediaItem item;
     private PendingSubtitles pendingSubtitles;
     private SubtitleAttachment subtitleAttachment;
+    private SubtitleSelection subtitleSelection;
     private Consumer<Boolean> startResult;
     private boolean failed;
     private boolean fullscreen;
@@ -199,6 +201,8 @@ final class MediaPlayback {
                     .setMediaSourceFactory(new DefaultMediaSourceFactory(networkAndSubtitles)).build();
             player.setAudioAttributes(AudioAttributes.DEFAULT, true);
             player.setHandleAudioBecomingNoisy(true);
+            subtitleSelection = new SubtitleSelection(input.optString("subtitlesMode", television ? "forced" : "off"),
+                    input.optString("subtitleLang", "en"));
             player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
                     .setPreferredAudioLanguages("en", "eng").setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build());
             player.setVolume(volume);
@@ -222,6 +226,11 @@ final class MediaPlayback {
             });
             player.addListener(new Player.Listener() {
                 private boolean triedHls;
+
+                @Override
+                public void onTracksChanged(Tracks tracks) {
+                    if (player == session && !failed && subtitleSelection != null) applySubtitlePreference(tracks);
+                }
 
                 @Override
                 public void onPlaybackStateChanged(int state) {
@@ -419,10 +428,13 @@ final class MediaPlayback {
         for (int id = 0; id < available.size(); id++) {
             Track track = available.get(id);
             Format format = track.group.getTrackFormat(track.index);
-            tracks.put(new JSONObject().put("id", id).put("selected", track.group.isTrackSelected(track.index))
+            JSONObject info = new JSONObject().put("id", id).put("selected", track.group.isTrackSelected(track.index))
                     .put("type", track.group.getType() == C.TRACK_TYPE_AUDIO ? "audio" : "sub")
                     .put("title", format.label == null ? "" : format.label)
-                    .put("lang", format.language == null ? "" : format.language));
+                    .put("lang", format.language == null ? "" : format.language);
+            if (track.group.getType() == C.TRACK_TYPE_TEXT && SubtitleSelection.isForced(format.label,
+                    (format.selectionFlags & C.SELECTION_FLAG_FORCED) != 0)) info.put("forced", true);
+            tracks.put(info);
         }
         return state.put("tracks", tracks);
     }
@@ -438,20 +450,85 @@ final class MediaPlayback {
         return tracks;
     }
 
+    private void applySubtitlePreference(Tracks tracks) {
+        // Media3 announces embedded tracks first, then announces the merged set
+        // if sidecars arrive. Keep the first equally ranked track in source order.
+        int best = 0;
+        Track chosen = null;
+        for (Tracks.Group group : tracks.getGroups()) {
+            if (group.getType() != C.TRACK_TYPE_TEXT) continue;
+            for (int i = 0; i < group.length; i++) {
+                if (!group.isTrackSupported(i)) continue;
+                Format format = group.getTrackFormat(i);
+                if ((format.roleFlags & C.ROLE_FLAG_COMMENTARY) != 0) continue;
+                int score = subtitleSelection.score(format.language, format.label,
+                        (format.selectionFlags & C.SELECTION_FLAG_FORCED) != 0,
+                        (format.roleFlags & (C.ROLE_FLAG_CAPTION | C.ROLE_FLAG_DESCRIBES_MUSIC_AND_SOUND)) != 0);
+                if (score > best) {
+                    best = score;
+                    chosen = new Track(group, i);
+                }
+            }
+        }
+        setSubtitleTrack(chosen);
+    }
+
+    private void setSubtitleTrack(Track chosen) {
+        TrackSelectionParameters current = player.getTrackSelectionParameters();
+        // Changing selection triggers another onTracksChanged callback.
+        if (chosen == null) {
+            if (current.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT)) return;
+            player.setTrackSelectionParameters(current.buildUpon().clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build());
+        } else {
+            TrackGroup group = chosen.group.getMediaTrackGroup();
+            TrackSelectionOverride override = new TrackSelectionOverride(group, chosen.index);
+            if (!current.disabledTrackTypes.contains(C.TRACK_TYPE_TEXT) && override.equals(current.overrides.get(group))) return;
+            player.setTrackSelectionParameters(current.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                    .setOverrideForType(override).build());
+        }
+    }
+
+    private void chooseSubtitleManually(Track track) {
+        // Includes Off. Neither a late sidecar nor an audio switch can take over
+        // after the viewer has made a choice for this source.
+        subtitleSelection = null;
+        if (subtitleAttachment != null) {
+            // If a merge fails during buffering, restore the latest choice on the
+            // original video. A failed sidecar itself cannot be restored.
+            TrackSelectionParameters.Builder fallback = subtitleAttachment.originalSelection.buildUpon()
+                    .clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true);
+            if (track != null) {
+                for (Tracks.Group group : subtitleAttachment.originalTracks.getGroups()) {
+                    if (group.getType() != C.TRACK_TYPE_TEXT || track.index >= group.length) continue;
+                    TrackGroup original = group.getMediaTrackGroup();
+                    if (!("0:" + original.id).equals(track.group.getMediaTrackGroup().id)) continue;
+                    fallback.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                            .setOverrideForType(new TrackSelectionOverride(original, track.index));
+                    break;
+                }
+            }
+            subtitleAttachment = new SubtitleAttachment(subtitleAttachment.originalItem, fallback.build(),
+                    subtitleAttachment.originalTracks);
+        }
+        setSubtitleTrack(track);
+    }
+
     private void selectTrack(String type, int index) {
         if (player == null) return;
         int trackType = "audio".equals(type) ? C.TRACK_TYPE_AUDIO : C.TRACK_TYPE_TEXT;
-        TrackSelectionParameters.Builder parameters = player.getTrackSelectionParameters().buildUpon();
         if (index == -1 && trackType == C.TRACK_TYPE_TEXT) {
-            player.setTrackSelectionParameters(parameters.clearOverridesOfType(trackType).setTrackTypeDisabled(trackType, true).build());
+            chooseSubtitleManually(null);
             return;
         }
         List<Track> tracks = tracks();
         if (index < 0 || index >= tracks.size()) return;
         Track track = tracks.get(index);
         if (track.group.getType() != trackType) return;
-        player.setTrackSelectionParameters(parameters.setTrackTypeDisabled(trackType, false)
-                .setOverrideForType(new TrackSelectionOverride(track.group.getMediaTrackGroup(), track.index)).build());
+        if (trackType == C.TRACK_TYPE_TEXT) chooseSubtitleManually(track);
+        else player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
+                    .setTrackTypeDisabled(trackType, false)
+                    .setOverrideForType(new TrackSelectionOverride(track.group.getMediaTrackGroup(), track.index)).build());
     }
 
     private void updateSubtitles(JSONArray tracks) {
@@ -486,7 +563,7 @@ final class MediaPlayback {
         }
         if (subtitles.isEmpty()) return;
         TrackSelectionParameters selection = player.getTrackSelectionParameters();
-        subtitleAttachment = new SubtitleAttachment(item, selection);
+        subtitleAttachment = new SubtitleAttachment(item, selection, player.getCurrentTracks());
         if (!selection.overrides.isEmpty()) {
             TrackSelectionParameters.Builder merged = selection.buildUpon();
             for (TrackSelectionOverride override : selection.overrides.values()) {
@@ -615,6 +692,7 @@ final class MediaPlayback {
     private void stop(boolean keepSettings) {
         cancelSubtitleLoads();
         subtitleAttachment = null;
+        subtitleSelection = null;
         settleStart(false);
         if (player != null) {
             ExoPlayer previous = player;

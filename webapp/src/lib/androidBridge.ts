@@ -1,4 +1,5 @@
 import type { MpvStatus, NativeProgress } from "./desktop";
+import { getSettings } from "./settings";
 
 interface AndroidPort {
   postMessage(message: string): void;
@@ -97,6 +98,10 @@ function install(host: AndroidWindow, port: AndroidPort, tv: boolean): void {
     play: (input) => {
       progressAt = 0;
       reportedEnd = false;
+      if (tv) {
+        const { subtitlesMode, subtitleLang } = getSettings();
+        return request("play", { ...input, subtitlesMode, subtitleLang });
+      }
       return request("play", input);
     },
     playExternal: (input) => request("playExternal", input),

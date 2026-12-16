@@ -11,6 +11,8 @@ import type {
   SubtitleTrack,
 } from "./types";
 import { isNativeAddonManifest } from "./nativeSyncProjection";
+import { matchesSubtitleLanguage } from "./subtitleLanguages";
+import { isOpenSubtitles } from "./openSubtitles";
 
 // The Stremio add-on protocol client. This is the web equivalent of the embedded stremio-core engine:
 // instead of dispatching JSON actions to a Rust runtime (the desktop/iOS path), we resolve add-on
@@ -341,9 +343,16 @@ function subtitleTracks(value: unknown, unwrapStremioProxy: boolean): SubtitleTr
       }
     }
     if (!/^https?:\/\//i.test(url)) return [];
-    return [{ url, lang: track.lang, id: typeof track.id === "string" ? track.id : undefined,
+    const forced = track.forced === true || (typeof track.subtitleFileName === "string" &&
+      /(?:^|[ ._\-])forced(?:[ ._\-]|$)/i.test(track.subtitleFileName) &&
+      !/\b(?:non|not|no)[ ._\-]+forced/i.test(track.subtitleFileName));
+    return [{ url, lang: track.lang, ...(forced ? { forced: true } : {}), id: typeof track.id === "string" ? track.id : undefined,
       label: typeof track.label === "string" ? track.label : undefined }];
   });
+}
+
+function forcedTrack(track: SubtitleTrack): boolean {
+  return !!track.forced || /\bforced\b/i.test(track.label ?? "");
 }
 
 function subtitleExtras(stream: Stream): string {
@@ -366,17 +375,25 @@ function subtitleExtras(stream: Stream): string {
 }
 
 /** Android passes its active stream to include its own subtitle tracks and look up matching releases. */
-export async function fetchSubtitles(addons: Addon[], type: string, id: string, stream?: Stream): Promise<SubtitleTrack[]> {
+export async function fetchSubtitles(addons: Addon[], type: string, id: string, stream?: Stream, language?: string): Promise<SubtitleTrack[]> {
   const candidates = addons.filter((a) => supportsResource(a, "subtitles", type, id));
   const resource = `subtitles/${encodeURIComponent(type)}/${encodeId(id)}`;
   const extras = stream ? subtitleExtras(stream) : "";
   const groups = await Promise.all(
     candidates.map(async (addon): Promise<SubtitleTrack[]> => {
-      for (const path of extras ? [`${resource}/${extras}.json`, `${resource}.json`] : [`${resource}.json`]) {
+      // The built-in service needs only the public title/episode ID. Do not send file details.
+      const builtIn = isOpenSubtitles(addon.transportUrl);
+      if (builtIn && !/^tt\d+(?::\d+:\d+)?$/.test(id)) return [];
+      for (const path of extras && !builtIn ? [`${resource}/${extras}.json`, `${resource}.json`] : [`${resource}.json`]) {
         try {
           const url = addonResourceUrl(addon.transportUrl, path);
           const data = await fetchJson<{ subtitles?: SubtitleTrack[] }>(url, stream ? 4000 : undefined);
           const tracks = subtitleTracks(data.subtitles, !!stream);
+          if (builtIn && stream) {
+            // Avoid downloading a subtitle file for every language on every play.
+            const local = tracks.filter(track => matchesSubtitleLanguage(track.lang, language || "en"));
+            return local.filter((track, index) => local.findIndex(other => forcedTrack(other) === forcedTrack(track)) === index);
+          }
           if (tracks.length) return tracks;
         } catch {
           // An add-on may only understand the title-level URL.
@@ -404,7 +421,16 @@ export async function fetchSubtitles(addons: Addon[], type: string, id: string, 
       return true;
     });
     const languageCounts = new Map<string, number>();
-    return [...primary, ...variants].slice(0, 16).map((track) => {
+    const ordered = [...primary, ...variants];
+    // A later forced variant must survive the native player's 16-file limit.
+    if (language) {
+      const preferred = ordered.filter(track => matchesSubtitleLanguage(track.lang, language));
+      for (const forced of [true, false]) {
+        const track = preferred.find(t => forcedTrack(t) === forced);
+        if (track) ordered.unshift(...ordered.splice(ordered.indexOf(track), 1));
+      }
+    }
+    return ordered.slice(0, 16).map((track) => {
       const language = track.lang.toLowerCase();
       const index = (languageCounts.get(language) ?? 0) + 1;
       languageCounts.set(language, index);

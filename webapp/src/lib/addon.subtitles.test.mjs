@@ -13,6 +13,7 @@ registerHooks({ resolve(specifier, context, next) {
 } });
 
 const { fetchSubtitles } = await import("./addon.ts");
+const { openSubtitles } = await import("./openSubtitles.ts");
 const addon = {
   transportUrl: "https://addon.example/config/manifest.json",
   manifest: { id: "subtitle-addon", name: "Subtitle add-on", resources: ["subtitles"], types: ["series"] },
@@ -67,4 +68,35 @@ test("existing title-only consumers still get one option per language", async ()
   } };
   const tracks = await fetchSubtitles([addon], "series", "tt123:1:2");
   assert.deepEqual(tracks.map(({ lang }) => lang), ["eng", "fra"]);
+});
+
+test("OpenSubtitles v3 uses public episode IDs and preserves both preferred-language options under the limit", async () => {
+  const requests = [];
+  const full = track("full.srt", "spa");
+  const forced = { ...track("forced.srt", "spa"), subtitleFileName: "sample.es.forced.srt" };
+  globalThis.lantern = { requestAddon: async url => {
+    requests.push(url);
+    return { subtitles: [track("other.vtt", "eng"), full, track("duplicate.srt", "spa"), forced] };
+  } };
+  const stream = { behaviorHints: { filename: "private.mkv", videoHash: "1234" },
+    subtitles: Array.from({ length: 20 }, (_, i) => track("embedded-" + i, "lang-" + i)) };
+  const tracks = await fetchSubtitles([openSubtitles], "series", "tt123:6:2", stream, "es");
+  assert.equal(tracks.length, 16);
+  assert.equal(tracks[0].url, full.url);
+  assert.equal(tracks[1].url, forced.url);
+  assert.equal(tracks[1].forced, true);
+  await fetchSubtitles([openSubtitles], "series", "tt123:private", stream, "es");
+  assert.deepEqual(requests, ["https://opensubtitles-v3.strem.io/subtitles/series/tt123:6:2.json"]);
+});
+
+test("Android default add-ons are installed once, including upgrades, without modifying saved add-ons", async () => {
+  const { loadInstalledAddons } = await import("./store.ts");
+  let saved = [];
+  globalThis.localStorage = { getItem: key => key === "vortx.web.addons.v1" ? JSON.stringify(saved) : null };
+  globalThis.lantern = { platform: "android", requestAddon: async () => { throw Error("Offline"); } };
+  assert.deepEqual(await loadInstalledAddons(), [openSubtitles]);
+  saved = [openSubtitles.transportUrl, openSubtitles.transportUrl];
+  assert.deepEqual(await loadInstalledAddons(), [openSubtitles]);
+  delete globalThis.lantern.platform;
+  assert.deepEqual(await loadInstalledAddons(), []);
 });

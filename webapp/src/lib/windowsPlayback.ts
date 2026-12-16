@@ -4,6 +4,7 @@ import { getSettings, SUB_MIN, SUB_MAX, updateSettings } from "./settings";
 import type { MpvStatus } from "./desktop";
 import { TvPlaybackOptions } from "./tvPlaybackOptions";
 import { TvPlaybackTimeline } from "./tvPlaybackTimeline";
+import { subtitleLanguage } from "./subtitleLanguages";
 import type { AndroidAspectRatio } from "./lantern";
 
 const FULLSCREEN_CONTROLS_IDLE_MS = 3000;
@@ -320,7 +321,15 @@ export class WindowsPlayback {
       const available = tracks.filter((track) => track.type === type);
       const choices = type === "sub" ? [new Option("Off", "no")] : [];
       for (const track of available) {
-        choices.push(new Option(track.title || track.lang || "Track " + track.id, String(track.id)));
+        let label = track.title || track.lang || "Track " + track.id;
+        if (this.tv && type === "sub") {
+          const language = subtitleLanguage(track.lang)?.[1] || track.lang;
+          const title = track.forced && !/\bforced\b/i.test(track.title)
+            ? "Forced for foreign language" : track.title;
+          label = language && title && !title.toLowerCase().includes(language.toLowerCase())
+            ? `${language} · ${title}` : title || language || label;
+        }
+        choices.push(new Option(label, String(track.id)));
       }
       if (!choices.length) choices.push(new Option("—", ""));
       select.length = 0;

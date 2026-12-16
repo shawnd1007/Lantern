@@ -137,7 +137,7 @@ export interface MpvStatus {
   positionMs?: number;
   durationMs?: number;
   seekable?: boolean;
-  tracks?: { id: number; type: "audio" | "sub"; selected: boolean; title: string; lang: string }[];
+  tracks?: { id: number; type: "audio" | "sub"; selected: boolean; title: string; lang: string; forced?: boolean }[];
 }
 
 // Play and stop share one ordered lane. The generation increments when a request is MADE, so a newer
