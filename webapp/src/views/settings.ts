@@ -1,3 +1,4 @@
+import { subtitleLanguage, subtitleLanguages } from "../lib/subtitleLanguages";
 import { actionOf, escapeHtml } from "../lib/dom";
 import { currentSession, signOut, accountSyncStatus } from "../lib/account";
 import { sessionOwner } from "../lib/vault";
@@ -350,19 +351,22 @@ function appearanceSection(accentID: string, background: string, textScale: numb
 }
 
 function audioSubtitlesSection(audioLang: string, subtitleLang: string, mode: SubtitlesMode): string {
+  const windows = globalThis.lantern?.platform === "windows";
   // Order and ids follow TrackPreferences.ForcedPolicy (off / forced / always). "Always" is what the webapp
   // used to call "on".
   const subMode = segmented([
     { value: "off", label: "Off", on: mode === "off" },
-    { value: "forced", label: "Forced", on: mode === "forced" },
+    { value: "forced", label: windows ? "Forced only" : "Forced", on: mode === "forced" },
     { value: "always", label: "Always", on: mode === "always" },
   ], "subtitles-mode", "mode");
   const body =
     row("Default audio", globalThis.lantern
       ? '<span class="settings-row-sub">English when available</span>'
       : langSelect("audio-lang", audioLang, "Original")) +
-    row("Subtitle language", langSelect("subtitle-lang", subtitleLang, "None")) +
+    row("Subtitle language", windows ? windowsSubtitleSelect(subtitleLang) : langSelect("subtitle-lang", subtitleLang, "None")) +
     row("Subtitles", subMode);
+  if (windows) return group("Audio & Subtitles", body,
+    "Forced only shows translations for foreign dialogue when available. Always shows full subtitles in your chosen language. The player menu changes only the current video.");
   return group("Audio & Subtitles", body, globalThis.lantern
     ? "Choose a different track in the player while watching."
     : "Preferred languages are requested when a source offers multiple tracks.");
@@ -514,6 +518,16 @@ function secretField(id: string, key: string, value: string, placeholder: string
       spellcheck="false" aria-label="${escapeHtml(placeholder)}" />
     <button type="button" class="chip secret-reveal" data-action="toggle-secret" data-target="${id}" aria-label="Show or hide ${escapeHtml(placeholder)}">Show</button>
   </span>`;
+}
+
+function windowsSubtitleSelect(value: string): string {
+  const code = subtitleLanguage(value)?.[0] ?? value;
+  const options = subtitleLanguages.map(([id, name]) =>
+    `<option value="${id}"${code === id ? " selected" : ""}>${name}</option>`);
+  if (code && !subtitleLanguages.some(([id]) => id === code)) {
+    options.unshift(`<option value="${escapeHtml(code)}" selected>${escapeHtml(code)}</option>`);
+  }
+  return `<label><select id="subtitle-lang" data-select="subtitle-lang">${options.join("")}</select></label>`;
 }
 
 function langSelect(id: string, value: string, defaultLabel: string): string {

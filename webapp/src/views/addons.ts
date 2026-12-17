@@ -1,5 +1,6 @@
 import type { Addon } from "../lib/types";
 import { CINEMETA_URL } from "../lib/addon";
+import { openSubtitles } from "../lib/openSubtitles";
 import { addAddon, removeAddon } from "../lib/store";
 import { actionOf, escapeHtml, httpUrl } from "../lib/dom";
 
@@ -62,8 +63,8 @@ function addonRow(addon: Addon): string {
     ? `<img class="addon-logo" src="${escapeHtml(logo)}" alt="" />`
     : `<div class="addon-logo addon-logo-empty" aria-hidden="true">${escapeHtml((manifest.name ?? "?").slice(0, 1))}</div>`;
   const types = (manifest.types ?? []).join(", ");
-  const isCinemeta = transportUrl === CINEMETA_URL;
-  const removeBtn = isCinemeta
+  const isDefault = transportUrl === CINEMETA_URL || addon === openSubtitles;
+  const removeBtn = isDefault
     ? `<span class="chip chip-static">Default</span>`
     : `<button class="chip" data-action="remove-addon" data-url="${escapeHtml(transportUrl)}">Remove</button>`;
   // Add-ons that expose a configuration page (debrid keys, catalog options) get a Configure link that

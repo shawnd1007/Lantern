@@ -1,4 +1,5 @@
 import "./styles/app.css";
+import "./styles/windows.css";
 import "./styles/tv.css"; // 10-foot presentation; scoped under html.tv, inert unless the TV layer turns on
 
 import type { Addon } from "./lib/types";
@@ -11,7 +12,7 @@ import { close as closePlayer, isPlayerOpen } from "./lib/player";
 import { isDesktop, primeTorrentServer } from "./lib/desktop";
 import { icon } from "./lib/icons";
 import { initCardMenu } from "./lib/cardmenu";
-import { disposeFeatured, loadBoard, renderBoardShell } from "./views/board";
+import { continueWatchingRail, disposeFeatured, loadBoard, renderBoardShell } from "./views/board";
 import {
   discoverTypes,
   loadDiscover,
@@ -125,17 +126,20 @@ let browseReturn: HTMLAnchorElement | null = null;
 let libraryReturn: { key: string; scroll: number } | undefined;
 
 function closeDetailPage(): void {
-  if (["genres", "catalog", "search", "library"].includes(lastSurface) && history.length > 1) history.back();
+  if (history.length > 1 && (globalThis.lantern?.platform === "windows" || ["genres", "catalog", "search", "library"].includes(lastSurface))) history.back();
   else navigate({ name: "home" });
 }
 let focusSearchOnRender = false;
 
 async function renderRoute(route: Route): Promise<void> {
+  const windows = globalThis.lantern?.platform === "windows";
+  const keepBoard = windows && (lastSurface === "home" || lastSurface === "discover");
   const returningToLibrary = previousRoute === "detail" && route.name === "library";
   if (route.name !== "detail" && route.name !== "library") libraryReturn = undefined;
   const returningToSearch = previousRoute === "detail" && route.name === "search";
   const returningToBrowse = previousRoute === "detail" && location.hash === browseHash
-    && (route.name === "genres" || route.name === "catalog");
+    && (route.name === "genres" || route.name === "catalog" || (keepBoard && route.name === lastSurface));
+  const changingSurface = route.name !== lastSurface;
   previousRoute = route.name;
   if (route.name !== "detail") lastSurface = route.name;
   disposeLogin(); disposeApprove();
@@ -150,11 +154,20 @@ async function renderRoute(route: Route): Promise<void> {
   // Leaving Detail for any non-detail route tears the overlay down.
   if (route.name !== "detail") setDetailVisible(false);
 
-  // Stop the Home featured-hero rotation before painting any route; the Home case re-arms it. Without
-  // this the rotation interval keeps firing against a detached DOM after the user navigates away.
-  disposeFeatured();
+  // Windows details overlay the current board. Keep loaded pages and rail positions until the board is replaced.
+  if (!keepBoard || (route.name !== "detail" && !returningToBrowse)) disposeFeatured();
   if (returningToSearch && restoreSearchFocus(route.query, addons)) return;
   if (returningToBrowse) {
+    if (route.name === "home") {
+      const rail = mainHost().querySelector('[aria-labelledby="rail-cw"]');
+      const offset = rail?.querySelector(".rail")?.scrollLeft ?? 0;
+      const top = browseReturn?.getBoundingClientRect().top;
+      rail?.remove();
+      mainHost().querySelector("#featured")?.insertAdjacentHTML("afterend", continueWatchingRail());
+      const updated = mainHost().querySelector('[aria-labelledby="rail-cw"] .rail');
+      if (updated) updated.scrollLeft = offset;
+      if (top !== undefined && browseReturn?.isConnected) window.scrollBy(0, browseReturn.getBoundingClientRect().top - top);
+    }
     const title = mainHost().querySelector("h1")?.textContent;
     if (title) document.title = title + " · Lantern Player";
     if (browseReturn?.isConnected) browseReturn.focus({ preventScroll: true });
@@ -162,6 +175,7 @@ async function renderRoute(route: Route): Promise<void> {
     return;
   }
   if (route.name !== "detail") {
+    if (changingSurface && windows) window.scrollTo(0, 0);
     disposeGenres();
     browseHash = undefined;
     browseReturn = null;
@@ -169,6 +183,7 @@ async function renderRoute(route: Route): Promise<void> {
 
   switch (route.name) {
     case "home": {
+      if (windows) browseHash = location.hash;
       renderBoardShell(mainHost(), addons);
       await loadBoard(addons);
       return;
@@ -176,6 +191,7 @@ async function renderRoute(route: Route): Promise<void> {
     case "discover": {
       const types = discoverTypes(addons);
       const type = types.includes(route.type) ? route.type : (types[0] ?? "movie");
+      if (windows) browseHash = location.hash;
       renderDiscoverShell(mainHost(), addons, type);
       await loadDiscover(addons, type);
       return;
@@ -280,7 +296,7 @@ function wireGlobalClicks(): void {
     const tile = ev.target instanceof Element ? ev.target.closest<HTMLAnchorElement>("#library-grid a[data-tv-key]") : null;
     if (tile?.dataset.tvKey) libraryReturn = { key: tile.dataset.tvKey, scroll: window.scrollY };
     if (globalThis.lantern && ev.target instanceof Element) {
-      const card = ev.target.closest<HTMLAnchorElement>("[data-catalog-grid] a.poster");
+      const card = ev.target.closest<HTMLAnchorElement>("#main a.poster");
       if (card) browseReturn = card;
     }
     const hit = actionOf(ev.target);
@@ -371,8 +387,9 @@ function wireGlobalClicks(): void {
 
   // Escape closes the player, then the detail overlay.
   document.addEventListener("keydown", (ev) => {
-    if (globalThis.lantern?.platform === "macos" && ev.metaKey && !ev.altKey && !ev.shiftKey &&
-      !ev.ctrlKey && ev.key.toLowerCase() === "f" && !isPlayerOpen()) {
+    const find = globalThis.lantern?.platform === "macos" ? ev.metaKey && !ev.ctrlKey :
+      globalThis.lantern?.platform === "windows" && ev.ctrlKey && !ev.metaKey;
+    if (find && !ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === "f" && !isPlayerOpen()) {
       ev.preventDefault();
       if (parseRoute().name === "search") document.getElementById("search-input")?.focus();
       else {
@@ -387,7 +404,9 @@ function wireGlobalClicks(): void {
       return;
     }
     if (el("detail-host")?.classList.contains("active")) {
-      closeDetailPage();
+      const episodes = document.querySelector<HTMLButtonElement>('#detail-host [data-action="close-episode"]');
+      if (episodes && globalThis.lantern?.platform === "windows") episodes.click();
+      else closeDetailPage();
     }
   });
 }
@@ -427,11 +446,12 @@ async function start(): Promise<void> {
   const app = el("app");
   if (!app) return;
   normalizeApproveEntry(); // rescue the legacy /approve?c=..&k=.. path form into the hash route (#153)
+  if (globalThis.lantern?.platform === "windows") document.documentElement.classList.add("lantern-windows");
   applySettings(); // theme + text size live before first paint (overrides the default :root tokens)
   dismissSplash();
   app.innerHTML = APP_SHELL;
+  initCardMenu(); // Escape first dismisses the poster menu.
   wireGlobalClicks();
-  initCardMenu(); // right-click / long-press context menu on poster cards
   initTvPlatform(); // D-pad + OK + BACK remote input on webOS/Tizen; no-op in the browser
 
   // Install receiving listeners before the first async load so a fast account GET cannot be missed.

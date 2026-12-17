@@ -1,7 +1,7 @@
 const assert = require("node:assert/strict");
 const { EventEmitter } = require("node:events");
 const test = require("node:test");
-const { endedNormally, isAddonErrorVideo, isAddonErrorRequest, isCurlCertificateError, isUnavailableMedia, englishAudio } = require("./playback-policy.cjs");
+const { endedNormally, isAddonErrorVideo, isAddonErrorRequest, isCurlCertificateError, isUnavailableMedia, englishAudio, preferredSubtitle } = require("./playback-policy.cjs");
 const { SleepTimer } = require("./sleep-timer.cjs");
 const { createWindowsUpdates } = require("./updates.cjs");
 
@@ -64,6 +64,23 @@ test("English dialogue wins over default foreign audio and English commentary", 
   assert.equal(englishAudio([tracks[0]]), null);
 });
 
+test("embedded subtitle selection respects language, forced tracks and Off", () => {
+  const tracks = [
+    { type: "sub", id: 1, lang: "fra", default: true },
+    { type: "sub", id: 2, lang: "eng", forced: true },
+    { type: "sub", id: 3, lang: "en-US", "hearing-impaired": true },
+    { type: "sub", id: 4, lang: "eng", external: true },
+    { type: "sub", id: 5, lang: "eng", commentary: true },
+    { type: "sub", id: 6, lang: "eng" },
+  ];
+  assert.equal(preferredSubtitle(tracks, "always", "en")?.id, 6);
+  assert.equal(preferredSubtitle(tracks, "always", "")?.id, 1);
+  assert.equal(preferredSubtitle(tracks, "forced", "en")?.id, 2);
+  assert.equal(preferredSubtitle(tracks, "forced", "fr"), undefined);
+  assert.equal(preferredSubtitle(tracks, "always", "es"), undefined);
+  assert.equal(preferredSubtitle(tracks, "off", "en"), undefined);
+});
+
 test("sleep timer runs the selected action on schedule or at the end and cancels prior deadlines", () => {
   const actions = [];
   const callbacks = new Map();
@@ -124,4 +141,44 @@ test("a missing release feed stays in the no-release state when both error paths
   updates.act();
   await new Promise(setImmediate);
   assert.equal(updates.status().phase, "no-release");
+});
+
+test("Windows uses language names, forced markers and accessibility flags to rank subtitles", () => {
+  const sub = (id, title, lang = "und", forced = false) => ({ type: "sub", id, lang, title, forced });
+  const list = [
+    sub(1, "French forced"), sub(2, "English non-forced commentary"), sub(3, "Forced only"),
+    sub(4, "English.Forced"), sub(5, "English [SDH]"), sub(6, "English", "eng_US"),
+  ];
+  assert.equal(preferredSubtitle(list, "forced", "en").id, 4);
+  assert.equal(preferredSubtitle(list, "always", "en").id, 6);
+  assert.equal(preferredSubtitle(list.slice(0, 5), "always", "en").id, 5);
+  assert.equal(preferredSubtitle(list.slice(0, 3), "forced", "en").id, 3);
+  assert.equal(preferredSubtitle(list, "forced", "fre").id, 1);
+  assert.equal(preferredSubtitle([sub(1, "Forced: false", "en"), sub(2, "non-forced", "en")], "forced", "en"), undefined);
+  assert.equal(preferredSubtitle([sub(1, "", "nob", true)], "forced", "no").id, 1);
+});
+
+test("delayed subtitle add-ons cannot replace a manual selection or Off", async () => {
+  const { MpvPlayer } = require("./mpv.cjs");
+  const player = new MpvPlayer();
+  const url = "https://example.test/en.srt";
+  const changes = [];
+  player.current = { loaded: true, state: "playing", tracks: [], subtitleMode: "forced",
+    subtitleLang: "en", subtitleGeneration: 0, subtitleRank: 0, subtitleOptions: new Map() };
+  let loaded;
+  const opened = new Promise(resolve => { loaded = resolve; });
+  player.request = async args => {
+    if (args[0] === "sub-add") return opened;
+    if (args[0] === "get_property") return { data: [{ type: "sub", id: 3, "external-filename": url }] };
+    changes.push(args);
+    return { ok: true };
+  };
+  const tracks = [{ lang: "en", label: "Forced", url }];
+  const pending = player.subtitles(tracks);
+  assert.equal(player.current.subtitleOptions.get(url), 0);
+  await player.chooseSubtitle("no");
+  loaded({ ok: true });
+  await pending;
+  await player.subtitles(tracks);
+  assert.deepEqual(changes, [["set_property", "sid", "no"]]);
 });

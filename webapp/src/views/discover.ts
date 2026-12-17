@@ -1,3 +1,4 @@
+import { watchNextPage } from "../lib/paging";
 import type { Addon, MetaItem } from "../lib/types";
 import { catalogRefs, fetchCatalog, type CatalogRef } from "../lib/addon";
 import { escapeHtml, httpUrl } from "../lib/dom";
@@ -108,6 +109,7 @@ async function loadSelectedCatalog(): Promise<void> {
   const ref = refs.find((r) => catalogKey(r) === curKey) ?? refs[0];
   const grid = document.getElementById("discover-grid");
   const wrap = document.getElementById("discover-more-wrap");
+  if (wrap) watchNextPage(wrap);
   if (!ref) {
     if (grid) grid.innerHTML = `<p class="muted">No catalogs for this type. Add a catalog add-on.</p>`;
     if (wrap) wrap.innerHTML = "";
@@ -127,7 +129,7 @@ async function loadSelectedCatalog(): Promise<void> {
     return;
   }
   grid.innerHTML = fresh.map((m) => posterCard(m)).join("");
-  if (wrap) wrap.innerHTML = state.done ? "" : moreButton();
+  if (wrap) wrap.innerHTML = state.done || watchNextPage(wrap, loadMoreDiscover) ? "" : moreButton();
   mountFeatured(fresh.filter((m) => Boolean(httpUrl(m.background) || httpUrl(m.poster))).slice(0, 5));
 }
 
@@ -163,9 +165,10 @@ export async function loadMoreDiscover(): Promise<void> {
   state.skip += metas.length;
   const fresh = dedupe(metas, state);
   const grid = document.getElementById("discover-grid");
+  if (!fresh.length) state.done = true;
   if (grid && fresh.length) grid.insertAdjacentHTML("beforeend", fresh.map((m) => posterCard(m)).join(""));
   const wrap = document.getElementById("discover-more-wrap");
-  if (wrap) wrap.innerHTML = state.done ? "" : moreButton();
+  if (wrap) wrap.innerHTML = state.done || watchNextPage(wrap, loadMoreDiscover) ? "" : moreButton();
 }
 
 /** Keep only items not already shown for this catalog. */

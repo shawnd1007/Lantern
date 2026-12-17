@@ -2743,12 +2743,12 @@ html:has(.lantern-playback:not(.hidden)) { overflow: hidden; }
   background: #11100f;
   border-top: 1px solid #292522;
 }
-.lantern-player-controls [data-native-status] {
+.lantern-player-controls [data-native-status], .lantern-subtitle-feedback {
   margin: 0 0 8px;
   color: #ffd48d;
   font-size: 0.875rem;
 }
-.lantern-player-controls [data-native-status]:empty {
+.lantern-player-controls [data-native-status]:empty, .lantern-subtitle-feedback:empty {
   display: none;
 }
 .lantern-player-timeline {
@@ -2840,6 +2840,10 @@ html:has(.lantern-playback:not(.hidden)) { overflow: hidden; }
   max-width: 112px;
   padding: 0 5px;
 }
+.lantern-player-settings [data-native-subtitles] { max-width: clamp(96px, 18vw, 220px); }
+.lantern-subtitle-sync { display: inline-flex; align-items: center; gap: 4px; color: #e5ddd3; font-size: 0.875rem; }
+.lantern-subtitle-sync button { min-width: 30px; padding-inline: 6px; }
+.lantern-subtitle-sync [data-native-subtitle-delay="reset"] { min-width: 64px; font-variant-numeric: tabular-nums; }
 .lantern-player-volume input { width: clamp(50px, 8vw, 110px); }
 
 @media (max-width: 760px) {

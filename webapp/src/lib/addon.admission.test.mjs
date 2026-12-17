@@ -12,7 +12,7 @@ registerHooks({ resolve(specifier, context, next) {
 } });
 const stored = new Map();
 globalThis.localStorage = { getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => stored.set(key, String(value)), removeItem: (key) => stored.delete(key) };
-const { loadAddon, catalogRefs, supportsResource } = await import("./addon.ts");
+const { loadAddon, catalogRefs, supportsResource, fetchSubtitles, streamSubtitles } = await import("./addon.ts");
 const { addAddon } = await import("./store.ts");
 const base = { id: "synthetic", name: "Synthetic" };
 const respond = (manifest) => { globalThis.fetch = async () => new Response(JSON.stringify(manifest), { status: 200 }); };
@@ -66,4 +66,63 @@ test("the real installation path rejects a malformed manifest without persisting
   stored.clear(); respond({ ...base, resources: { catalog: true } });
   await assert.rejects(addAddon("https://synthetic.test/manifest.json"), /Not a valid add-on manifest/);
   assert.equal(stored.size, 0);
+});
+
+const subtitleAddon = { transportUrl: "https://captions.test/manifest.json",
+  manifest: { id: "subtitles", name: "Test captions", resources: ["subtitles"] } };
+
+test("Windows requests the actual episode and release, keeping stream tracks and same-language alternatives", async () => {
+  const attached = { lang: "eng", url: "https://media.test/sub.srt", label: "Commentary" };
+  const stream = { subtitles: [attached, attached], infoHash: "a".repeat(40), behaviorHints: {
+    filename: "Folder/Episode & Cut.mkv", videoHash: "0123456789abcdef", videoSize: "123456789",
+  } };
+  const alternatives = Array.from({ length: 12 }, (_, i) => ({ lang: "eng",
+    url: "https://sub.test/" + i, subtitleFileName: "Release " + i }));
+  let requested;
+  globalThis.fetch = async url => {
+    requested = url;
+    return Response.json({ subtitles: [attached, ...alternatives, { url: "file:///bad", lang: "en" }] });
+  };
+  const tracks = await fetchSubtitles([subtitleAddon], "series", "tt42:1:2", stream);
+  assert.equal(requested, "https://captions.test/subtitles/series/tt42:1:2/videoHash=0123456789abcdef&videoSize=123456789&filename=Episode%20%26%20Cut.mkv.json");
+  assert.equal(tracks.length, 13);
+  assert.deepEqual(tracks[0], streamSubtitles(stream)[0]);
+  assert.equal(tracks[0].source, "stream");
+  assert.equal(tracks.at(-1).label, "Release 11");
+  assert.equal(tracks.at(-1).provider, "Test captions");
+  assert.equal(tracks.at(-1).source, "addon");
+});
+
+test("legacy subtitle providers fall back to the episode ID and recover the original subtitle URL", async () => {
+  const paths = [];
+  globalThis.fetch = async url => {
+    paths.push(new URL(url).pathname);
+    if (paths.length === 1) return new Response(null, { status: 404 });
+    return Response.json({ subtitles: [{ lang: "en", forced: true,
+      url: "http://127.0.0.1:11470/subtitles.vtt?from=https%3A%2F%2Fsubs.test%2Fepisode.srt" }] });
+  };
+  const tracks = await fetchSubtitles([subtitleAddon], "series", "tt42:2:3",
+    { infoHash: "a".repeat(40), behaviorHints: { filename: "Episode.mkv" } });
+  assert.deepEqual(paths, ["/subtitles/series/tt42:2:3/filename=Episode.mkv.json", "/subtitles/series/tt42:2:3.json"]);
+  assert.equal(tracks[0].url, "https://subs.test/episode.srt");
+  assert.equal(tracks[0].forced, true);
+});
+
+test("source-supplied subtitles work without any installed subtitle add-on", async () => {
+  const stream = { subtitles: [{ lang: "fr", url: "https://media.test/fr.srt" }] };
+  assert.deepEqual(await fetchSubtitles([], "series", "tt42:1:3", stream), streamSubtitles(stream));
+  assert.equal(streamSubtitles(stream).length, 1);
+});
+
+test("the built-in subtitle service receives only public movie or episode IDs", async () => {
+  const { openSubtitles } = await import("./openSubtitles.ts");
+  const requests = [];
+  globalThis.fetch = async url => {
+    requests.push(url);
+    return Response.json({ subtitles: [] });
+  };
+  const stream = { behaviorHints: { filename: "private.mkv", videoHash: "feed", videoSize: 42 } };
+  await fetchSubtitles([openSubtitles], "series", "tt42:1:3", stream);
+  await fetchSubtitles([openSubtitles], "movie", "tt42-private", stream);
+  assert.deepEqual(requests, ["https://opensubtitles-v3.strem.io/subtitles/series/tt42:1:3.json"]);
 });

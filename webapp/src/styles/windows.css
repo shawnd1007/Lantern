@@ -1,0 +1,21 @@
+.windows-oled body { background: var(--bg); }
+.windows-oled .tabbar { background: rgb(21 21 21 / 92%); }
+.lantern-windows .tabbar { bottom: 12px; max-width: calc(100% - 24px); }
+.lantern-windows .tab { padding: 9px clamp(6px, .9vw, 16px); font-size: clamp(12px, .9rem, 16px); }
+@media (max-width: 1120px) {
+  .lantern-windows .tabbar { width: calc(100% - 24px); border-radius: 18px; left: 50%; transform: translateX(-50%); }
+  .lantern-windows .tab { flex: 1 1 auto; justify-content: center; flex-direction: column; gap: 4px; padding: 4px; font-size: 12px; }
+}
+.lantern-windows .library-mast { padding: .6rem 1rem; }
+.lantern-windows .library-mast h1 { font-size: 2rem; margin: .15rem 0; }
+.lantern-windows .library-mast p, .lantern-windows .library-eyebrow { display: none; }
+.lantern-windows .library-grid {
+  grid-template-columns: repeat(auto-fill, minmax(clamp(125px, 9.1vw, 210px), 1fr));
+  gap: 1rem .8rem;
+}
+.lantern-windows .lantern-player-actions { flex-direction: column; }
+.lantern-windows .lantern-player-settings[hidden] { display: none; }
+.lantern-windows .lantern-player-settings { justify-content: center; padding: 6px 0; }
+.lantern-windows .lantern-player-buttons { flex-wrap: wrap; width: 100%; justify-content: center; }
+.lantern-windows .lantern-player-volume { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+.lantern-windows .lantern-player-buttons button[aria-expanded=true] { border-color: var(--accent); color: var(--accent); }

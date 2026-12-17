@@ -1,4 +1,5 @@
 import type { Stream } from "./types";
+import type { SubtitlesMode } from "./settings";
 
 // The VortX desktop shell bridge. The desktop app (Tauri) loads this same web client and adds the two
 // things a browser cannot have: the VortX streaming server running in-process (so TORRENT sources play)
@@ -140,7 +141,9 @@ export interface MpvStatus {
   volume?: number;
   positionMs?: number;
   durationMs?: number;
-  tracks?: { id: number; type: "audio" | "sub"; selected: boolean; title: string; lang: string }[];
+  subtitleDelay?: number;
+  tracks?: { id: number; type: "audio" | "sub"; selected: boolean; title: string; lang: string;
+    forced?: boolean; hearingImpaired?: boolean; subtitleOption?: number }[];
 }
 
 // Play and stop share one ordered lane. The generation increments when a request is MADE, so a newer
@@ -170,7 +173,8 @@ export function nativePlaybackOwned(): boolean {
 /** Play a desktop source in mpv, optionally resuming at `startSeconds`. Resolves true once mpv owns
  *  playback, false when this request was superseded or the source cannot be played natively. */
 export function playTorrent(
-  stream: Stream, startSeconds = 0, title?: string, media?: { longForm?: boolean; live?: boolean; subtitleScale?: number },
+  stream: Stream, startSeconds = 0, title?: string,
+  media?: { longForm?: boolean; live?: boolean; subtitleScale?: number; subtitlesMode?: SubtitlesMode; subtitleLang?: string },
 ): Promise<boolean> {
   const generation = ++requestedGeneration;
   pendingGeneration = generation;

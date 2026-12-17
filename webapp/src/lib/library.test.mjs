@@ -15,6 +15,57 @@ globalThis.Element = class {
 const { renderLibrary, refreshLibraryAfterRemoval } = await import("../views/library.ts");
 const put = (key, value) => localStorage.setItem(key, JSON.stringify(value));
 
+test("Library remembers the order and each type across restarts and keeps profiles independent", async () => {
+  const { activeProfileId, addProfile, setActiveProfile } = await import("./profiles.ts");
+  const { libraryViewKey } = await import("./store.ts");
+  const owner = activeProfileId();
+  const entries = [
+    { id: "m2", type: "movie", name: "Zulu" },
+    { id: "s", type: "series", name: "Series" },
+    { id: "m1", type: "movie", name: "Alpha" },
+  ];
+  put("vortx.web.library.v1", entries);
+  put("vortx.web.cw.v1", [{ ...entries[1], resumeId: "s:1:1", position: 5, duration: 15, updatedAt: 12 }]);
+  const initial = await import("../views/library.ts?before");
+  const host = hostFixture();
+  initial.renderLibrary(host);
+  host.click({ libraryType: "series" });
+  host.click({ libraryCollection: "watchlist" });
+  host.click({ libraryType: "movie" });
+  host.click({ librarySort: "order" });
+  host.click({ libraryManage: "toggle" });
+  const reopened = await import("../views/library.ts?after");
+  reopened.renderLibrary(host);
+  assert.match(host.innerHTML, /Sort: A–Z/);
+  assert.match(host.innerHTML, /library-type-series" aria-pressed="true"/);
+  host.click({ libraryCollection: "watchlist" });
+  assert.match(host.innerHTML, /library-type-movie" aria-pressed="true"/);
+  assert.doesNotMatch(host.innerHTML, /data-action="remove-saved"/);
+  const captions = () => Array.from(host.innerHTML.matchAll(/<strong>(.*?)<\/strong>/g), m => m[1]);
+  assert.deepEqual(captions(), ["Alpha", "Zulu"]);
+  const other = addProfile("Other", "🦊");
+  put("vortx.web.library.v1." + other.id, entries);
+  reopened.renderLibrary(host);
+  assert.match(host.innerHTML, /Sort: Recent/);
+  assert.deepEqual(captions(), ["Zulu", "Series", "Alpha"]);
+  setActiveProfile(owner);
+  reopened.renderLibrary(host);
+  host.click({ libraryCollection: "watchlist" });
+  assert.deepEqual(captions(), ["Alpha", "Zulu"]);
+  host.click({ librarySort: "order" });
+  host.click({ libraryType: "all" });
+  const reset = await import("../views/library.ts?reset");
+  reset.renderLibrary(host);
+  host.click({ libraryCollection: "watchlist" });
+  assert.match(host.innerHTML, /Sort: Recent/);
+  assert.deepEqual(captions(), ["Zulu", "Series", "Alpha"]);
+  localStorage.setItem(libraryViewKey(), "{bad");
+  const corrupt = await import("../views/library.ts?corrupt");
+  corrupt.renderLibrary(host);
+  assert.match(host.innerHTML, /Sort: Recent/);
+  localStorage.removeItem(libraryViewKey());
+});
+
 // Exercise the view's delegated controls using the same scoped local storage as the renderer.
 function hostFixture() {
   const page = { addEventListener() {} };

@@ -1,3 +1,4 @@
+import { watchNextPage } from "../lib/paging";
 import { escapeHtml } from "../lib/dom";
 import {
   createGenreFeed, genreDefinitions, mediaLabels, onDemandTypes, streamingCatalogServices,
@@ -293,6 +294,7 @@ export function renderCatalog(host: HTMLElement, addons: Addon[], route: Catalog
     sort: service || nativeBrowse ? route.sort : undefined, decade: service || nativeBrowse ? route.decade : undefined,
     query: service || nativeBrowse ? route.query : undefined, releasedOnly: nativeBrowse && route.sort === "newest" });
   let rendered = 0;
+  let loading = false;
   let first = true;
   function paint(replace: boolean) {
     grid.className = view === "Grid" ? "grid" : view === "List" ? "catalog-result-list" : "catalog-result-rows";
@@ -319,9 +321,17 @@ export function renderCatalog(host: HTMLElement, addons: Addon[], route: Catalog
     try { localStorage.setItem(catalogViewKey, view); } catch { /* Keep the session view. */ }
     buttons.forEach((entry) => entry.setAttribute("aria-pressed", String(entry === button)));
     paint(true);
+    if (!loading) updatePaging();
   });
   if (view !== "Grid") paint(true);
+  function updatePaging() {
+    const auto = watchNextPage(more.parentElement!, !missing && feed.more && !feed.failed ? load : undefined,
+      view === "Rows" ? grid : undefined);
+    more.hidden = auto || missing || (!feed.more && !feed.failed);
+  }
   async function load() {
+    if (loading) return;
+    loading = true;
     more.disabled = true;
     grid.setAttribute("aria-busy", "true");
     status.textContent = "Loading titles…";
@@ -347,7 +357,8 @@ export function renderCatalog(host: HTMLElement, addons: Addon[], route: Catalog
     if (feed.usingFallback) parts.push("Add-on catalog coverage");
     if (feed.failed) parts.push("Some catalog results could not load.");
     status.textContent = missing ? "This streaming service is unavailable." : parts.join(" · ");
-    more.hidden = missing || (!feed.more && !feed.failed);
+    loading = false;
+    updatePaging();
     more.textContent = feed.failed ? "Retry" : "Load more";
     more.disabled = false;
   }

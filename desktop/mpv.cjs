@@ -6,7 +6,7 @@ const net = require("node:net");
 const { createInterface } = require("node:readline");
 const { setTimeout: delay } = require("node:timers/promises");
 const { networkUrl } = require("./transport.cjs");
-const { isAddonErrorVideo, isAddonErrorRequest, isCurlCertificateError, isUnavailableMedia, endedNormally, englishAudio } = require("./playback-policy.cjs");
+const { isAddonErrorVideo, isAddonErrorRequest, isCurlCertificateError, isUnavailableMedia, endedNormally, englishAudio, preferredSubtitle, subtitleScore } = require("./playback-policy.cjs");
 
 const START_TIMEOUT = 15000;
 const STALL_TIMEOUT = 15000;
@@ -87,11 +87,14 @@ class MpvPlayer {
       "sub-scale=" + (Number.isFinite(scale) ? Math.min(1.8, Math.max(0.6, scale)) : 1)];
     if (this.muteOutput) args.push("ao=null");
     if (useWindowsTrust) args.push("curl-enabled=no");
+    if (input.subtitlesMode) args.push("sid=no");
     const { child, endpoint } = this.launch(this.binary, args, windowHandle);
 
     const session = { child, conn: null, state: "playing", ended: false, stopped: false,
       loaded: false, live: input.live === true, position: 0, duration: 0, paused: false, volume: this.volume ?? 100,
-      lastAdvance: performance.now(), reason: undefined, tracks: [], nextId: 10, requests: new Map() };
+      lastAdvance: performance.now(), reason: undefined, tracks: [], subtitleDelay: 0,
+      subtitleMode: input.subtitlesMode, subtitleLang: input.subtitleLang, subtitleRank: 0,
+      manualSubtitle: false, subtitleGeneration: 0, subtitleOptions: new Map(), nextId: 10, requests: new Map() };
     this.current = session;
     let loaded;
     let curlCertificateFailed = false;
@@ -165,12 +168,15 @@ class MpvPlayer {
             if (message.name === "volume" && Number.isFinite(message.data)) {
               this.volume = session.volume = message.data;
             }
+            if (message.name === "sub-delay" && Number.isFinite(message.data)) session.subtitleDelay = message.data;
             if (message.name === "track-list" && Array.isArray(message.data)) {
               session.tracks = message.data.filter((track) => ["audio", "sub"].includes(track.type) &&
-                Number.isInteger(track.id)).slice(0, 64).map((track) => ({
+                Number.isInteger(track.id)).map((track) => ({
                 id: track.id, type: track.type, selected: track.selected === true,
                 title: typeof track.title === "string" ? track.title.slice(0, 120) : "",
-                lang: typeof track.lang === "string" ? track.lang.slice(0, 24) : ""
+                lang: typeof track.lang === "string" ? track.lang.slice(0, 24) : "",
+                forced: track.forced === true, hearingImpaired: track["hearing-impaired"] === true,
+                subtitleOption: session.subtitleOptions.get(track["external-filename"])
               }));
             }
             if (!Number.isFinite(message.data)) break;
@@ -205,7 +211,7 @@ class MpvPlayer {
         }
       });
       await this.command(["set_property", "volume", session.volume]);
-      await Promise.all(["time-pos", "duration", "pause", "volume", "track-list"].map((property, index) =>
+      await Promise.all(["time-pos", "duration", "pause", "volume", "track-list", "sub-delay"].map((property, index) =>
         this.command(["observe_property", index + 1, property])));
       if (title) await this.command(["set_property", "force-media-title", title]);
       if (headers.length) await this.command(["set_property", "http-header-fields", headers]);
@@ -226,7 +232,11 @@ class MpvPlayer {
       }
       if (session.stopped || session.ended || session.state !== "playing") throw new Error("The source stopped.");
       const audio = englishAudio(tracks.data);
-      if (audio && !audio.selected) await this.command(["set_property", "aid", audio.id]);
+      if (audio && !audio.selected) await this.request(["set_property", "aid", audio.id], session);
+      const subtitle = preferredSubtitle(tracks.data, input.subtitlesMode, input.subtitleLang);
+      if (subtitle && (await this.request(["set_property", "sid", subtitle.id], session)).ok) {
+        session.subtitleRank = subtitleScore(subtitle, input.subtitlesMode, input.subtitleLang);
+      }
       if (session.stopped || session.ended || session.state !== "playing" || session.reason === "provider-error") {
         throw new Error("The source stopped.");
       }
@@ -248,20 +258,21 @@ class MpvPlayer {
     return this.request(command).then((result) => result.ok);
   }
 
-  request(command) {
-    const session = this.current;
-    if (!session?.conn?.writable || session.stopped) return Promise.resolve({ ok: false });
+  request(command, session = this.current, { timeout = 2500, background = false } = {}) {
+    if (session !== this.current || !session?.conn?.writable || session.stopped) return Promise.resolve({ ok: false });
     const requestId = session.nextId++;
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         session.requests.delete(requestId);
         resolve({ ok: false });
-      }, 2500);
+      }, timeout);
       session.requests.set(requestId, (result) => {
         clearTimeout(timer);
         resolve(result);
       });
-      session.conn.write(JSON.stringify({ command, request_id: requestId }) + "\n", (error) => {
+      const message = { command, request_id: requestId };
+      if (background) message.async = true;
+      session.conn.write(JSON.stringify(message) + "\n", (error) => {
         if (!error) return;
         session.requests.get(requestId)?.({ ok: false });
         session.requests.delete(requestId);
@@ -278,13 +289,32 @@ class MpvPlayer {
       session.reason = "stalled";
     }
     return { state: session.state, reason: session.reason, paused: session.paused, volume: session.volume,
-      tracks: session.tracks, positionMs: Math.round(session.position * 1000),
+      tracks: session.tracks, subtitleDelay: session.subtitleDelay, positionMs: Math.round(session.position * 1000),
       durationMs: Math.round(session.duration * 1000) };
   }
 
   async subtitles(tracks) {
     if (!Array.isArray(tracks)) return;
     const session = this.current;
+    if (session?.subtitleMode) {
+      if (session.manualSubtitle || session.subtitleMode === "off") return;
+      // Prefer embedded tracks, then source tracks, then add-ons on ties.
+      const ranked = tracks.map((track, index) => ({ track, index,
+        rank: subtitleScore(track, session.subtitleMode, session.subtitleLang) }))
+        .filter(item => item.rank > session.subtitleRank).sort((a, b) => b.rank - a.rank);
+      if (!ranked.length || session.pendingSubtitleRank >= ranked[0].rank) return;
+      const generation = ++session.subtitleGeneration;
+      session.pendingSubtitleRank = ranked[0].rank;
+      for (const { track, index, rank } of ranked.slice(0, 3)) {
+        if (this.current !== session || generation !== session.subtitleGeneration) return;
+        if (await this.selectSubtitle({ ...track, index }, generation)) {
+          session.subtitleRank = rank;
+          break;
+        }
+      }
+      if (generation === session.subtitleGeneration) session.pendingSubtitleRank = 0;
+      return;
+    }
     for (const track of tracks.slice(0, 8)) {
       if (this.current !== session || session?.ended || session?.stopped) break;
       let url;
@@ -292,6 +322,37 @@ class MpvPlayer {
       const language = typeof track?.lang === "string" && /^[a-zA-Z0-9_-]{1,24}$/.test(track.lang) ? track.lang : "";
       await this.command(["sub-add", url, "auto", language, language]);
     }
+  }
+
+  chooseSubtitle(id) {
+    if (!this.current) return false;
+    this.current.manualSubtitle = true;
+    ++this.current.subtitleGeneration;
+    return this.command(["set_property", "sid", id]);
+  }
+
+  async selectSubtitle(track, generation) {
+    const session = this.current;
+    if (!session?.loaded || session.state !== "playing" || !Number.isSafeInteger(track?.index) || track.index < 0) return false;
+    let url;
+    try { url = networkUrl(track.url).href; } catch { return false; }
+    const language = typeof track.lang === "string" && /^[a-zA-Z0-9_-]{1,24}$/.test(track.lang) ? track.lang : "";
+    if (generation === undefined) {
+      session.manualSubtitle = true;
+      generation = ++session.subtitleGeneration;
+    }
+    session.subtitleOptions.set(url, track.index);
+    // Leave the previous track active until mpv successfully opens the requested file.
+    let available = session.tracks.find((entry) => entry.type === "sub" && entry.subtitleOption === track.index);
+    if (!available) {
+      const loaded = await this.request(["sub-add", url, "auto", "", language], session,
+        { timeout: START_TIMEOUT, background: true });
+      if (!loaded.ok) return false;
+      const { data } = await this.request(["get_property", "track-list"], session);
+      available = Array.isArray(data) && data.find((entry) => entry.type === "sub" && entry["external-filename"] === url);
+    }
+    if (this.current !== session || generation !== session.subtitleGeneration || !available || !Number.isInteger(available.id)) return false;
+    return (await this.request(["set_property", "sid", available.id], session)).ok;
   }
 
   async stop(cancelPending = true) {

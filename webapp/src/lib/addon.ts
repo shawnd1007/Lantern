@@ -1,3 +1,4 @@
+import { isOpenSubtitles } from "./openSubtitles";
 import type {
   Addon,
   AddonCatalogDef,
@@ -8,6 +9,7 @@ import type {
   MetaResponse,
   Stream,
   StreamResponse,
+  SubtitleTrack,
 } from "./types";
 import { isNativeAddonManifest } from "./nativeSyncProjection";
 
@@ -41,10 +43,10 @@ function addonResourceUrl(transportUrl: string, resource: string): string {
 }
 
 /** A bounded fetch + JSON parse. Throws on non-2xx or timeout so callers can fall back per add-on. */
-async function fetchJson<T>(url: string): Promise<T> {
-  if (globalThis.lantern) return (await globalThis.lantern.requestAddon(url, REQUEST_TIMEOUT_MS)) as T;
+async function fetchJson<T>(url: string, timeout = REQUEST_TIMEOUT_MS): Promise<T> {
+  if (globalThis.lantern) return (await globalThis.lantern.requestAddon(url, timeout)) as T;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), timeout);
   try {
     const res = await fetch(url, { signal: controller.signal, headers: { Accept: "application/json" } });
     if (!res.ok) {
@@ -319,31 +321,96 @@ export async function fetchStreams(addons: Addon[], type: string, id: string): P
 
 // ---- Subtitles ---------------------------------------------------------------------------------
 
-/** One subtitle option from a subtitles add-on (OpenSubtitles-style): a downloadable SRT/VTT + its lang. */
-export interface SubtitleTrack {
-  id: string;
-  url: string;
-  lang: string;
+export type { SubtitleTrack } from "./types";
+
+function subtitleText(value: unknown, max = 140): string | undefined {
+  if (typeof value !== "string") return undefined;
+  return value.replace(/[\u0000-\u001f\u007f]/g, " ").trim().slice(0, max) || undefined;
 }
 
-/** Fetch subtitle options for a title/episode from every add-on that serves `subtitles` for `type`,
- *  de-duped to one per language and capped (so the player adds a sane number of <track>s). Empty on
- *  failure. `id` is the title id for movies, or the episode video id (ttSeries:S:E) for series. */
-export async function fetchSubtitles(addons: Addon[], type: string, id: string): Promise<SubtitleTrack[]> {
+function subtitleTracks(value: unknown, source: "stream" | "addon", provider?: string): SubtitleTrack[] {
+  if (!Array.isArray(value)) return [];
+  const tracks: SubtitleTrack[] = [];
+  for (const track of value) {
+    if (typeof track?.url !== "string") continue;
+    let url: URL;
+    try {
+      url = new URL(track.url);
+      // Some add-ons return a conversion route handled by Stremio's local streaming server.
+      if (url.origin === "http://127.0.0.1:11470" && url.pathname === "/subtitles.vtt") {
+        url = new URL(url.searchParams.get("from") ?? "");
+      }
+    } catch { continue; }
+    if (!["https:", "http:"].includes(url.protocol) || url.username || url.password) continue;
+    const label = [track.label, track.subtitleFileName, track.releaseName, track.release, track.title, track.filename]
+      .map((value) => subtitleText(value)).find(Boolean);
+    tracks.push({ url: url.href, lang: subtitleText(track.lang, 32) ?? "und", id: subtitleText(track.id),
+      label, source, provider, forced: track.forced === true });
+  }
+  return tracks;
+}
+
+function uniqueSubtitles(tracks: SubtitleTrack[]): SubtitleTrack[] {
+  const seen = new Set<string>();
+  return tracks.filter((track) => {
+    if (seen.has(track.url)) return false;
+    seen.add(track.url);
+    return true;
+  });
+}
+
+/** Available as soon as the selected stream opens, even if subtitle add-ons are offline. */
+export function streamSubtitles(stream: Stream): SubtitleTrack[] {
+  return uniqueSubtitles(subtitleTracks(stream.subtitles, "stream"));
+}
+
+function subtitleExtras(stream: Stream): string {
+  const hints = stream.behaviorHints;
+  if (!hints) return "";
+  const parts: string[] = [];
+  if (typeof hints.videoHash === "string" && /^[\da-f]{1,16}$/i.test(hints.videoHash)) {
+    parts.push("videoHash=" + hints.videoHash);
+  }
+  const size = Number(hints.videoSize);
+  if (Number.isSafeInteger(size) && size > 0) parts.push("videoSize=" + size);
+  if (typeof hints.filename === "string") {
+    // Pass the release filename, never the local directory or a URL's query string.
+    const filename = hints.filename.split(/[?#]/, 1)[0].split(/[\\/]/).pop()?.trim();
+    if (filename && filename.length <= 1024) {
+      try { parts.push("filename=" + encodeURIComponent(filename)); } catch { /* malformed Unicode */ }
+    }
+  }
+  return parts.join("&");
+}
+
+/** A native source supplies its own tracks and optional exact-file query hints. A provider receiving
+ *  those hints can still return generic results, so only stream-supplied tracks carry that provenance. */
+export async function fetchSubtitles(addons: Addon[], type: string, id: string, stream?: Stream): Promise<SubtitleTrack[]> {
   const candidates = addons.filter((a) => supportsResource(a, "subtitles", type, id));
+  const resource = `subtitles/${encodeURIComponent(type)}/${encodeId(id)}`;
+  const extras = stream && subtitleExtras(stream);
+  const paths = extras ? [`${resource}/${extras}.json`, `${resource}.json`] : [`${resource}.json`];
   const groups = await Promise.all(
     candidates.map(async (addon): Promise<SubtitleTrack[]> => {
-      const url = addonResourceUrl(addon.transportUrl, `subtitles/${encodeURIComponent(type)}/${encodeId(id)}.json`);
-      try {
-        const data = await fetchJson<{ subtitles?: SubtitleTrack[] }>(url);
-        return (data.subtitles ?? []).filter(
-          (s) => s && typeof s.url === "string" && typeof s.lang === "string" && /^https?:\/\//i.test(s.url),
-        );
-      } catch {
-        return [];
+      // The bundled provider gets only the public movie or episode ID.
+      const builtIn = isOpenSubtitles(addon.transportUrl);
+      if (builtIn && !/^tt\d+(?::\d+:\d+)?$/.test(id)) return [];
+      for (const path of builtIn ? [`${resource}.json`] : paths) {
+        try {
+          const url = addonResourceUrl(addon.transportUrl, path);
+          const data = await fetchJson<{ subtitles?: SubtitleTrack[] }>(url, stream ? 4000 : REQUEST_TIMEOUT_MS);
+          if (!stream) return (data.subtitles ?? []).filter((track) =>
+            track && typeof track.lang === "string" && typeof track.url === "string" && /^https?:\/\//i.test(track.url));
+          const tracks = subtitleTracks(data.subtitles, "addon", subtitleText(addon.manifest.name));
+          if (tracks.length) return tracks;
+        } catch { /* Older add-ons may only serve the episode ID without file hints. */ }
       }
+      return [];
     }),
   );
+  if (stream) return uniqueSubtitles([...streamSubtitles(stream), ...groups.flat()]);
+
+  // Browser playback downloads every returned subtitle up front. Retain its existing bounded list.
   const seen = new Set<string>();
   const out: SubtitleTrack[] = [];
   for (const s of groups.flat()) {

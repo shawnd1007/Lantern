@@ -70,4 +70,77 @@ function englishAudio(tracks) {
   return best;
 }
 
-module.exports = { isAddonErrorVideo, isAddonErrorRequest, isCurlCertificateError, isUnavailableMedia, endedNormally, englishAudio };
+// ISO 639-1/2, legacy codes and common names in subtitle labels.
+const subtitleCodes = new Map();
+for (const entry of [
+  "en eng english",
+  "es spa spanish español",
+  "fr fra fre french français",
+  "de deu ger german deutsch",
+  "it ita italian italiano",
+  "pt por portuguese português",
+  "ru rus russian русский",
+  "ja jpn japanese 日本語",
+  "ko kor korean 한국어",
+  "zh zho chi chinese 中文",
+  "hi hin hindi",
+  "ar ara arabic العربية",
+  "nl nld dut dutch nederlands",
+  "da dan danish dansk",
+  "fi fin finnish suomi",
+  "no nor nb nob nn nno norwegian norsk bokmål nynorsk",
+  "sv swe swedish svenska",
+  "hu hun hungarian magyar",
+  "pl pol polish polski",
+  "cs ces cze czech čeština",
+  "el ell gre greek ελληνικά",
+  "he heb iw hebrew עברית",
+  "id ind in indonesian",
+  "ro ron rum romanian română",
+  "th tha thai ไทย",
+  "tr tur turkish türkçe",
+  "uk ukr ukrainian українська",
+  "vi vie vietnamese",]) {
+  const words = entry.split(" ");
+  for (const word of words) subtitleCodes.set(word, words[0]);
+}
+
+function normalize(value) {
+  return String(value ?? "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+}
+
+function subtitleLanguage(value) {
+  const code = normalize(value).split(" ")[0];
+  return /^(und|unknown|undetermined)$/.test(code) ? "" : subtitleCodes.get(code) ?? code;
+}
+
+function subtitleScore(track, mode, language) {
+  if (!track || track.commentary || (mode !== "always" && mode !== "forced")) return 0;
+  const name = normalize(track.title ?? track.label);
+  const forced = track.forced || (/\bforced\b/.test(name) &&
+    !/\b(?:non|not|no) forced\b|\bforced (?:no|false)\b/.test(name));
+  if ((mode === "forced" && !forced) || /\bcommentary\b/.test(name)) return 0;
+  const preferred = subtitleLanguage(language);
+  if (!preferred) return track.default ? 2 : 1;
+  const tagged = subtitleLanguage(track.lang);
+  if (tagged && tagged !== preferred) return 0;
+  if (!tagged && !name.split(" ").some(word => word !== "in" && subtitleLanguage(word) === preferred)) {
+    const generic = /^(?:forced|for|foreign|language|dialogue|dialog|parts|signs|songs|only|subtitles?|subs|\d+|)$/;
+    return forced && name.split(" ").every(word => generic.test(word)) ? 1 : 0;
+  }
+  if (forced) return 2;
+  return track["hearing-impaired"] || /\b(?:sdh|cc|closed captions?|hearing impaired)\b/.test(name) ? 3 : 4;
+}
+
+function preferredSubtitle(tracks, mode, language) {
+  if (!Array.isArray(tracks)) return;
+  let best, score = 0;
+  for (const track of tracks) {
+    if (track?.type !== "sub" || track.external || !Number.isInteger(track.id)) continue;
+    const rank = subtitleScore(track, mode, language);
+    if (rank > score) { best = track; score = rank; }
+  }
+  return best;
+}
+
+module.exports = { isAddonErrorVideo, isAddonErrorRequest, isCurlCertificateError, isUnavailableMedia, endedNormally, englishAudio, preferredSubtitle, subtitleScore };

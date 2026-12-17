@@ -1,4 +1,4 @@
-import type { SubtitleTrack } from "./addon";
+import { streamSubtitles, type SubtitleTrack } from "./addon";
 import { el, escapeHtml } from "./dom";
 import { captureLocalPlayback, captureProgressAdmission, cwPosition, recordProgress } from "./store";
 import {
@@ -31,8 +31,9 @@ export interface NativePlayOptions {
   item?: NativeItem;
   onNextEpisode?: (canContinue?: () => boolean) => void | Promise<void>;
   onClose?: () => void;
-  subtitles?: Promise<SubtitleTrack[]>;
+  subtitles?: (source: Stream) => Promise<SubtitleTrack[]>;
   fallbacks?: Stream[];
+  onSourceStarted?: (stream: Stream, changedManually: boolean) => void;
   media?: { longForm: boolean; live: boolean };
 }
 
@@ -121,7 +122,7 @@ async function togglePause(host: HTMLElement): Promise<void> {
   }
 }
 
-function wireControls(host: HTMLElement, mine: number, skip: number, nextSource: () => void): void {
+function wireControls(host: HTMLElement, mine: number, skip: number, nextSource: () => void, nextEpisode?: () => void): void {
   host.onclick = (event) => {
     if (mine !== session) return;
     const action = (event.target as HTMLElement | null)?.closest<HTMLElement>("[data-native-action]")?.dataset
@@ -132,6 +133,7 @@ function wireControls(host: HTMLElement, mine: number, skip: number, nextSource:
     else if (action === "fwd10") void seekNative(skip);
     else if (action === "fullscreen") windowsPlayer?.toggleFullscreen();
     else if (action === "next-source") nextSource();
+    else if (action === "next-episode") nextEpisode?.();
   };
   keyHandler = (event: KeyboardEvent) => {
     if (mine !== session) return;
@@ -143,6 +145,7 @@ function wireControls(host: HTMLElement, mine: number, skip: number, nextSource:
       else if (event.key === "ArrowLeft") void seekNative(-skip);
       else if (event.key === "ArrowRight") void seekNative(skip);
       else if (event.key.toLowerCase() === "f" && windowsPlayer) windowsPlayer.toggleFullscreen();
+      else if (event.key.toLowerCase() === "n" && nextEpisode && !event.repeat && !event.ctrlKey && !event.altKey && !event.metaKey) nextEpisode();
       else return;
     }
     event.preventDefault();
@@ -175,8 +178,9 @@ export async function playNative(stream: Stream, title: string, options: NativeP
   if (!playerHost) return;
   const host = playerHost;
   const desktop = !!globalThis.lantern;
+  const windows = desktop && globalThis.lantern?.platform !== "macos";
   const skip = desktop ? getSettings().skipStep : SEEK_STEP_SECONDS;
-  if (desktop) windowsPlayer = new WindowsPlayback(host, title, skip);
+  if (desktop) windowsPlayer = new WindowsPlayback(host, title, skip, windows && !!options.onNextEpisode);
   else render(host, title);
   host.classList.remove("hidden");
   host.setAttribute("aria-hidden", "false");
@@ -201,11 +205,12 @@ export async function playNative(stream: Stream, title: string, options: NativeP
   let last: NativeProgress | null = null;
   let index = -1;
   let advancing = false;
+  let changingEpisode = false;
   let polling = false;
   let playing = false;
 
-  async function advance(): Promise<void> {
-    if (mine !== session || advancing) return;
+  async function advance(manual = false): Promise<void> {
+    if (mine !== session || advancing || changingEpisode) return;
     advancing = true;
     playing = false;
     try {
@@ -218,19 +223,25 @@ export async function playNative(stream: Stream, title: string, options: NativeP
         setStatus(host, opening);
         let started = false;
         try {
+          const { subtitleScale, subtitlesMode, subtitleLang } = getSettings();
           started = await playTorrent(sources[attempt], resume > 5 ? resume : 0, title,
-            desktop ? { ...options.media, subtitleScale: getSettings().subtitleScale } : options.media);
+            desktop ? { ...options.media, subtitleScale, ...(windows ? { subtitlesMode, subtitleLang } : {}) } : options.media);
         } catch {
           // Invalid, unavailable, or timed-out sources all advance through the same queue.
         }
         if (mine !== session) return;
         if (!started) continue;
         playing = true;
+        if (attempt === 0 || manual) options.onSourceStarted?.(sources[attempt], manual);
         setStatus(host, "");
         windowsPlayer?.showSource(attempt + 1, sources.length, false);
+        const source = sources[attempt];
+        if (windows) windowsPlayer?.setSubtitleOptions(streamSubtitles(source));
         if (desktop && options.subtitles) {
-          void options.subtitles.then((tracks) => {
-            if (mine === session && index === attempt && playing) return globalThis.lantern?.subtitles(tracks);
+          void options.subtitles(source).then((tracks) => {
+            if (mine !== session || index !== attempt || !playing) return;
+            if (windows) windowsPlayer?.setSubtitleOptions(tracks);
+            else return globalThis.lantern?.subtitles(tracks);
           }).catch(() => {});
         }
         return;
@@ -247,13 +258,31 @@ export async function playNative(stream: Stream, title: string, options: NativeP
     }
   }
 
+  async function startNextEpisode(): Promise<void> {
+    if (mine !== session || changingEpisode || !options.onNextEpisode) return;
+    changingEpisode = true;
+    windowsPlayer?.showSource(index + 1, sources.length, true);
+    setStatus(host, "Loading next episode…");
+    try {
+      // Manual skips stop the current file and let its final progress report through. Keep the sleep timer
+      // and fullscreen settings, and keep Back and sleep expiry active while the next sources load.
+      if (playing) await stopTorrent(true);
+      playing = false;
+      if (mine === session) await options.onNextEpisode(() => mine === session);
+    } catch {
+      // A lookup or playback failure returns to the episode's source list below.
+    } finally {
+      if (mine === session) await closeNative();
+    }
+  }
+
   async function refreshStatus(): Promise<void> {
-    if (mine !== session || !playing || advancing || polling) return;
+    if (mine !== session || !playing || advancing || changingEpisode || polling) return;
     const attempt = index;
     polling = true;
     try {
       const status = await nativeStatus();
-      if (mine !== session || index !== attempt || !playing || advancing) return;
+      if (mine !== session || index !== attempt || !playing || advancing || changingEpisode) return;
       windowsPlayer?.sync(status);
       if (windowsPlayer) paused = status.paused === true;
       if (status.state === "playing") return;
@@ -269,13 +298,7 @@ export async function playNative(stream: Stream, title: string, options: NativeP
         recordProgress(item, last.durationMs / 1000, last.durationMs / 1000, admitted);
       }
       if (desktop && status.reason === "eof" && options.onNextEpisode) {
-        // Keep this session listening for sleep or Back while the next episode resolves its sources.
-        setStatus(host, "Loading next episode…");
-        try {
-          await options.onNextEpisode(() => mine === session);
-        } finally {
-          if (mine === session) await closeNative();
-        }
+        await startNextEpisode();
         return;
       }
       await closeNative();
@@ -287,7 +310,9 @@ export async function playNative(stream: Stream, title: string, options: NativeP
     }
   }
 
-  wireControls(host, mine, skip, () => { if (playing && index + 1 < sources.length) void advance(); });
+  wireControls(host, mine, skip,
+    () => { if (playing && index + 1 < sources.length) void advance(true); },
+    windows && options.onNextEpisode ? () => { if (playing) void startNextEpisode(); } : undefined);
   unlistenSleep = globalThis.lantern?.onSleepElapsed(() => {
     if (mine === session) void closeNative();
   }) ?? null;

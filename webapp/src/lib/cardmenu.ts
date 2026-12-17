@@ -74,9 +74,8 @@ function openMenu(card: CardRef, x: number, y: number): void {
   // Append off-screen first to measure, then clamp into the viewport so it never spills off an edge.
   menu.style.visibility = "hidden";
   document.body.appendChild(menu);
-  const rect = menu.getBoundingClientRect();
-  const left = Math.min(x, window.innerWidth - rect.width - 8);
-  const top = Math.min(y, window.innerHeight - rect.height - 8);
+  const left = Math.min(x, window.innerWidth - menu.offsetWidth - 8);
+  const top = Math.min(y, window.innerHeight - menu.offsetHeight - 8);
   menu.style.left = `${Math.max(8, left)}px`;
   menu.style.top = `${Math.max(8, top)}px`;
   menu.style.visibility = "visible";
@@ -107,6 +106,8 @@ export function initCardMenu(): void {
     (ev) => {
       const poster = (ev.target as HTMLElement | null)?.closest<HTMLElement>(".poster, a.library-card");
       if (!poster) return;
+      cancelPress();
+      if (ev.touches.length !== 1) return;
       pressPoster = poster;
       const t = ev.touches[0];
       pressTimer = window.setTimeout(() => {
@@ -119,14 +120,24 @@ export function initCardMenu(): void {
     { passive: true },
   );
   document.addEventListener("touchmove", cancelPress, { passive: true });
-  document.addEventListener("touchend", cancelPress, { passive: true });
+  document.addEventListener("touchcancel", cancelPress, { passive: true });
+  document.addEventListener("touchend", ev => {
+    // A held poster must not also receive the synthetic tap on release.
+    if (openMenuEl && ev.cancelable && (ev.target as Element)?.closest(".poster, a.library-card")) {
+      ev.preventDefault();
+      if (pressTimer !== undefined) closeMenu();
+    }
+    cancelPress();
+  }, { passive: false });
 
   // Dismiss on any outside interaction.
   document.addEventListener("click", (ev) => {
     if (openMenuEl && !(ev.target as HTMLElement).closest(".ctx-menu")) closeMenu();
   });
   document.addEventListener("keydown", (ev) => {
-    if (ev.key === "Escape") closeMenu();
+    if (ev.key !== "Escape" || !openMenuEl) return;
+    closeMenu();
+    if (globalThis.lantern?.platform === "windows") ev.stopImmediatePropagation();
   });
   window.addEventListener("scroll", closeMenu, { passive: true });
 }

@@ -1,5 +1,5 @@
-import { browserLibraryItems, continueWatching, hasNativeAccountProjection, localPlaybackHistory, nativeLibraryItems, nativeWatchlistItems } from "../lib/store";
-import { activeProfileId } from "../lib/profiles";
+import { watchNextPage } from "../lib/paging";
+import { browserLibraryItems, continueWatching, hasNativeAccountProjection, libraryViewKey, localPlaybackHistory, nativeLibraryItems, nativeWatchlistItems } from "../lib/store";
 import { escapeHtml as esc, httpUrl } from "../lib/dom";
 import { hashFor } from "../lib/router";
 import { icon } from "../lib/icons";
@@ -8,8 +8,23 @@ import type { MetaItem } from "../lib/types";
 type Tile = MetaItem & { resumeId?: string; position?: number; duration?: number; episode?: string; watched?: boolean; playedAt?: number };
 type Section = { key: string; name: string; glyph: string; empty: string; items: Tile[]; remove?: "cw" | "lib" | "watchlist" };
 const PAGE_SIZE = 36;
-const fresh = () => ({ collection: "", type: "all", alphabetical: false, manage: false, limit: PAGE_SIZE });
+const fresh = () => ({ collection: "", types: {} as Record<string, string>, alphabetical: false, manage: false, limit: PAGE_SIZE });
 let view = fresh(), profile = "";
+
+// Ordering applies to the entire Library. Each collection remembers its own title type.
+// Page limits, the initial collection and removal mode are deliberately session-only.
+function loadView(key: string, sections: Section[]) {
+  const next = fresh();
+  try {
+    const saved = JSON.parse(localStorage.getItem(key) ?? "null");
+    next.alphabetical = saved?.alphabetical === true;
+    for (const { key } of sections) {
+      const type = saved?.types?.[key];
+      if (type === "movie" || type === "series") next.types[key] = type;
+    }
+  } catch { /* Unavailable or corrupt preferences must not block Library access. */ }
+  return next;
+}
 
 function collections(): Section[] {
   const account = hasNativeAccountProjection(), app = !!globalThis.lantern;
@@ -85,14 +100,15 @@ function focusKey(host: HTMLElement, key?: string) {
 
 export function renderLibrary(host: HTMLElement): void {
   const sections = collections();
-  const scope = activeProfileId() + "|" + hasNativeAccountProjection();
-  if (profile !== scope) { view = fresh(); profile = scope; }
+  const scope = libraryViewKey();
+  if (profile !== scope) { view = loadView(scope, sections); profile = scope; }
   const section = sections.find(s => s.key === view.collection)
     || ((!globalThis.lantern && hasNativeAccountProjection()) ? sections[1] : sections.find(s => s.items.length))
     || sections[1];
   view.collection = section.key;
   if (!section.items.length) view.manage = false;
-  const rows = section.items.filter(item => view.type === "all" || item.type === view.type);
+  const selectedType = view.types[section.key] ?? "all";
+  const rows = section.items.filter(item => selectedType === "all" || item.type === selectedType);
   if (view.alphabetical) rows.sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id));
   const visible = rows.slice(0, view.limit);
   const previous = host.contains?.(document.activeElement) ? (document.activeElement as HTMLElement)?.dataset.tvKey : undefined;
@@ -111,23 +127,45 @@ export function renderLibrary(host: HTMLElement): void {
         ${choice("sort", "order", view.alphabetical ? "Sort: A–Z" : "Sort: Recent", view.alphabetical, "library-tool")}
         ${section.remove ? choice("manage", "toggle", view.manage ? "Done" : "Manage", view.manage, "library-tool") : ""}</div>` : ""}</div>
       ${section.items.length ? `<div class="library-filters" role="group" aria-label="Title type">${[["all", "All"], ["movie", "Movies"], ["series", "Series"]].map(([type, text]) =>
-        choice("type", type, text, type === view.type, "library-filter")).join("")}</div>` : ""}
+        choice("type", type, text, type === selectedType, "library-filter")).join("")}</div>` : ""}
       ${visible.length ? `<ul class="library-grid" id="library-grid" aria-labelledby="library-section-title">${visible.map((row, index) => tile(row, section, index)).join("")}</ul>` :
-        `<div class="library-empty">${icon(section.glyph)}<div><h3>${section.items.length ? `No ${view.type === "series" ? "series" : "movies"} here yet` : `Nothing here yet`}</h3><p>${section.items.length ? "Choose All to see the rest of this collection." : esc(section.empty)}</p></div></div>`}
+        `<div class="library-empty">${icon(section.glyph)}<div><h3>${section.items.length ? `No ${selectedType === "series" ? "series" : "movies"} here yet` : `Nothing here yet`}</h3><p>${section.items.length ? "Choose All to see the rest of this collection." : esc(section.empty)}</p></div></div>`}
       ${visible.length < rows.length ? `<button type="button" class="library-more" data-library-more data-tv-key="library-more">Show more <span>(${rows.length - visible.length} remaining)</span></button>` : ""}
     </section></div>`;
   const page = host.querySelector?.<HTMLElement>(".library-page");
   if (!page) return;
+  const more = page.querySelector?.<HTMLElement>("[data-library-more]");
+  const grid = page.querySelector?.<HTMLElement>("#library-grid");
+  if (more && grid) {
+    // Windows scrolling uses the page viewport. Keep Show more as a fallback.
+    const append = () => {
+      const start = view.limit;
+      view.limit += PAGE_SIZE;
+      grid.insertAdjacentHTML("beforeend", rows.slice(start, view.limit)
+        .map((row, index) => tile(row, section, start + index)).join(""));
+      if (view.limit < rows.length) watchNextPage(grid.lastElementChild as HTMLElement, append);
+    };
+    if (watchNextPage(grid.lastElementChild as HTMLElement, append)) more.remove();
+  }
   page.addEventListener("error", event => { if (event.target instanceof HTMLImageElement) event.target.hidden = true; }, true);
   page.onclick = event => {
     if (!(event.target instanceof Element)) return;
     const control = event.target.closest<HTMLButtonElement>("button");
     if (!control || control.dataset.action) return;
     const d = control.dataset;
-    if (d.libraryCollection) { view = { ...fresh(), alphabetical: view.alphabetical, collection: d.libraryCollection }; }
-    else if (d.libraryType) { view.type = d.libraryType; view.limit = PAGE_SIZE; }
-    else if (d.librarySort) { view.alphabetical = !view.alphabetical; view.limit = PAGE_SIZE; }
-    else if (d.libraryManage) view.manage = !view.manage;
+    if (scope !== profile || scope !== libraryViewKey()) return;
+    if (d.libraryCollection) {
+      view.collection = d.libraryCollection;
+      view.manage = false;
+      view.limit = PAGE_SIZE;
+    } else if (d.libraryType || d.librarySort) {
+      if (d.libraryType) view.types[section.key] = d.libraryType;
+      else view.alphabetical = !view.alphabetical;
+      view.limit = PAGE_SIZE;
+      try {
+        localStorage.setItem(scope, JSON.stringify({ alphabetical: view.alphabetical, types: view.types }));
+      } catch { /* Keep the live selection if the device cannot save it. */ }
+    } else if (d.libraryManage) view.manage = !view.manage;
     else if (d.libraryMore !== undefined) {
       view.limit += PAGE_SIZE;
       renderLibrary(host);

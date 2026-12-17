@@ -10,10 +10,14 @@ const path = require("node:path");
 
 const titleId = "lantern-fixture:movie";
 const title = "The Lantern Matinee";
+const seriesId = "lantern-fixture:series";
+const series = { id: seriesId, type: "series", name: "Lantern Episodes", videos: [1, 2].map(season => ({
+  id: seriesId + ":" + season + ":1", title: "Season " + season + " premiere", season, episode: 1,
+})) };
 const fixture = {
   id: "org.lanternplayer.fixture", name: "Lantern Test Catalog", version: "1.0.0",
   resources: ["catalog", "meta", "stream", "subtitles"],
-  types: ["movie"], idPrefixes: ["lantern-fixture:"],
+  types: ["movie", "series"], idPrefixes: ["lantern-fixture:"],
   catalogs: [
     { type: "movie", id: "matinee", name: "Test Matinee" },
     { type: "movie", id: "tubi-fixture", name: "Tubi Movies" }
@@ -91,9 +95,11 @@ async function run(window, player, videoSurface, app) {
         res.end(video);
         return;
       }
-      if (url.pathname === "/media/matinee.srt") {
-        requests.add("/media/matinee.srt");
-        res.writeHead(200, { "content-type": "text/plain" }).end("1\n00:00:01,000 --> 00:00:09,000\nLantern playback test.\n");
+      if (["/media/theatrical.srt", "/media/extended.srt", "/media/missing.srt"].includes(url.pathname)) {
+        requests.add(url.pathname);
+        if (url.pathname === "/media/missing.srt") { res.writeHead(404).end(); return; }
+        const dialogue = url.pathname === "/media/extended.srt" ? "Extended cut." : "Theatrical cut.";
+        res.writeHead(200, { "content-type": "text/plain" }).end("1\n00:00:00,000 --> 00:00:23,000\n" + dialogue + "\n");
         return;
       }
       if (/^\/media\/(hls\.m3u8|hls\d+\.ts)$/.test(url.pathname)) {
@@ -111,6 +117,12 @@ async function run(window, player, videoSurface, app) {
           case "/configured/catalog/movie/matinee.json": data = { metas: [item] }; break;
           case "/configured/catalog/movie/tubi-fixture.json": data = { metas: [item] }; break;
           case "/configured/meta/movie/" + titleId + ".json": data = { meta: item }; break;
+          case "/configured/meta/series/" + seriesId + ".json": data = { meta: series }; break;
+          case "/configured/stream/series/" + series.videos[0].id + ".json":
+            data = { streams: [{ name: "1080p", url: local + "/media/matinee.mp4?episode=1",
+              subtitles: [{ lang: "eng", label: "English (Forced)", url: local + "/media/theatrical.srt" }] }] }; break;
+          case "/configured/stream/series/" + series.videos[1].id + ".json":
+            data = { streams: [{ name: "1080p", url: local + "/media/matinee.mp4?episode=2" }] }; break;
           case "/configured/stream/movie/" + titleId + ".json":
             data = { streams: [
               { name: "4K broken provider redirect", url: local + "/media/provider-redirect" },
@@ -121,7 +133,11 @@ async function run(window, player, videoSurface, app) {
             ] };
             break;
           case "/configured/subtitles/movie/" + titleId + ".json":
-            data = { subtitles: [{ id: "fixture-subtitle", lang: "eng", url: local + "/media/matinee.srt" }] };
+            data = { subtitles: [
+              { id: "theatrical", lang: "eng", releaseName: "Theatrical cut", url: local + "/media/theatrical.srt" },
+              { id: "extended", lang: "eng", releaseName: "Extended cut", url: local + "/media/extended.srt" },
+              { id: "missing", lang: "eng", releaseName: "Unavailable cut", url: local + "/media/missing.srt" },
+            ] };
             break;
         }
       }
@@ -222,6 +238,7 @@ async function run(window, player, videoSurface, app) {
     assert.ok(requests.has("/media/unavailable"));
     assert.ok(requests.has("/media/opaque.mp4"));
     assert.ok(requests.has("/media/matinee.mp4"));
+    assert.equal(await evaluate('!!document.querySelector("[data-native-action=next-episode]")'), false);
     await until("English plays even though the French audio track is marked default", () =>
       player.status().tracks.some(track => track.type === "audio" && track.lang === "eng" && track.selected));
     async function embeddedBounds() {
@@ -262,23 +279,30 @@ async function run(window, player, videoSurface, app) {
     assert.ok(frame.length > 5000, "mpv wrote a decoded video frame");
     const chrome = await window.webContents.capturePage();
     await writeFile(path.join(fixtureDir, "player-controls.png"), chrome.toPNG());
-    const appFrame = path.join(fixtureDir, "embedded-player.png");
-    window.setAlwaysOnTop(true);
-    try {
-      await delay(600);
-      const hwnd = window.getNativeWindowHandle().readBigUInt64LE();
-      await runFile("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
-        path.join(__dirname, "Capture-TestWindow.ps1"), "-WindowHandle", String(hwnd), "-OutputPath", appFrame],
-        { windowsHide: true, timeout: 8000 });
-    } finally {
-      window.setAlwaysOnTop(false);
+    if (process.env.LANTERN_TEST_SKIP_SCREEN_CAPTURE !== "1") {
+      const appFrame = path.join(fixtureDir, "embedded-player.png");
+      window.setAlwaysOnTop(true);
+      try {
+        await delay(600);
+        const hwnd = window.getNativeWindowHandle().readBigUInt64LE();
+        await runFile("powershell.exe", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+          path.join(__dirname, "Capture-TestWindow.ps1"), "-WindowHandle", String(hwnd), "-OutputPath", appFrame],
+          { windowsHide: true, timeout: 8000 });
+      } finally {
+        window.setAlwaysOnTop(false);
+      }
     }
     await until("MP4 decode and progress", () => player.current?.position > 1 && player.current?.duration > 15);
-    await until("add-on subtitle loaded", () => requests.has("/media/matinee.srt"));
-    await until("audio and subtitle selectors populate", () => evaluate(
-      '!document.querySelector("[data-native-audio]").disabled && !document.querySelector("[data-native-subtitles]").disabled'));
-    await evaluate('const s = document.querySelector("[data-native-subtitles]"); s.selectedIndex = 1; s.dispatchEvent(new Event("change")); true');
-    await until("subtitle selection applies to mpv", () => player.status().tracks.some(t => t.type === "sub" && t.selected));
+    await evaluate('document.querySelector("[aria-controls=playback-options]").click()');
+    assert.ok(await evaluate('document.querySelector("[data-native-subtitles]").checkVisibility()'));
+    const aspectMode = (value) => evaluate(`(() => {
+      const control = document.querySelector("[data-native-aspect]");
+      control.value = "${value}"; control.dispatchEvent(new Event("change"));
+    })()`);
+    await aspectMode("zoom");
+    await until("Zoom fills the frame", async () => (await player.request(["get_property", "panscan"])).data === 1);
+    await aspectMode("fit");
+    await until("Fit restores the frame", async () => (await player.request(["get_property", "panscan"])).data === 0);
     await evaluate('const size = document.querySelector("[data-native-subtitle-size]"); size.value = "1.4"; ' +
       'size.dispatchEvent(new Event("input")); size.dispatchEvent(new Event("change")); true');
     await until("subtitle size changes in mpv", async () => (await player.request(["get_property", "sub-scale"])).data === 1.4);
@@ -296,6 +320,50 @@ async function run(window, player, videoSurface, app) {
     const pausedPosition = player.current.position;
     await delay(650);
     assert.ok(Math.abs(player.current.position - pausedPosition) < 0.25, "Pause keeps position still");
+    const subtitleOptions = () => evaluate(`Array.from(document.querySelector("[data-native-subtitles]").options,
+      option => ({ label: option.textContent, value: option.value }))`);
+    await until("both English cuts appear by release name", async () => {
+      const options = await subtitleOptions();
+      return ["Theatrical cut", "Extended cut", "Unavailable cut"].every(cut => options.some(o => o.label.includes(cut)));
+    });
+    const cuts = await subtitleOptions();
+    const selectSubtitle = async (value) => {
+      await until("the subtitle picker is ready", () => evaluate('document.querySelector("[data-native-subtitles]")?.disabled === false'));
+      return evaluate(`(() => {
+        const picker = document.querySelector("[data-native-subtitles]");
+        picker.value = ${JSON.stringify(value)};
+        picker.dispatchEvent(new Event("change")); return true;
+      })()`);
+    };
+    const mpvProperty = async (property) => (await player.request(["get_property", property])).data;
+    assert.ok(![...requests].some(url => url.endsWith(".srt")), "No generic subtitle files downloaded before selection");
+    await selectSubtitle(cuts.find(o => o.label.includes("Extended cut")).value);
+    await until("mpv displays dialogue from the selected English cut", async () =>
+      await mpvProperty("sub-text") === "Extended cut.");
+    assert.ok(requests.has("/media/extended.srt") && !requests.has("/media/theatrical.srt"));
+    await selectSubtitle(cuts.find(o => o.label.includes("Theatrical cut")).value);
+    await until("switching between English cuts changes the displayed dialogue", async () =>
+      await mpvProperty("sub-text") === "Theatrical cut.");
+    const activeSubtitle = await mpvProperty("sid");
+    await selectSubtitle(cuts.find(o => o.label.includes("Unavailable cut")).value);
+    await until("the player reports an unavailable subtitle", () => requests.has("/media/missing.srt") &&
+      evaluate('document.querySelector("[data-native-subtitle-feedback]")?.textContent.includes("Could not load")'));
+    assert.equal(await mpvProperty("sid"), activeSubtitle, "Previous subtitle survives a failed selection");
+    const clickDelay = async (action) => {
+      const button = `document.querySelector("[data-native-subtitle-delay=${action}]")`;
+      await until(action + " subtitle timing control is enabled", () => evaluate(button + "?.disabled === false"));
+      await evaluate(button + ".click()");
+    };
+    await clickDelay("earlier");
+    await until("Earlier advances subtitles in mpv", async () => (await mpvProperty("sub-delay")) < 0);
+    await clickDelay("reset");
+    await until("Reset restores original synchronization", async () => (await mpvProperty("sub-delay")) === 0);
+    await clickDelay("later");
+    await until("Later delays subtitles in mpv", async () => (await mpvProperty("sub-delay")) > 0);
+    await selectSubtitle("no");
+    await until("Off hides all subtitles", async () => (await mpvProperty("sid")) === false ||
+      !(await player.status()).tracks.some(t => t.type === "sub" && t.selected));
+    console.log("Windows subtitle smoke verified two English cuts, on-demand loading, failed selection recovery, timing, and Off.");
     await evaluate('document.querySelector("[data-native-action=fwd10]").click()');
     await until("relative seek", () => player.current?.position > 9);
     await evaluate('const p = document.querySelector("[data-native-position]"); p.value = "14"; p.dispatchEvent(new Event("change")); true');
@@ -310,6 +378,7 @@ async function run(window, player, videoSurface, app) {
       player.current?.loaded && player.current?.position > 8 &&
       await evaluate('document.querySelector("[data-native-action=next-source]")?.disabled === false'));
     assert.equal((await player.request(["get_property", "sub-scale"])).data, 1.4, "subtitle size carries to the next playback");
+    assert.equal(await mpvProperty("sub-delay"), 0, "timing adjustment resets for a new playback session");
     await until("new playback returns to English", () =>
       player.status().tracks.some(track => track.type === "audio" && track.lang === "eng" && track.selected));
     player.current.child.kill();
@@ -319,16 +388,25 @@ async function run(window, player, videoSurface, app) {
     await until("return from resumed playback", () => evaluate('document.querySelector("#player").classList.contains("hidden")'));
 
     await evaluate('location.hash = "#/library"');
-    await until("the Library shows local progress, Watchlist and history", () => evaluate(
-      '["rail-cw", "rail-local-watchlist", "rail-local-history"].every(id => document.getElementById(id)) && ' +
-      'document.querySelector(".playback-history").textContent.includes("The Lantern Matinee")'));
+    const collectionsReady = () => evaluate(`["watching", "watchlist", "history"].every(name =>
+      document.querySelector("[data-library-collection=" + name + "] b")?.textContent === "1")`);
+    await until("the Library shows local progress, Watchlist and history", collectionsReady);
+    const collection = name => evaluate(`document.querySelector("[data-library-collection=${name}]").click()`);
+    await collection("watchlist");
+    await evaluate('document.querySelector("[data-library-type=movie]").click()');
+    await evaluate('document.querySelector("[data-library-sort]").click()');
     window.webContents.reload();
-    await until("Watchlist and history survive a reload without signing in", () => evaluate(
-      'document.querySelector(".playback-history a") && document.querySelector("[aria-labelledby=rail-local-watchlist] .card-wrap")'));
-    await evaluate('document.querySelector(".playback-history a").click()');
-    await until("history opens the saved title", () => evaluate('!!document.querySelector("[data-action=toggle-sources]")'));
+    await until("Watchlist and history survive a reload without signing in", collectionsReady);
+    await collection("watchlist");
+    assert.ok(await evaluate(`document.querySelector("[data-library-type=movie]").ariaPressed === "true" &&
+      document.querySelector("[data-library-sort]").ariaPressed === "true" &&
+      document.querySelector(".library-card").textContent.includes("The Lantern Matinee")`));
+    await collection("history");
+    assert.equal(await evaluate('document.querySelector("[data-library-type=all]").ariaPressed'), "true");
+    await evaluate('document.querySelector("a.library-card").click()');
+    await until("history opens the saved title", () => evaluate('!!document.querySelector("[data-action=choose-source]")'));
 
-    await evaluate('document.querySelector("[data-action=toggle-sources]").click()');
+    await evaluate('document.querySelector("[data-action=choose-source]").click()');
     await until("manual HLS source", () => evaluate('Array.from(document.querySelectorAll("button")).some(b => b.textContent.includes("720p HLS"))'));
     await evaluate('Array.from(document.querySelectorAll("button")).find(b => b.textContent.includes("720p HLS")).click()');
     await until("HLS plays in the embedded child", async () =>
@@ -340,8 +418,27 @@ async function run(window, player, videoSurface, app) {
       'document.querySelector("#detail-host .watched-badge")?.textContent.includes("Watched")'));
     await evaluate('location.hash = "#/library"');
     await until("completed movie stays in history after leaving Continue Watching", () => evaluate(
-      'document.querySelector(".playback-history .watched-badge") && !document.getElementById("rail-cw")'));
+      'document.querySelector(".library-badge")?.textContent.includes("Watched") && document.querySelector("[data-library-collection=watching] b")?.textContent === "0"'));
+
+    const seriesHash = "#/detail/series/" + encodeURIComponent(seriesId) + "?episode=" + encodeURIComponent(series.videos[0].id);
+    await evaluate("location.hash = " + JSON.stringify(seriesHash));
+    await until("first episode has a source", () => evaluate('!!document.querySelector("[data-action=play-best]")'));
+    await evaluate('document.querySelector("[data-action=play-best]").click()');
+    await until("Next episode is available during the first episode", () => evaluate(
+      'document.querySelector("[data-native-action=next-episode]")?.disabled === false'));
+    await until("English forced subtitles selected automatically for the episode", () =>
+      player.status().tracks.some(track => track.type === "sub" && track.subtitleOption === 0 && track.selected));
+    await evaluate('document.querySelector("[data-native-action=next-episode]").click()');
+    await until("skip opens the next season's premiere in mpv", async () =>
+      player.current?.loaded && (await player.request(["get_property", "path"])).data === local + "/media/matinee.mp4?episode=2" &&
+      await evaluate('document.querySelector(".lantern-playback-header h1")?.textContent === "Lantern Episodes · S2E1"'));
+    assert.equal(await evaluate('!!document.querySelector("[data-native-action=next-episode]")'), false);
+    console.log("Windows episode smoke verified a cross-season skip and finale controls.");
+    await evaluate('document.querySelector("[data-native-action=close]").click()');
+    await until("return from series playback", () => evaluate('document.querySelector("#player").classList.contains("hidden")'));
     await evaluate('location.hash = "#/settings"');
+    await until("28 subtitle languages and English forced by default", () => evaluate(
+      'document.querySelector("#subtitle-lang")?.options.length === 28 && document.querySelector("#subtitle-lang").value === "en" && !!document.querySelector("[data-mode=forced].selected")'));
     await until("Windows sleep action defaults to closing Lantern", () => evaluate(
       '!!document.querySelector("[data-timer-action=close].selected")'));
     await evaluate('document.querySelector("[data-timer-action=sleep-displays]").click()');
@@ -349,11 +446,15 @@ async function run(window, player, videoSurface, app) {
     await until("display sleep preference survives a reload", () => evaluate(
       '!!document.querySelector("[data-timer-action=sleep-displays].selected")'));
     await evaluate('location.hash = "#/library"');
-    await until("history is available after returning from Settings", () => evaluate('!!document.querySelector(".playback-history a")'));
-    await evaluate('document.querySelector(".playback-history a").click()');
+    await until("history is available after returning from Settings", () => evaluate('!!document.querySelector("[data-library-collection=history]")'));
+    await collection("history");
+    await evaluate(`document.querySelector('a.library-card[href*="/detail/movie/"]').click()`);
     await until("completed title can be replayed", () => evaluate('!!document.querySelector("[data-action=play-best]")'));
     await evaluate('document.querySelector("[data-action=play-best]").click()');
-    await until("replay starts without a saved resume", () => player.current?.loaded && player.current.position < 5);
+    const moviePlaybackReady = async () => player.current?.loaded && player.status().state === "playing" &&
+      (await mpvProperty("path")) === local + "/media/hls.m3u8" &&
+      await evaluate('document.querySelector("[data-native-sleep]")?.disabled === false');
+    await until("replay remembers the selected HLS source and starts at the beginning", async () => await moviePlaybackReady() && player.current.position < 5);
     const armEndTimer = '(() => { const timer = document.querySelector("[data-native-sleep]"); ' +
       'timer.value = "end"; return timer.dispatchEvent(new Event("change")); })()';
     await evaluate(armEndTimer);
@@ -369,11 +470,12 @@ async function run(window, player, videoSurface, app) {
     await evaluate('location.hash = "#/settings"');
     await until("close action is available", () => evaluate('!!document.querySelector("[data-timer-action=close]")'));
     await evaluate('document.querySelector("[data-timer-action=close]").click(); location.hash = "#/library"');
-    await until("history is available again", () => evaluate('!!document.querySelector(".playback-history a")'));
-    await evaluate('document.querySelector(".playback-history a").click()');
+    await until("history is available again", () => evaluate('!!document.querySelector("[data-library-collection=history]")'));
+    await collection("history");
+    await evaluate(`document.querySelector('a.library-card[href*="/detail/movie/"]').click()`);
     await until("replay is available after display sleep", () => evaluate('!!document.querySelector("[data-action=play-best]")'));
     await evaluate('document.querySelector("[data-action=play-best]").click()');
-    await until("replay starts after display sleep", () => player.current?.loaded && !player.current.ended);
+    await until("replay starts after display sleep", moviePlaybackReady);
     await evaluate(armEndTimer);
     await until("end-of-video timer is armed to close Lantern", () => evaluate(
       'window.lantern.status().then(s => s.sleep.option === "end" && s.sleep.action === "close")'));

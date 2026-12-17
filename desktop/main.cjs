@@ -115,10 +115,25 @@ function addHandlers(window, player, video) {
     if (!input || !["audio", "sub"].includes(input.type)) return;
     const { type, id } = input;
     if ((Number.isInteger(id) && id > 0 && id <= 8190) || (type === "sub" && id === "no")) {
-      return player.command(["set_property", type === "audio" ? "aid" : "sid", id]);
+      return type === "sub" ? player.chooseSubtitle(id) : player.command(["set_property", "aid", id]);
     }
   });
   handle("lantern:subtitles", (tracks) => player.subtitles(tracks));
+  handle("lantern:select-subtitle", (track) => player.selectSubtitle(track));
+  handle("lantern:subtitle-delay", (delay) => {
+    if (!Number.isFinite(delay) || Math.abs(delay) > 60) return false;
+    return player.command(["set_property", "sub-delay", delay]);
+  });
+  handle("lantern:aspect", async (mode) => {
+    if (!["fit", "zoom", "stretch", "16:9", "4:3"].includes(mode)) return false;
+    const ratio = mode === "16:9" ? 16 / 9 : mode === "4:3" ? 4 / 3 : -1;
+    const results = await Promise.all([
+      player.command(["set_property", "keepaspect", mode !== "stretch"]),
+      player.command(["set_property", "panscan", mode === "zoom" ? 1 : 0]),
+      player.command(["set_property", "video-aspect-override", ratio]),
+    ]);
+    return results.every(Boolean);
+  });
   handle("lantern:subtitle-scale", (scale) => {
     if (Number.isFinite(scale) && scale >= 0.6 && scale <= 1.8) {
       return player.command(["set_property", "sub-scale", scale]);

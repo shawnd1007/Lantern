@@ -209,23 +209,35 @@ export function canonicalizeSettings(s: Settings): Settings {
 let cache: Settings | null = null;
 const listeners = new Set<(s: Settings) => void>();
 
+// Older Windows builds wrote "always" with an empty language even when subtitles
+// had never been configured. Apply the same migration on a profile switch.
+function windowsSubtitleDefaults(s: Settings): Settings {
+  if (globalThis.lantern?.platform !== "windows") return s;
+  if (typeof s.subtitleLang === "string" && s.subtitleLang.trim()) return s;
+  return { ...s, subtitleLang: "en", subtitlesMode: s.subtitlesMode === "off" ? "off" : "forced" };
+}
+
 /** Read the persisted settings, merged over defaults (tolerant of corrupt / partial JSON) and forced onto the
  *  app's vocabulary. The canonicalize step is what stops a browser that still holds pre-fix values (this key
  *  long predates the fix) from feeding a legacy id straight back into the account on the next write-up. */
 export function getSettings(): Settings {
   if (cache) return cache;
+  // A stored preference wins on every platform. Windows defaults to true black.
+  const defaults = { ...DEFAULTS };
+  if (globalThis.lantern?.platform === "windows") defaults.background = "oled";
   try {
     const raw = localStorage.getItem(KEY);
-    cache = canonicalizeSettings(raw ? { ...DEFAULTS, ...(JSON.parse(raw) as Partial<Settings>) } : { ...DEFAULTS });
+    cache = canonicalizeSettings(raw ? { ...defaults, ...(JSON.parse(raw) as Partial<Settings>) } : defaults);
   } catch {
-    cache = { ...DEFAULTS };
+    cache = defaults;
   }
+  cache = windowsSubtitleDefaults(cache);
   return cache;
 }
 
 /** Patch + persist + apply + notify. Returns the new settings. */
 export function updateSettings(patch: Partial<Settings>): Settings {
-  const next = { ...getSettings(), ...patch };
+  const next = windowsSubtitleDefaults({ ...getSettings(), ...patch });
   cache = next;
   try {
     localStorage.setItem(KEY, JSON.stringify(next));
@@ -257,6 +269,7 @@ export function applySettings(s: Settings = getSettings()): void {
   root.style.setProperty("--on-accent", accent.onAccent);
   root.style.setProperty("--glow-accent", `0 0 18px ${hexToRgba(accent.base, 0.6)}`);
 
+  if (globalThis.lantern?.platform === "windows") root.classList.toggle("windows-oled", s.background === "oled");
   if (s.background === "oled") {
     root.style.setProperty("--bg", OLED.bg);
     root.style.setProperty("--surface", OLED.surface1);

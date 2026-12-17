@@ -1,3 +1,4 @@
+import { watchNextPage } from "../lib/paging";
 import type { Addon, MetaItem } from "../lib/types";
 import { CINEMETA_URL, fetchSearchPage, searchableRefs, type CatalogRef } from "../lib/addon";
 import { isLiveType } from "../lib/genre-catalogs";
@@ -126,8 +127,9 @@ export function renderSearchShell(host: HTMLElement, addons: Addon[], initialQue
     lastResult = undefined;
     for (const section of sections) {
       section.hidden = true;
-      section.querySelector(".grid")!.replaceChildren();
+      section.querySelector(".grid")!.textContent = "";
     }
+    watchNextPage(more);
     relatedToggle.hidden = related.hidden = more.hidden = true;
     paintRecentQueries(query ? [] : recentSearches());
     status.textContent = query.length >= 2 ? "Searching…" : query ? "Enter at least two characters." :
@@ -154,7 +156,8 @@ export function renderSearchShell(host: HTMLElement, addons: Addon[], initialQue
       const focused = document.activeElement === card;
       if (prior) {
         card.title = updated.title;
-        card.replaceChildren(...updated.childNodes);
+        card.textContent = "";
+        while (updated.firstChild) card.appendChild(updated.firstChild);
       }
       card.dataset.searchRank = String(score);
       const next = Array.from(grid.children).find((child) => Number((child as HTMLElement).dataset.searchRank) > score);
@@ -190,6 +193,11 @@ export function renderSearchShell(host: HTMLElement, addons: Addon[], initialQue
       const firstPage = catalog.skip === 0;
       const items = await fetchSearchPage(catalog.ref, search.query, catalog.skip);
       if (!isCurrent(search)) return;
+      // Paging Movies can insert several rows above a focused Series result.
+      const anchor = globalThis.lantern?.platform === "windows"
+        ? (results.contains(document.activeElement) ? document.activeElement :
+          document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest("a.poster")) : null;
+      const before = anchor?.getBoundingClientRect().top;
       if (fromCinemeta && firstPage) search.pendingCinemeta--;
       const key = items.length ? itemKey(items[0]) : undefined;
       if (!key || key === catalog.lastFirst) {
@@ -200,6 +208,9 @@ export function renderSearchShell(host: HTMLElement, addons: Addon[], initialQue
         appendResults(items, search, fromCinemeta);
       }
       paintResults(search);
+      if (anchor && before !== undefined && results.contains(anchor)) {
+        window.scrollBy(0, anchor.getBoundingClientRect().top - before);
+      }
     }));
     if (!isCurrent(search)) return;
     search.loading = false;
@@ -210,6 +221,9 @@ export function renderSearchShell(host: HTMLElement, addons: Addon[], initialQue
       (related.querySelector<HTMLElement>("a.poster") ?? exact.querySelector<HTMLElement>("a.poster") ?? input).focus();
     }
     more.hidden = exhausted;
+    moreButton.hidden = watchNextPage(more, exhausted ? undefined : () => {
+      if (isCurrent(search)) void loadPage(search);
+    });
     if (!related.querySelector("a.poster") && exhausted && document.activeElement === relatedToggle) {
       (exact.querySelector<HTMLElement>("a.poster") ?? input).focus();
     }

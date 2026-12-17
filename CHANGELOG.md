@@ -2,6 +2,14 @@
 
 User-visible changes by platform. See the [downloads table](README.md#downloads) for the current builds.
 
+## [Windows 0.6.6](https://github.com/shawnd1007/Lantern/releases/tag/v0.6.6) · 2026-12-16
+
+- Choose from 28 subtitle languages in Settings. English forced subtitles are the default. Lantern also checks OpenSubtitles v3 for supported movies and episodes. In Options, switch tracks, adjust subtitle timing and size, or change the picture fit.
+- Select Watch while sources load to start an episode once it's ready. Play and Resume start the indicated episode directly. Use Episodes or Escape to return to its row, and press N during playback for the next episode.
+- Lantern remembers your source and tries to keep the same edition across episodes. If the saved edition disappears, you can choose another source without losing your place.
+- Scroll for more results in Library, Discover, Search and catalogs. Library remembers sorting and collection filters by profile. Press Ctrl+F for Search or right-click a poster for actions.
+- Windows starts in OLED Black and keeps your saved Warm choice. All eight tabs fit smaller windows.
+
 ## [Android phone and tablet 0.6.10](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.10) · 2026-12-16
 
 - Phones now start in OLED Black and keep your existing Warm choice. The bottom bar fits all eight tabs in portrait and landscape.

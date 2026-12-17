@@ -2,8 +2,38 @@ import { escapeHtml } from "./dom";
 import { icon } from "./icons";
 import { getSettings, SUB_MIN, SUB_MAX, updateSettings } from "./settings";
 import type { MpvStatus } from "./desktop";
+import type { SubtitleTrack } from "./types";
 
 const FULLSCREEN_CONTROLS_IDLE_MS = 3000;
+const SUBTITLE_DELAY_STEP = 0.25;
+const MAX_SUBTITLE_DELAY = 60;
+const languageNames = typeof Intl.DisplayNames === "function"
+  ? new Intl.DisplayNames(["en"], { type: "language", fallback: "none" }) : undefined;
+
+function subtitleLanguage(lang: string): Intl.Locale | undefined {
+  try { return new Intl.Locale(lang.trim().replaceAll("_", "-")); } catch { return undefined; }
+}
+
+function subtitleLabel(track: { lang: string; title?: string; forced?: boolean; hearingImpaired?: boolean }, fallback?: string): string {
+  const locale = subtitleLanguage(track.lang);
+  const language = locale?.language && languageNames?.of(locale.baseName);
+  const label = [language || (track.lang !== "und" ? track.lang.toUpperCase() : ""), track.title];
+  if (track.forced && !/\bforced\b/i.test(track.title ?? "")) label.push("Forced");
+  if (track.hearingImpaired && !/\b(?:sdh|hearing impaired|cc)\b/i.test(track.title ?? "")) label.push("SDH");
+  return [...new Set(label.filter(Boolean))].join(" · ") || fallback || "Unknown language";
+}
+
+function subtitleGroup(label: string, tracks: [string, string][]): HTMLOptGroupElement {
+  const group = document.createElement("optgroup");
+  group.label = label;
+  const seen = new Map<string, number>();
+  for (const [value, name] of tracks) {
+    const occurrence = (seen.get(name) ?? 0) + 1;
+    seen.set(name, occurrence);
+    group.append(new Option(occurrence === 1 ? name : `${name} (${occurrence})`, value));
+  }
+  return group;
+}
 
 function time(seconds: number): string {
   const whole = Math.max(0, Math.floor(seconds));
@@ -22,24 +52,35 @@ export class WindowsPlayback {
   private readonly volume: HTMLInputElement;
   private readonly audio: HTMLSelectElement;
   private readonly subtitles: HTMLSelectElement;
+  private readonly subtitleFeedback: HTMLElement;
+  private readonly delayButtons: HTMLButtonElement[];
+  private readonly delayReset: HTMLButtonElement;
   private readonly fullscreenButton: HTMLButtonElement;
   private readonly pauseButton: HTMLButtonElement;
+  private readonly nextEpisodeButton: HTMLButtonElement | null;
   private readonly sleepTimer: HTMLSelectElement;
   private readonly subtitleSize: HTMLInputElement;
   private readonly sleepRemaining: HTMLElement;
   private readonly observer: ResizeObserver;
   private dpi: MediaQueryList | null = null;
   private trackList = "";
+  private subtitleTracks: NonNullable<MpvStatus["tracks"]> = [];
+  private subtitleOptions: SubtitleTrack[] = [];
+  private subtitleVersion = 0;
+  private changingSubtitle = false;
+  private subtitleDelay = 0;
+  private delayRequests = 0;
   private fullscreen = false;
   private dragging = false;
+  private options?: HTMLButtonElement;
   private playing = false;
   private hideTimer: ReturnType<typeof setTimeout> | undefined;
   private pointer: MpvStatus["pointer"];
 
-  constructor(host: HTMLElement, title: string, skip: number) {
+  constructor(host: HTMLElement, title: string, skip: number, hasNextEpisode: boolean) {
     this.host = host;
     host.classList.add("lantern-playback");
-    host.innerHTML = markup(title, skip);
+    host.innerHTML = markup(title, skip, hasNextEpisode);
     this.video = host.querySelector<HTMLElement>("[data-native-video]")!;
     this.timeline = host.querySelector<HTMLInputElement>("[data-native-position]")!;
     this.position = host.querySelector<HTMLElement>("[data-native-elapsed]")!;
@@ -47,8 +88,38 @@ export class WindowsPlayback {
     this.volume = host.querySelector<HTMLInputElement>("[data-native-volume]")!;
     this.audio = host.querySelector<HTMLSelectElement>("[data-native-audio]")!;
     this.subtitles = host.querySelector<HTMLSelectElement>("[data-native-subtitles]")!;
+    this.subtitleFeedback = host.querySelector<HTMLElement>("[data-native-subtitle-feedback]")!;
+    this.delayButtons = Array.from(host.querySelectorAll<HTMLButtonElement>("[data-native-subtitle-delay]"));
+    this.delayReset = host.querySelector<HTMLButtonElement>("[data-native-subtitle-delay=reset]")!;
+    for (const button of this.delayButtons) {
+      button.onclick = () => {
+        const action = button.dataset.nativeSubtitleDelay;
+        const offset = action === "earlier" ? -SUBTITLE_DELAY_STEP : SUBTITLE_DELAY_STEP;
+        void this.changeSubtitleDelay(action === "reset" ? 0 : this.subtitleDelay + offset);
+      };
+    }
     this.fullscreenButton = host.querySelector<HTMLButtonElement>("[data-native-action=fullscreen]")!;
+    if (globalThis.lantern?.platform === "windows") {
+      const panel = host.querySelector<HTMLElement>(".lantern-player-settings")!;
+      const buttons = host.querySelector<HTMLElement>(".lantern-player-buttons")!;
+      panel.hidden = true;
+      panel.id = "playback-options";
+      this.options = document.createElement("button");
+      this.options.textContent = "Options";
+      this.options.setAttribute("aria-controls", panel.id);
+      this.options.setAttribute("aria-expanded", "false");
+      this.options.onclick = () => {
+        panel.hidden = !panel.hidden;
+        this.options!.setAttribute("aria-expanded", String(!panel.hidden));
+        this.revealControls();
+      };
+      buttons.append(panel.querySelector("[data-native-action=next-source]")!,
+        panel.querySelector(".lantern-player-volume")!, this.options, this.fullscreenButton);
+      const aspect = host.querySelector<HTMLSelectElement>("[data-native-aspect]")!;
+      aspect.onchange = () => { void globalThis.lantern?.aspect(aspect.value); };
+    }
     this.pauseButton = host.querySelector<HTMLButtonElement>("[data-native-action=pause]")!;
+    this.nextEpisodeButton = host.querySelector<HTMLButtonElement>("[data-native-action=next-episode]");
     this.sleepTimer = host.querySelector<HTMLSelectElement>("[data-native-sleep]")!;
     this.subtitleSize = host.querySelector<HTMLInputElement>("[data-native-subtitle-size]")!;
     const sizeOutput = host.querySelector<HTMLOutputElement>("[data-native-subtitle-size-output]")!;
@@ -81,8 +152,9 @@ export class WindowsPlayback {
     };
     this.volume.oninput = () => void globalThis.lantern?.volume(this.volume.valueAsNumber);
     this.audio.onchange = () => void globalThis.lantern?.track("audio", Number(this.audio.value));
-    this.subtitles.onchange = () => void globalThis.lantern?.track("sub",
-      this.subtitles.value === "no" ? "no" : Number(this.subtitles.value));
+    this.subtitles.onchange = () => {
+      void this.selectSubtitle(this.subtitles.value);
+    };
     this.observer = new ResizeObserver(this.layout);
     this.observer.observe(this.video);
     window.addEventListener("resize", this.layout);
@@ -105,6 +177,7 @@ export class WindowsPlayback {
   };
 
   dispose(): void {
+    ++this.subtitleVersion;
     clearTimeout(this.hideTimer);
     this.host.classList.remove("lantern-controls-hidden");
     this.host.removeEventListener("pointermove", this.revealControls);
@@ -120,6 +193,11 @@ export class WindowsPlayback {
   }
 
   leaveFullscreen(): boolean {
+    if (this.options?.getAttribute("aria-expanded") === "true") {
+      this.options.click();
+      this.options.focus();
+      return true;
+    }
     if (!this.fullscreen) return false;
     this.setFullscreen(false);
     return true;
@@ -146,7 +224,8 @@ export class WindowsPlayback {
   };
 
   private hideControls = () => {
-    if (this.dragging || this.host.querySelector("button:focus-visible, input:focus-visible, select:focus-visible, input:active, select:open")) {
+    if (this.options?.getAttribute("aria-expanded") === "true" || this.dragging ||
+        this.host.querySelector("button:focus-visible, input:focus-visible, select:focus-visible, input:active, select:open")) {
       this.hideTimer = setTimeout(this.hideControls, FULLSCREEN_CONTROLS_IDLE_MS);
       return;
     }
@@ -165,6 +244,7 @@ export class WindowsPlayback {
     }
     this.pointer = pointer;
     this.pauseButton.disabled = this.fullscreenButton.disabled = this.volume.disabled = !this.playing;
+    if (this.nextEpisodeButton) this.nextEpisodeButton.disabled = !this.playing;
     this.updatePause(status.paused === true);
     if (status.sleep) {
       this.sleepTimer.value = String(status.sleep.option);
@@ -194,21 +274,86 @@ export class WindowsPlayback {
     if (this.volume !== document.activeElement && status.volume !== undefined) this.volume.value = String(status.volume);
 
     const tracks = status.tracks ?? [];
+    if (!this.delayRequests) this.subtitleDelay = status.subtitleDelay ?? 0;
+    this.updateSubtitleDelay();
     const signature = JSON.stringify(tracks);
-    if (signature === this.trackList) return;
-    this.trackList = signature;
-    for (const [type, select] of [["audio", this.audio], ["sub", this.subtitles]] as const) {
-      const available = tracks.filter((track) => track.type === type);
-      const choices = type === "sub" ? [new Option("Off", "no")] : [];
-      for (const track of available) {
-        choices.push(new Option(track.title || track.lang || "Track " + track.id, String(track.id)));
-      }
-      if (!choices.length) choices.push(new Option("—", ""));
-      select.replaceChildren(...choices);
-      const selected = available.find((track) => track.selected);
-      if (selected) select.value = String(selected.id);
-      select.disabled = !available.length;
+    if (signature !== this.trackList) {
+      this.trackList = signature;
+      const audio = tracks.filter((track) => track.type === "audio");
+      const choices = audio.map((track) => new Option(track.title || track.lang || "Track " + track.id, String(track.id)));
+      this.audio.replaceChildren(...(choices.length ? choices : [new Option("—", "")]));
+      const selected = audio.find((track) => track.selected);
+      if (selected) this.audio.value = String(selected.id);
+      this.audio.disabled = !audio.length;
+      this.subtitleTracks = tracks.filter((track) => track.type === "sub");
+      if (!this.changingSubtitle) this.renderSubtitles();
     }
+    this.subtitles.disabled = !this.playing || this.changingSubtitle || this.subtitles.options.length <= 1;
+  }
+
+  setSubtitleOptions(tracks: SubtitleTrack[]): void {
+    this.subtitleOptions = tracks;
+    if (tracks.length) void globalThis.lantern?.subtitles(tracks).catch(() => {});
+    if (!this.changingSubtitle) this.renderSubtitles();
+  }
+
+  private renderSubtitles(): void {
+    const embedded: [string, string][] = this.subtitleTracks.filter((track) => track.subtitleOption === undefined)
+      .map((track) => [String(track.id), subtitleLabel(track, "Track " + track.id)]);
+    const fromSource: [string, string][] = [];
+    const fromAddons: [string, string][] = [];
+    this.subtitleOptions.forEach((track, index) => {
+      const label = subtitleLabel({ ...track, title: track.label });
+      const value = `external:${index}`;
+      if (track.source === "stream") fromSource.push([value, label]);
+      else fromAddons.push([value, track.provider ? `${label} · ${track.provider}` : label]);
+    });
+    this.subtitles.replaceChildren(new Option("Off", "no"));
+    for (const [name, tracks] of [["In the video", embedded], ["From this source", fromSource], ["From subtitle add-ons", fromAddons]] as const) {
+      if (tracks.length) this.subtitles.append(subtitleGroup(name, tracks));
+    }
+    const selected = this.subtitleTracks.find((track) => track.selected);
+    this.subtitles.value = selected?.subtitleOption !== undefined ? `external:${selected.subtitleOption}` : String(selected?.id ?? "no");
+    this.subtitles.disabled = !this.playing || this.subtitles.options.length <= 1;
+  }
+
+  private async selectSubtitle(value: string): Promise<void> {
+    if (!this.playing || this.changingSubtitle) return;
+    const version = this.subtitleVersion;
+    const external = value.startsWith("external:");
+    const index = Number(value.slice("external:".length));
+    const track = external ? this.subtitleOptions[index] : undefined;
+    this.changingSubtitle = this.subtitles.disabled = true;
+    this.subtitleFeedback.textContent = track ? "Loading subtitles…" : "";
+    let success = false;
+    try {
+      success = (await (track ? globalThis.lantern?.selectSubtitle({ ...track, index }) :
+        globalThis.lantern?.track("sub", value === "no" ? "no" : Number(value)))) === true;
+    } catch {
+      // Keep the last available subtitle if the request fails.
+    }
+    if (version !== this.subtitleVersion) return;
+    this.changingSubtitle = false;
+    this.subtitleFeedback.textContent = success ? "" : "Could not load this subtitle. Try another track.";
+    this.renderSubtitles();
+    if (success) this.subtitles.value = value;
+  }
+
+  private async changeSubtitleDelay(value: number): Promise<void> {
+    if (!this.playing) return;
+    const version = this.subtitleVersion;
+    this.subtitleDelay = Math.max(-MAX_SUBTITLE_DELAY, Math.min(MAX_SUBTITLE_DELAY, value));
+    this.delayRequests++;
+    this.updateSubtitleDelay();
+    await globalThis.lantern?.subtitleDelay(this.subtitleDelay).catch(() => false);
+    if (version === this.subtitleVersion) this.delayRequests--;
+  }
+
+  private updateSubtitleDelay(): void {
+    const enabled = this.playing && this.subtitleTracks.some((track) => track.selected);
+    for (const button of this.delayButtons) button.disabled = !enabled;
+    this.delayReset.disabled ||= this.subtitleDelay === 0;
+    this.delayReset.textContent = `${this.subtitleDelay > 0 ? "+" : ""}${this.subtitleDelay.toFixed(2)}s`;
   }
 
   showSource(index: number, total: number, opening: boolean): void {
@@ -222,7 +367,17 @@ export class WindowsPlayback {
       next.hidden = total <= 1;
       next.disabled = opening || index >= total;
     }
-    if (opening) this.sync({ state: "idle", fullscreen: this.fullscreen });
+    if (opening) {
+      const aspect = this.host.querySelector<HTMLSelectElement>("[data-native-aspect]");
+      if (aspect) aspect.value = "fit";
+      ++this.subtitleVersion;
+      this.subtitleOptions = [];
+      this.changingSubtitle = false;
+      this.delayRequests = 0;
+      this.subtitleFeedback.textContent = "";
+      this.sync({ state: "idle", fullscreen: this.fullscreen });
+      this.renderSubtitles();
+    }
   }
 
   updatePause(paused: boolean): void {
@@ -233,7 +388,7 @@ export class WindowsPlayback {
   }
 }
 
-function markup(title: string, skip: number): string {
+function markup(title: string, skip: number, hasNextEpisode: boolean): string {
   return `
   <header class="lantern-playback-header">
     <button class="lantern-playback-back" data-native-action="close">${icon("back")} Back</button>
@@ -243,6 +398,7 @@ function markup(title: string, skip: number): string {
   <div class="lantern-video" data-native-video aria-label="Video"></div>
   <section class="lantern-player-controls" aria-label="Playback controls">
     <p role="status" data-native-status></p>
+    <p class="lantern-subtitle-feedback" role="status" data-native-subtitle-feedback></p>
     <div class="lantern-player-timeline">
       <span data-native-elapsed>0:00</span>
       <input type="range" min="0" max="1" step="0.1" value="0" data-native-position aria-label="Playback position" disabled>
@@ -253,6 +409,7 @@ function markup(title: string, skip: number): string {
         <button data-native-action="back10" aria-label="Back ${skip} seconds" title="Back ${skip} seconds">${icon("rewind")}<small>${skip}</small></button>
         <button class="lantern-player-pause" data-native-action="pause" aria-label="Pause" disabled>${icon("pause")}</button>
         <button data-native-action="fwd10" aria-label="Forward ${skip} seconds" title="Forward ${skip} seconds">${icon("fast-forward")}<small>${skip}</small></button>
+        ${hasNextEpisode ? '<button data-native-action="next-episode" title="Next episode (N)" aria-keyshortcuts="N" disabled>Next episode</button>' : ""}
       </div>
       <div class="lantern-player-settings">
         <button class="lantern-next-source" data-native-action="next-source" hidden>Next source</button>
@@ -265,8 +422,19 @@ function markup(title: string, skip: number): string {
         </label>
         <span class="lantern-source-counter lantern-sleep-remaining" data-native-sleep-remaining></span>
         <label class="lantern-player-volume">${icon("volume-2")}<input type="range" min="0" max="100" value="100" data-native-volume aria-label="Volume" disabled></label>
+        ${globalThis.lantern?.platform === "windows" ? `<label>Picture
+          <select data-native-aspect aria-label="Aspect ratio">
+            <option value="fit">Fit</option><option value="zoom">Zoom</option><option value="stretch">Stretch</option>
+            <option value="16:9">16:9</option><option value="4:3">4:3</option>
+          </select></label>` : ""}
         <label>Audio <select data-native-audio aria-label="Audio track" disabled><option>—</option></select></label>
         <label>Subtitles <select data-native-subtitles aria-label="Subtitles" disabled><option>Off</option></select></label>
+        <div class="lantern-subtitle-sync" role="group" aria-label="Subtitle sync">
+          <span>Sync</span>
+          <button data-native-subtitle-delay="earlier" aria-label="Show subtitles earlier" title="Show subtitles 0.25 seconds earlier" disabled>−</button>
+          <button data-native-subtitle-delay="reset" aria-label="Reset subtitle sync" title="Reset subtitle sync" disabled>0.00s</button>
+          <button data-native-subtitle-delay="later" aria-label="Show subtitles later" title="Show subtitles 0.25 seconds later" disabled>+</button>
+        </div>
         <label class="lantern-subtitle-size">Subtitle size
           <input type="range" min="${SUB_MIN}" max="${SUB_MAX}" step="0.05" value="1" data-native-subtitle-size aria-label="Subtitle size" disabled>
           <output data-native-subtitle-size-output>100%</output>

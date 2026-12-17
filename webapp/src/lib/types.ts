@@ -58,12 +58,25 @@ export interface Stream {
   name?: string;
   title?: string;
   description?: string;
+  subtitles?: SubtitleTrack[];
   behaviorHints?: StreamBehaviorHints;
+}
+
+export interface SubtitleTrack {
+  url: string;
+  lang: string;
+  id?: string;
+  label?: string;
+  source?: "stream" | "addon";
+  provider?: string;
+  forced?: boolean;
 }
 
 export interface StreamBehaviorHints {
   bingeGroup?: string;
   filename?: string;
+  videoHash?: string;
+  videoSize?: number | string;
   notWebReady?: boolean;
   proxyHeaders?: { request?: Record<string, string> };
 }
