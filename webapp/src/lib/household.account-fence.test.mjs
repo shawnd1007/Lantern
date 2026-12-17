@@ -15,6 +15,7 @@ const values = new Map();
 const settings = {};
 const h = globalThis.__householdFence = {
   currentSession: () => session,
+  sessionOwner: () => ({ session, mode: "persisted", revision: 1 }),
   // This existing orchestration suite mocks the ownership dependency; real authority/blocked/ABA
   // behavior is exercised separately by vault.auth-adoption.test.mjs against the actual graph.
   captureSessionOwnership: (source) => () => source === session,
@@ -32,7 +33,7 @@ const h = globalThis.__householdFence = {
 const proxy = (names) => `const h = globalThis.__householdFence; ${names.map((name) => `export const ${name} = (...args) => h.${name}(...args);`).join(" ")}`;
 const mocks = {
   "./account": proxy(["currentSession", "subscribe"]),
-  "./vault": proxy(["captureSessionOwnership", "householdStatus", "householdBlobGet", "householdKeyRequest", "householdKeyStatus", "unwrapHhKey", "newHouseholdEphemeral", "sealSharedBlob", "openSharedBlob", "getSyncDoc", "mutateSyncDoc"]),
+  "./vault": proxy(["sessionOwner", "captureSessionOwnership", "householdStatus", "householdBlobGet", "householdKeyRequest", "householdKeyStatus", "unwrapHhKey", "newHouseholdEphemeral", "sealSharedBlob", "openSharedBlob", "getSyncDoc", "mutateSyncDoc"]),
   "./addon": `export const CINEMETA_URL = "https://cinemeta.test/manifest.json"; ${proxy(["loadAddon", "normalizeAddonUrl"])}`,
   "./settings": proxy(["getSettings", "updateSettings"]),
   "./profiles": "export const activeScope = () => ''; export const activeProfileId = () => 'owner';",

@@ -1,5 +1,6 @@
 import type { MpvStatus, NativeProgress } from "./desktop";
 import { getSettings } from "./settings";
+import { managedRegistration, quickScope, reservedAddon } from "./store";
 
 interface AndroidPort {
   postMessage(message: string): void;
@@ -71,7 +72,8 @@ function install(host: AndroidWindow, port: AndroidPort, tv: boolean): void {
       const timeout = operation === "playExternal" ? undefined : setTimeout(() => {
         pending.delete(id);
         reject(new Error("The Android request timed out."));
-      }, operation === "requestAddon" ? Math.max(500, Math.min(Number(args[1]) || 12000, 15000)) + 1000 : 22000);
+      }, operation === "configureQuickSetup" ? 53000 :
+        operation === "requestAddon" ? Math.max(500, Math.min(Number(args[1]) || 12000, 15000)) + 1000 : 22000);
       pending.set(id, (reply) => {
         clearTimeout(timeout);
         pending.delete(id);
@@ -88,20 +90,30 @@ function install(host: AndroidWindow, port: AndroidPort, tv: boolean): void {
     });
   }
 
+  function binding(url: string, revision?: string): string[] {
+    if (!reservedAddon(url) && !url.startsWith("https://lantern-playback.invalid/")) return [];
+    const scope = quickScope();
+    return [scope, revision ?? managedRegistration(scope).revision];
+  }
+
   globalThis.lantern = {
     platform: "android",
     guided: true,
     shouldOfferSetup: () => request("shouldOfferSetup"),
+    retireQuickSetup: (scope, revision) => request("retireQuickSetup", scope, revision),
+    configureQuickSetup: (input, attempt) =>
+      request("configureQuickSetup", input, attempt.scope, attempt.previous, attempt.revision),
     saveBackup: (json) => request("saveBackup", json),
-    requestAddon: async (url, timeout) => JSON.parse(await request<string>("requestAddon", url, timeout)) as unknown,
+    requestAddon: async (url, timeout, revision) =>
+      JSON.parse(await request<string>("requestAddon", url, timeout, ...binding(url, revision))) as unknown,
     requestServiceCatalog: (input) => request("requestServiceCatalog", input),
     play: (input) => {
       progressAt = 0;
       reportedEnd = false;
       const { subtitlesMode, subtitleLang } = getSettings();
-      return request("play", { ...input, subtitlesMode, subtitleLang });
+      return request("play", { ...input, subtitlesMode, subtitleLang }, ...binding(input.url));
     },
-    playExternal: (input) => request("playExternal", input),
+    playExternal: (input) => request("playExternal", input, ...binding(input.url)),
     aspectRatio: (ratio) => request("aspectRatio", ratio),
     stop: (keep) => request("stop", keep),
     status: async () => {
@@ -137,6 +149,8 @@ function install(host: AndroidWindow, port: AndroidPort, tv: boolean): void {
       "#lantern-tv-link-dialog button, [data-tv-catalog-picker] [data-tv-catalog-done]",
     );
     if (dismiss) { dismiss.click(); return true; }
+    const later = document.querySelector<HTMLButtonElement>("[data-quick-later], [data-guided-later]");
+    if (later) { later.click(); return true; }
     if (document.querySelector(".ctx-menu")) {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
       return true;

@@ -70,11 +70,14 @@ public final class MainActivity extends Activity {
     private boolean legacyTvBridge;
     private boolean playbackBackPressed;
     private WebMessagePort legacyTvPort;
+    private QuickSetup quickSetup;
+    private int pageGeneration;
 
     @SuppressLint({"SetJavaScriptEnabled", "RequiresFeature"}) // Scripts are bundled and messaging is gated below.
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        quickSetup = new QuickSetup(new QuickSetupStore(getNoBackupFilesDir()), new QuickSetupHttp());
         television = isTelevision();
         boolean webMessages = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER);
         legacyTvBridge = television && !webMessages;
@@ -183,13 +186,33 @@ public final class MainActivity extends Activity {
             int id = request.getInt("id");
             JSONArray args = request.getJSONArray("args");
             String operation = request.getString("operation");
+            int page = pageGeneration;
+            if (operation.equals("play") || operation.equals("playExternal")) {
+                quickSetup.preparePlayback(args.optJSONObject(0), args.optString(1), args.optString(2));
+            }
             switch (operation) {
+                case "retireQuickSetup" -> network.execute(() -> {
+                    quickSetup.retire(args.optString(0), args.optString(1));
+                    runOnUiThread(() -> { if (page == pageGeneration) send(reply, id, true, true); });
+                });
+                case "configureQuickSetup" -> {
+                    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(50);
+                    network.execute(() -> {
+                        JSONObject result = quickSetup.configure(args.optJSONObject(0), args.optString(1),
+                                args.optString(2), args.optString(3), deadline);
+                        runOnUiThread(() -> {
+                            if (page == pageGeneration && System.nanoTime() < deadline)
+                                send(reply, id, true, result);
+                        });
+                    });
+                }
                 case "requestAddon" -> network.execute(() -> {
                     try {
-                        String json = AddonTransport.fetch(args.optString(0), args.optInt(1, 12000));
-                        runOnUiThread(() -> send(reply, id, true, json));
+                        String json = quickSetup.request(args.optString(0), args.optInt(1, 12000),
+                                args.optString(2), args.optString(3));
+                        runOnUiThread(() -> { if (page == pageGeneration) send(reply, id, true, json); });
                     } catch (IOException failure) {
-                        runOnUiThread(() -> send(reply, id, false, "The add-on did not return a valid response."));
+                        runOnUiThread(() -> { if (page == pageGeneration) send(reply, id, false, "The add-on did not return a valid response."); });
                     }
                 });
                 case "requestServiceCatalog" -> requestServiceCatalog(args.optJSONObject(0), reply, id);
@@ -367,6 +390,7 @@ public final class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        pageGeneration++;
         externalPlayback.close();
         network.shutdownNow();
         catalogNetwork.shutdownNow();
@@ -384,6 +408,7 @@ public final class MainActivity extends Activity {
     private final class LocalClient extends WebViewClient {
         @Override
         public void onPageStarted(WebView view, String url, Bitmap favicon) {
+            pageGeneration++;
             if (legacyTvBridge) closeLegacyTvPort();
         }
 

@@ -2,6 +2,8 @@ import type { Addon, MetaItem } from "./types";
 import { CINEMETA_URL, loadAddon, normalizeAddonUrl } from "./addon";
 import { isOpenSubtitles, openSubtitles } from "./openSubtitles";
 import { activeScope, activeProfileId } from "./profiles";
+import { sessionOwner } from "./vault";
+import { canonicalJSONHashSync } from "./nativeProfileEvents";
 import { nativeAddonIdentity, type NativeSyncProjection } from "./nativeSyncProjection";
 import { parseSourcePreference, type SourcePreference } from "./sourcePreference";
 import {
@@ -81,6 +83,68 @@ function scopedKey(base: string): string {
 // add-ons (debrid/direct) to get playable sources.
 
 const STORAGE_KEY = "vortx.web.addons.v1";
+const MANAGED_KEY = "lantern.quick-setup.v1.";
+const managedUrl = /^https:\/\/lantern-quick-setup\.invalid\/(torrentio|aiostreams)\/manifest\.json$/;
+export const reservedAddon = (url: string): boolean => /lantern-quick-setup\.invalid/i.test(url);
+
+export function quickScope(): string {
+  const owner = sessionOwner();
+  const profile = nativeProfile();
+  if (nativeBlockedScope || owner.mode === "blocked" || (nativeProjection && !profile) ||
+    profile?.pending || profile?.locked || profile?.kids) return "";
+  return canonicalJSONHashSync([owner.session?.account.id ?? "", nativeProjection?.scope ?? "",
+    activeProfileId(), profile?.binding ?? ""]);
+}
+
+// Only a random revision and verified aliases live here. Neither is a portable add-on.
+export function managedRegistration(scope = quickScope()): { revision: string; urls: string[] } {
+  try {
+    const saved = JSON.parse(localStorage.getItem(MANAGED_KEY + scope) ?? "null");
+    if (scope && /^[a-f0-9]{64}$/.test(saved?.revision) && Array.isArray(saved.urls)) {
+      return { revision: saved.revision, urls: saved.urls.filter((url: string) => managedUrl.test(url)) };
+    }
+  } catch { /* A missing registration cannot authorize a provider. */ }
+  return { revision: "", urls: [] };
+}
+
+export function beginQuickSetup() {
+  const scope = quickScope();
+  const owner = sessionOwner().revision;
+  const admitted = addonAdmission?.();
+  const revision = canonicalJSONHashSync(Array.from(crypto.getRandomValues(new Uint8Array(32))));
+  const previous = managedRegistration(scope).revision;
+  const current = () => !!scope && scope === quickScope() && owner === sessionOwner().revision &&
+    (!admitted || admitted());
+  return { scope, previous, revision, current };
+}
+
+export async function installQuickSetupAddons(urls: string[], isCurrent: () => boolean,
+  attempt = beginQuickSetup()): Promise<Addon[]> {
+  if (urls.some(url => !managedUrl.test(url))) throw new Error("Invalid managed URL.");
+  const check = () => {
+    if (!isCurrent() || !attempt.current() || managedRegistration(attempt.scope).revision !== attempt.previous)
+      throw new Error("Setup interrupted.");
+  };
+  check();
+  const disabled = nativeProfile()?.settings.disabledAddons as string[] | undefined;
+  const unique = [...new Set(urls)].filter(url => !disabled?.some(u => addonIdentity(u) === addonIdentity(url)));
+  const loaded = await Promise.allSettled(unique.map(url => loadAddon(url, attempt.revision)));
+  check();
+  const ready = loaded.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
+  localStorage.setItem(MANAGED_KEY + attempt.scope, JSON.stringify({
+    revision: attempt.revision, urls: ready.map(addon => addon.transportUrl),
+  }));
+  if (attempt.previous) void globalThis.lantern?.retireQuickSetup?.(attempt.scope, attempt.previous).catch(() => {});
+  return ready;
+}
+
+function withManaged(urls: string[]): string[] {
+  const ordinary = urls.filter(url => !reservedAddon(url));
+  if (!globalThis.lantern?.configureQuickSetup) return ordinary;
+  const disabled = nativeProfile()?.settings.disabledAddons as string[] | undefined;
+  return [...ordinary, ...managedRegistration().urls.filter(url =>
+    !disabled?.some(u => addonIdentity(u) === addonIdentity(url)))];
+}
 
 /** The persisted transport URLs (manifest.json links), Cinemeta first, then user-added. */
 export function installedUrls(): string[] {
@@ -108,7 +172,7 @@ export function installedUrls(): string[] {
       for (const edit of nativePending().addons) apply(edit.url, edit.added);
     }
     const disabled = new Set((profile.settings.disabledAddons as string[]).map(nativeAddonIdentity));
-    return [CINEMETA_URL, ...urls.filter((url) => url !== CINEMETA_URL && !disabled.has(nativeAddonIdentity(url)))];
+    return withManaged([CINEMETA_URL, ...urls.filter((url) => url !== CINEMETA_URL && !disabled.has(nativeAddonIdentity(url)))]);
   }
   let saved: string[] = [];
   try {
@@ -118,7 +182,7 @@ export function installedUrls(): string[] {
     saved = [];
   }
   const urls = Array.isArray(saved) ? saved.filter((u) => typeof u === "string") : [];
-  return urls.includes(CINEMETA_URL) ? urls : [CINEMETA_URL, ...urls];
+  return withManaged(urls.includes(CINEMETA_URL) ? urls : [CINEMETA_URL, ...urls]);
 }
 
 const addonIdentity = nativeAddonIdentity;
@@ -136,7 +200,7 @@ function rememberNativeAddonEdit(url: string, added: boolean): void {
 
 /** Persist the transport URL list (keeping Cinemeta pinned first). */
 function persist(urls: string[]): void {
-  const deduped = Array.from(new Set(urls));
+  const deduped = Array.from(new Set(urls.filter(url => !reservedAddon(url))));
   try {
     localStorage.setItem(nativeProjection ? nativeKey(STORAGE_KEY) : STORAGE_KEY, JSON.stringify(deduped));
   } catch {
@@ -181,6 +245,7 @@ export function registerAddonsSyncPusher(fn: ((hint?: AddonSyncHint) => void) | 
  *  the resolved Addon so the caller can refresh the UI. Throws if the URL is not a valid add-on. */
 export async function addAddon(transportUrl: string, isCurrent: () => boolean = () => true,
   validate?: (addon: Addon) => void): Promise<Addon> {
+  if (reservedAddon(transportUrl)) throw new Error("Use Quick Setup to connect this provider.");
   if (!isCurrent()) throw new Error("Account changed while loading this add-on. Please try again.");
   const admitted = addonAdmission?.();
   const addon = await loadAddon(transportUrl.trim()); // validates scheme (https-only) + normalizes
@@ -197,6 +262,18 @@ export async function addAddon(transportUrl: string, isCurrent: () => boolean = 
 export function removeAddon(transportUrl: string): void {
   if (nativeBlockedScope) return;
   if (transportUrl === CINEMETA_URL) return;
+  if (reservedAddon(transportUrl)) {
+    const scope = quickScope();
+    if (!scope) return;
+    const entry = managedRegistration(scope);
+    entry.urls = entry.urls.filter(url => url !== transportUrl);
+    if (entry.urls.length) localStorage.setItem(MANAGED_KEY + scope, JSON.stringify(entry));
+    else {
+      localStorage.removeItem(MANAGED_KEY + scope);
+      void globalThis.lantern?.retireQuickSetup?.(scope, entry.revision).catch(() => {});
+    }
+    return;
+  }
   rememberNativeAddonEdit(transportUrl, false);
   persist(installedUrls().filter((u) => u !== transportUrl));
   addonsSyncPusher?.({ removed: transportUrl }); // push + write the removal tombstone so apps uninstall it
@@ -259,7 +336,7 @@ export function mergeInstalledAddons(urls: string[]): boolean {
   const added = urls
     .filter((u): u is string => typeof u === "string" && /^https:\/\//i.test(u.trim()))
     .map((u) => u.trim())
-    .filter((u) => !existing.has(u));
+    .filter((u) => !reservedAddon(u) && !existing.has(u));
   if (!added.length) return false;
   persist([...installedUrls(), ...added]); // persist() de-dupes + pins Cinemeta first
   return true;
@@ -1066,7 +1143,7 @@ function validBackupValue(key: string, val: unknown): boolean {
       return !!val && typeof val === "object" && !Array.isArray(val);
     case "vortx.web.addons.v1":
       return Array.isArray(val) && val.every((url) => {
-        if (typeof url !== "string") return false;
+        if (typeof url !== "string" || reservedAddon(url)) return false;
         try { return normalizeAddonUrl(url) === url; }
         catch { return false; }
       });

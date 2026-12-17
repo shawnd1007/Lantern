@@ -2722,6 +2722,32 @@ html:has(.lantern-playback:not(.hidden)) { overflow: hidden; }
 .guided-input input { min-width: 0; width: 100%; }
 .guided-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
 .guided-setup footer { margin-top: 1rem; justify-content: flex-end; }
+.guided-setup.quick-setup { max-width: 42rem; padding: 1rem 0 3rem; }
+.quick-setup .guided-card > p { margin-top: 0; }
+.quick-setup header p { margin: .5rem 0 .75rem; }
+.quick-setup .guided-card { background: var(--bg); }
+.quick-setup .guided-card button.btn-primary { padding: .8rem 1.6rem; }
+.quick-setup .guided-actions button { border-radius: .8rem; }
+.quick-setup a { color: var(--accent); text-decoration: underline; }
+.quick-setup #quick-key { display: block; width: 100%; min-height: 46px; font-size: 1rem; }
+.quick-setup label.quick-consent { display: flex; align-items: flex-start; line-height: 1.45; margin: 1rem 0; }
+.quick-consent input { flex: none; margin: .05rem .75rem 0 0; width: 1.25rem; height: 1.25rem; accent-color: var(--accent); }
+.quick-consent:focus-within { outline: 2px solid var(--accent); outline-offset: 5px; }
+.quick-results { list-style: none; padding: 0; margin: .85rem 0 0; }
+.quick-ready { color: #84d9a4; }
+.quick-unavailable { color: var(--muted); }
+.quick-setup button { min-height: 44px; }
+.quick-setup button:disabled { opacity: .55; }
+.lantern-android-tv .guided-setup.quick-setup { max-width: 46rem; padding: 0 0 1rem; }
+.lantern-android-tv .quick-setup .guided-card > p { margin-bottom: .4rem; }
+.lantern-android-tv .quick-setup label.quick-consent { margin: .65rem 0; }
+.lantern-android-tv .quick-setup footer.guided-actions { margin-top: .6rem; }
+.lantern-android-tv .quick-setup .guided-actions button { min-height: 44px; }
+@media (max-width: 600px) {
+  .quick-setup .page-title { font-size: 1.55rem; }
+  .quick-setup button { flex: 1 1 auto; justify-content: center; }
+  .quick-setup .guided-card button, .quick-setup [data-quick-finish] { width: 100%; }
+}
 .lantern-playback-header {
   display: grid;
   grid-template-columns: 1fr minmax(0, 3fr) 1fr;

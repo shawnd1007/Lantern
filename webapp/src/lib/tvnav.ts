@@ -226,7 +226,7 @@ function preferredFocus(roots: HTMLElement[]): HTMLElement | null {
     }
     const primary = detailActive ? pick(".hero-actions .btn-primary:not(:disabled), .episode-row button:not(:disabled)")
       ?? pick(".hero-actions button:not(:disabled)") :
-      pick("[data-guided-finish]:not(:disabled)") ?? pick("[data-guided-later], #search-tv, #search-input, .addons-head a, .featured .btn-primary")
+      pick("[data-quick-finish]:not(:disabled), [data-guided-finish]:not(:disabled)") ?? pick("#quick-key:not(:disabled), [data-guided-later], #search-tv, #search-input, .addons-head a, .featured .btn-primary")
         // Continue Watching paints before the asynchronous Home banner pushes it down.
         ?? pick(".home-browse .chip")
         ?? pick('.genre-board [data-tv-key="genre-jump"], .catalog-page [data-tv-key="catalog-service"]');
@@ -502,7 +502,7 @@ function onKeydown(e: KeyboardEvent): void {
       e.preventDefault();
       e.stopImmediatePropagation();
       if (androidTv && editing && e.key === "ArrowDown" && target instanceof HTMLInputElement) {
-        const submit = target.form?.querySelector<HTMLElement>('button[type="submit"]:not([disabled])');
+        const submit = target.form?.querySelector<HTMLElement>('[data-quick-consent]:not([disabled]), button[type="submit"]:not([disabled])');
         if (submit && isDisplayed(submit)) { focusEl(submit); return; }
       }
       move(e.key === "ArrowUp" ? "up" : "down");

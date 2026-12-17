@@ -1,11 +1,11 @@
-import "./lib/androidCompat";
+import { hasExistingData } from "./lib/androidCompat";
 import "./styles/app.css";
 import "./styles/phone.css";
 import "./styles/tv.css"; // 10-foot presentation; scoped under html.tv, inert unless the TV layer turns on
 import "./lib/androidBridge";
 
 import type { Addon } from "./lib/types";
-import { loadInstalledAddons } from "./lib/store";
+import { loadInstalledAddons, reservedAddon } from "./lib/store";
 import { actionOf, el } from "./lib/dom";
 import { clearProgress, removeFromLibrary, hideRail, clearHiddenRails, hiddenRailCount, setAccountWatchlist, nativeWatchlistItems } from "./lib/store";
 import { hashFor, navigate, onRouteChange, parseRoute, type Route } from "./lib/router";
@@ -138,6 +138,8 @@ function closeDetailPage(): void {
 }
 
 async function renderRoute(route: Route): Promise<void> {
+  const oldKey = document.querySelector<HTMLInputElement>("#quick-key");
+  if (oldKey) oldKey.value = "";
   const returningToLibrary = previousRoute === "detail" && route.name === "library";
   if (route.name !== "detail" && route.name !== "library") libraryReturn = undefined;
   const returningToSearch = previousRoute === "detail" && route.name === "search";
@@ -218,6 +220,8 @@ async function renderRoute(route: Route): Promise<void> {
       if (!globalThis.lantern?.guided) { navigate({ name: "addons" }); return; }
       renderGuidedSetup(mainHost(), addons, (addon) => {
         addons = orderedAddons([...addons.filter((entry) => entry.transportUrl !== addon.transportUrl), addon]);
+      }, (ready) => {
+        addons = orderedAddons([...addons.filter(entry => !reservedAddon(entry.transportUrl)), ...ready]);
       });
       return;
     }
@@ -439,6 +443,7 @@ function normalizeApproveEntry(): void {
 }
 
 async function start(): Promise<void> {
+  const returning = !!globalThis.lantern?.configureQuickSetup && hasExistingData;
   startSessionAuthority();
   const app = el("app");
   if (!app) return;
@@ -448,6 +453,10 @@ async function start(): Promise<void> {
   app.innerHTML = APP_SHELL;
   initCardMenu(); // Let an open poster menu consume Back before the detail page.
   wireGlobalClicks();
+  window.addEventListener("pagehide", () => {
+    const input = document.querySelector<HTMLInputElement>("#quick-key");
+    if (input) input.value = "";
+  });
   initTvPlatform(); // Remote input on Android TV, webOS and Tizen.
 
   // Install receiving listeners before the first async load so a fast account GET cannot be missed.
@@ -472,7 +481,7 @@ async function start(): Promise<void> {
   newLanternProfile = firstRun;
   await torrentServer;
   if (generation === addonReloadGeneration) addons = orderedAddons(initialAddons);
-  if (newLanternProfile && needsGuidedSetup()) history.replaceState(null, "", hashFor({ name: "setup" }));
+  if (newLanternProfile && !returning && needsGuidedSetup()) history.replaceState(null, "", hashFor({ name: "setup" }));
   // Registering routing immediately emits the current route. A newer sync reload may already
   // have rendered it and started playback while the original boot load was pending.
   let initialRouteNotification = true;

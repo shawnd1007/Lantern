@@ -10,8 +10,9 @@ android {
         applicationId 'org.lanternplayer.android'
         minSdk 26
         targetSdk 35
-        versionCode 21
-        versionName '0.6.10-android.21'
+        versionCode 22
+        versionName '0.6.11-android.22'
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
 
     compileOptions {
@@ -47,6 +48,10 @@ def packageRenderer = tasks.register('packageLanternRenderer', Sync) {
 tasks.named('preBuild').configure { dependsOn packageRenderer }
 
 dependencies {
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20250517'
+    androidTestImplementation 'androidx.test:runner:1.6.2'
     implementation 'androidx.webkit:webkit:1.13.0'
     implementation 'androidx.media3:media3-exoplayer:1.6.1'
     implementation 'androidx.media3:media3-exoplayer-hls:1.6.1'

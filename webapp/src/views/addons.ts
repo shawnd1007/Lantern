@@ -1,7 +1,7 @@
 import type { Addon } from "../lib/types";
 import { CINEMETA_URL } from "../lib/addon";
 import { openSubtitles } from "../lib/openSubtitles";
-import { addAddon, removeAddon } from "../lib/store";
+import { addAddon, removeAddon, quickScope, reservedAddon } from "../lib/store";
 import { actionOf, escapeHtml, httpUrl } from "../lib/dom";
 
 // The Add-ons surface: list installed add-ons, add new ones by transport URL, and HEALTH-CHECK each one
@@ -37,13 +37,14 @@ export function renderAddons(host: HTMLElement, addons: Addon[], onChange: () =>
       <div class="addons-head">
         <h1 class="page-title">Add-ons</h1>
         <div class="guided-actions">
-          ${globalThis.lantern?.guided ? '<a class="chip" href="#/setup">Guided setup</a>' : ""}
+          ${globalThis.lantern?.configureQuickSetup ? (quickScope() ? '<a class="chip" href="#/setup">Quick Setup</a>' : "") :
+            globalThis.lantern?.guided ? '<a class="chip" href="#/setup">Guided setup</a>' : ""}
           <button class="chip" data-action="recheck-health">Re-check all</button>
         </div>
       </div>
       <p class="addon-intro">
-        Paste the install link from a Stremio add-on. For debrid playback, configure your provider in the
-        add-on first, then use the personalized link it gives you.
+        ${globalThis.lantern?.configureQuickSetup && quickScope() ? "Use Quick Setup for Real-Debrid, or paste a Stremio add-on install link below." :
+          "Paste an install link from a Stremio add-on. Configure your playback provider in the add-on first."}
       </p>
       <form class="addon-form" id="addon-form">
         <input class="search-input" id="addon-url" type="text" inputmode="url" autocomplete="off" spellcheck="false"
@@ -70,7 +71,7 @@ function addonRow(addon: Addon): string {
   // Add-ons that expose a configuration page (debrid keys, catalog options) get a Configure link that
   // opens it in a new tab. Stremio signals this with manifest.behaviorHints.configurable.
   const configurable = (manifest as { behaviorHints?: { configurable?: boolean } }).behaviorHints?.configurable === true;
-  const configureBtn = configurable
+  const configureBtn = configurable && !reservedAddon(transportUrl)
     ? `<a class="chip" href="${escapeHtml(configureUrl(transportUrl))}" target="_blank" rel="noopener noreferrer">Configure</a>`
     : "";
   return `

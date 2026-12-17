@@ -1,3 +1,10 @@
+// Other modules seed a local profile at import time. Check for an upgrade before that happens.
+export const hasExistingData = (() => {
+  try {
+    return Object.keys(localStorage).some(key => /^(vortx\.web\.|lantern\.quick-setup\.|vortx\.session\.)/.test(key));
+  } catch { return true; }
+})();
+
 // Some Android TV systems still ship Chromium 66. Run these shims before the renderer's modules
 // evaluate, and only inside Lantern's packaged WebView. Native phones with a current WebView skip them.
 if (location.origin === "https://appassets.androidplatform.net" &&

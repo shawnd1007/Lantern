@@ -536,14 +536,6 @@ html.lantern-android-tv {
   font-size: .88rem;
 }
 
-.lantern-android-tv .guided-tv-link img {
-  width: 4.5rem;
-  height: 4.5rem;
-  margin-right: .65rem;
-  border-radius: .25rem;
-  flex: none;
-}
-
 .lantern-android-tv .guided-tv-link span {
   display: block;
   overflow-wrap: anywhere;

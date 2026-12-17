@@ -44,8 +44,8 @@ function addonResourceUrl(transportUrl: string, resource: string): string {
 }
 
 /** A bounded fetch + JSON parse. Throws on non-2xx or timeout so callers can fall back per add-on. */
-async function fetchJson<T>(url: string, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T> {
-  if (globalThis.lantern) return (await globalThis.lantern.requestAddon(url, timeoutMs)) as T;
+async function fetchJson<T>(url: string, timeoutMs = REQUEST_TIMEOUT_MS, revision?: string): Promise<T> {
+  if (globalThis.lantern) return (await globalThis.lantern.requestAddon(url, timeoutMs, revision)) as T;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -86,9 +86,9 @@ export function normalizeAddonUrl(raw: string): string {
 
 /** Load an add-on's manifest from its transport URL, returning the installable Addon record. The returned
  *  transportUrl is the normalized (https) form, so callers persist exactly what was loaded. */
-export async function loadAddon(transportUrl: string): Promise<Addon> {
+export async function loadAddon(transportUrl: string, revision?: string): Promise<Addon> {
   const url = normalizeAddonUrl(transportUrl);
-  const manifest = await fetchJson<AddonManifest>(url);
+  const manifest = await fetchJson<AddonManifest>(url, REQUEST_TIMEOUT_MS, revision);
   // Validate every known shape consumed by catalog/resource UI before installation. Public
   // manifests may omit version; supply that default only to the native shape validator, while
   // retaining the original document and all unknown extensions unchanged for callers.

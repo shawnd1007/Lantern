@@ -23,7 +23,9 @@ final class AddonTransport {
             URI uri = new URI(value).parseServerAuthority();
             String scheme = uri.getScheme();
             String host = uri.getHost();
-            if (host == null || uri.getRawUserInfo() != null || uri.getPort() > 65535) {
+            if (host == null || uri.getRawUserInfo() != null || uri.getPort() > 65535
+                    || host.toLowerCase(Locale.ROOT).contains(QuickSetup.HOST)
+                    || host.toLowerCase(Locale.ROOT).contains("lantern-playback.invalid")) {
                 throw new IllegalArgumentException();
             }
             boolean loopback = switch (host.toLowerCase(Locale.ROOT)) {

@@ -2,6 +2,13 @@
 
 Record user-visible features and fixes here when pushing them to GitHub. When publishing a build, include the same highlights in its release notes.
 
+## Android and TV 0.6.11 · build 22 · 2026-12-17
+
+- Connect a premium Real-Debrid account on first launch or in **Add-ons → Quick Setup**. Enter your [personal API key](https://real-debrid.com/apitoken) and review the permission to share it with Real-Debrid, Torrentio and ElfHosted AIOStreams.
+- On Fire TV and Android TV, use the Fire TV or Google TV app keyboard to enter the key. Phones and tablets can open the key page directly.
+- Check each provider’s result and choose **Open Lantern** as soon as one connects. Retry later if a provider is unavailable. **Advanced setup** and manual add-on links remain available.
+- Quick Setup stores its configuration encrypted on this device for the current profile. Set it up separately on other devices. Existing add-ons, watch progress and subtitle preferences are preserved.
+
 ## Android phone 0.6.10 · build 21
 
 - Phones now start in OLED Black and keep your existing Warm choice. The bottom bar fits all eight tabs in portrait and landscape.

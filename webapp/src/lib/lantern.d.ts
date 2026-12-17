@@ -15,7 +15,12 @@ declare global {
     guided?: boolean;
     saveBackup?(json: string): Promise<boolean>;
     shouldOfferSetup?(): Promise<boolean>;
-    requestAddon(url: string, timeoutMs?: number): Promise<unknown>;
+    retireQuickSetup?(scope: string, revision: string): Promise<boolean>;
+    configureQuickSetup?(input: { key: string; consent: boolean },
+      attempt: { scope: string; previous: string; revision: string }): Promise<{
+        error?: string; results?: { id: "torrentio" | "aiostreams"; state: "ready" | "unavailable"; url?: string; message?: string }[];
+      }>;
+    requestAddon(url: string, timeoutMs?: number, revision?: string): Promise<unknown>;
     requestServiceCatalog?(input: ServiceCatalogRequest): Promise<ServiceCatalogPage>;
     play(input: { url: string; start: number | null; title?: string; headers?: Record<string, string>;
       longForm?: boolean; live?: boolean; subtitleScale?: number }): Promise<boolean>;
