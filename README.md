@@ -15,7 +15,7 @@
 
 | Platform | Get Lantern | Requirements |
 | --- | --- | --- |
-| **Windows** | [Download Windows installer](https://github.com/shawnd1007/Lantern/releases/download/v0.6.6/Lantern-Player-0.6.6-windows-x64-setup.exe) · [Release notes](https://github.com/shawnd1007/Lantern/releases/tag/v0.6.6) | Windows x64 |
+| **Windows** | [Download Windows installer](https://github.com/shawnd1007/Lantern/releases/download/v0.6.7/Lantern-Player-0.6.7-windows-x64-setup.exe) · [Release notes](https://github.com/shawnd1007/Lantern/releases/tag/v0.6.7) | Windows x64 |
 | **macOS** | [Download Mac preview](https://github.com/shawnd1007/Lantern/releases/download/apple-preview-v0.6.4/Lantern-Player-0.6.4-macOS-arm64-preview.zip) · [Build from source](docs/building.md#macos-on-apple-silicon) | Apple Silicon. The preview is a manual download and requires macOS 27.2 or later. |
 | **Android phone and tablet** | [Download signed APK](https://github.com/shawnd1007/Lantern/releases/download/android-v0.6.10/Lantern-Player-0.6.10-android.apk) · [Release notes](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.10) | Android 8.0 or later and updated Android System WebView |
 | **Android TV and NVIDIA Shield** | [Download signed APK](https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk) · [TV setup](docs/getting-started.md#android-tv-and-nvidia-shield) | Android TV 8.0 or later and updated WebView |

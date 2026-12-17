@@ -8,6 +8,10 @@ Press **Ctrl+F** to search. On a series page, select **Play** or **Resume** to s
 
 During playback, press **N** for the next episode or **F** for fullscreen. Open **Options** to change audio, picture fit, or subtitles. Use **Settings → Audio & Subtitles** to save a language and choose **Forced only**, **Always**, or **Off** for future videos. By default, Lantern looks for English translations of foreign dialogue.
 
+For external SRT and WebVTT subtitles, open **Options** to check timing. **Matching dialogue…** means Lantern is measuring the audio on your PC. Allow about a minute of clear dialogue for the first match. **Auto synced** means Lantern has found a match and will keep checking as the video plays.
+
+Use **−** or **+** to move subtitles earlier or later by 0.25 seconds. Shift-click for five seconds. A manual change pauses automatic adjustments for that track. Select **Auto sync** to resume them.
+
 ## macOS
 
 Build Lantern on an Apple Silicon Mac using the [macOS build guide](building.md#macos-on-apple-silicon). Press **Command-F** to jump to Search. Public installer signing and notarization are pending.
