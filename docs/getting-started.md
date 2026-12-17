@@ -18,7 +18,7 @@ Build Lantern on an Apple Silicon Mac using the [macOS build guide](building.md#
 
 ## Android phone and tablet
 
-Download the [signed phone and tablet APK](https://github.com/shawnd1007/Lantern/releases/download/android-v0.6.10/Lantern-Player-0.6.10-android.apk), open it from Downloads, and allow the installation when Android prompts you. Install the update over your existing Lantern app to keep your add-ons, settings, and library.
+Download the [signed phone and tablet APK](https://github.com/shawnd1007/Lantern/releases/download/android-v0.6.11/Lantern-Player-0.6.11-android.apk), open it from Downloads, and allow the installation when Android prompts you. Install the update over your existing Lantern app to keep your add-ons, settings, and library.
 
 ## Android TV and NVIDIA Shield
 
@@ -38,7 +38,20 @@ On TVs, video starts fullscreen in **Fit**. Press a remote key to show playback 
 
 ## First launch
 
-Choose **Set up later** to browse public Cinemeta and Streaming Services catalogs. Return to guided setup from **Add-ons → Guided setup**, or import an existing Lantern backup from **Settings → Backup & Restore**.
+Choose **Set up later** to browse public Cinemeta and Streaming Services catalogs. Import an existing Lantern backup from **Settings → Backup & Restore**.
+
+### Real-Debrid Quick Setup on Android and Fire TV
+
+1. Open **Add-ons → Quick Setup** or use the welcome screen on a fresh install.
+2. Sign in to your premium Real-Debrid account and copy your [personal API key](https://real-debrid.com/apitoken). On TV, open the page on your phone, select the API key field on the TV and enter the key with the Fire TV or Google TV app keyboard.
+3. Review the permission to send your key to Real-Debrid, Torrentio and ElfHosted AIOStreams. If you agree, check the box and choose **Connect & configure**.
+4. Choose **Open Lantern** when at least one provider connects. If either provider is unavailable, you can retry later with the same key.
+
+Lantern stores the configuration encrypted on this device for the current profile. Repeat setup on each device. Use only sources you have permission to access.
+
+### Manual add-ons
+
+Choose **Advanced setup** on Android or **Add-ons → Guided setup** where available. You can also paste a manifest URL directly in **Add-ons**.
 
 1. Configure a catalog add-on, copy its install link, and paste it into Lantern. The guided setup links to AIOMetadata. [AIOMetadata](https://aiometadata.elfhosted.com/configure)
 2. Configure a playback add-on and copy its Stremio **Manifest URL** to Lantern. If a provider requires a key, enter it on the add-on’s configuration page. The guided setup links to AIOStreams. [AIOStreams](https://aiostreams.elfhosted.com/stremio/configure)

@@ -2,6 +2,13 @@
 
 User-visible changes by platform. See the [downloads table](README.md#downloads) for the current builds.
 
+## [Android and TV 0.6.11](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.11) · 2026-12-17
+
+- Connect a premium Real-Debrid account on first launch or in **Add-ons → Quick Setup**. Enter your [personal API key](https://real-debrid.com/apitoken) and review the permission to share it with Real-Debrid, Torrentio and ElfHosted AIOStreams.
+- On Fire TV and Android TV, use the Fire TV or Google TV app keyboard to enter the key. Phones and tablets can open the key page directly.
+- Check each provider’s result and choose **Open Lantern** as soon as one connects. Retry later if a provider is unavailable. **Advanced setup** and manual add-on links remain available.
+- Quick Setup stores its configuration encrypted on this device for the current profile. Set it up separately on other devices. Existing add-ons, watch progress and subtitle preferences are preserved.
+
 ## [Windows 0.6.7](https://github.com/shawnd1007/Lantern/releases/tag/v0.6.7) · 2026-12-17
 
 - Lantern now compares external SRT and WebVTT subtitle timings with the audio playing on your PC. It can compensate for different playback speeds and recheck the timing after an edit. The first match typically needs about a minute of clear dialogue.
