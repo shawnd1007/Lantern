@@ -26,6 +26,7 @@ contextBridge.exposeInMainWorld("lantern", {
   seek: (seconds) => ipcRenderer.invoke("lantern:seek", seconds),
   subtitles: (tracks) => ipcRenderer.invoke("lantern:subtitles", tracks),
   selectSubtitle: (track) => ipcRenderer.invoke("lantern:select-subtitle", track),
+  subtitleSync: (enabled) => ipcRenderer.invoke("lantern:subtitle-sync", enabled),
   subtitleDelay: (delay) => ipcRenderer.invoke("lantern:subtitle-delay", delay),
   aspect: (mode) => ipcRenderer.invoke("lantern:aspect", mode),
   subtitleScale: (scale) => ipcRenderer.invoke("lantern:subtitle-scale", scale),

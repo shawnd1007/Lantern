@@ -142,6 +142,7 @@ export interface MpvStatus {
   positionMs?: number;
   durationMs?: number;
   subtitleDelay?: number;
+  subtitleSync?: "manual" | "measuring" | "matched" | "unavailable" | "failed";
   tracks?: { id: number; type: "audio" | "sub"; selected: boolean; title: string; lang: string;
     forced?: boolean; hearingImpaired?: boolean; subtitleOption?: number }[];
 }

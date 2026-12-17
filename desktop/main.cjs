@@ -120,9 +120,14 @@ function addHandlers(window, player, video) {
   });
   handle("lantern:subtitles", (tracks) => player.subtitles(tracks));
   handle("lantern:select-subtitle", (track) => player.selectSubtitle(track));
+  handle("lantern:subtitle-sync", (enabled) => {
+    const active = player.current;
+    if (!active?.timing || active.stopped || typeof enabled !== "boolean") return false;
+    return enabled ? active.timing.enable(active.position) : active.timing.adjust(0);
+  });
   handle("lantern:subtitle-delay", (delay) => {
-    if (!Number.isFinite(delay) || Math.abs(delay) > 60) return false;
-    return player.command(["set_property", "sub-delay", delay]);
+    if (!Number.isFinite(delay) || Math.abs(delay) > 600) return false;
+    return player.current?.timing?.adjust(delay) ?? player.command(["set_property", "sub-delay", delay]);
   });
   handle("lantern:aspect", async (mode) => {
     if (!["fit", "zoom", "stretch", "16:9", "4:3"].includes(mode)) return false;
@@ -197,7 +202,7 @@ void app.whenReady().then(async () => {
   const launch = mac ? (_binary, options, handle) => video.launch(options, handle) : undefined;
   const player = new MpvPlayer(path.join(resources, "mpv", "mpv.exe"), (progress) => {
     if (!window.isDestroyed()) window.webContents.send("lantern:progress", progress);
-  }, smoke, () => sleep.endVideo(), launch);
+  }, smoke, () => sleep.endVideo(), launch, mac ? undefined : path.join(profile, "subtitle-sync-v1.json"));
   const sleep = addHandlers(window, player, video);
   let playerClosed = false;
   app.on("before-quit", (event) => {

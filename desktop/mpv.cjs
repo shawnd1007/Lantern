@@ -8,6 +8,8 @@ const { setTimeout: delay } = require("node:timers/promises");
 const { networkUrl } = require("./transport.cjs");
 const { isAddonErrorVideo, isAddonErrorRequest, isCurlCertificateError, isUnavailableMedia, endedNormally, englishAudio, preferredSubtitle, subtitleScore } = require("./playback-policy.cjs");
 
+const { SubtitleController, TimingCache, digest } = require("./subtitle-sync.cjs");
+
 const START_TIMEOUT = 15000;
 const STALL_TIMEOUT = 15000;
 const END_TIMEOUT = 500;
@@ -52,7 +54,8 @@ function launchWindows(binary, options, windowHandle) {
 }
 
 class MpvPlayer {
-  constructor(binary, onProgress = () => {}, muteOutput = false, onEnded = () => {}, launch = launchWindows) {
+  constructor(binary, onProgress = () => {}, muteOutput = false, onEnded = () => {}, launch = launchWindows, timingFile) {
+    this.timingCache = new TimingCache(timingFile);
     this.binary = binary;
     this.onProgress = onProgress;
     this.muteOutput = muteOutput;
@@ -100,6 +103,7 @@ class MpvPlayer {
     let curlCertificateFailed = false;
     const ready = new Promise((resolve) => { loaded = resolve; });
     const finish = (state) => {
+      session.timing?.dispose();
       session.ended = true;
       session.state = state;
       session.conn?.destroy();
@@ -153,6 +157,10 @@ class MpvPlayer {
             loaded(true);
             break;
           case "log-message":
+            if (session.loaded) {
+              session.timing?.read(message);
+              break;
+            }
             if (!session.loaded && isCurlCertificateError(message)) curlCertificateFailed = true;
             // mpv sees the provider redirect during its own request. Match only known error assets.
             if (!session.loaded && isAddonErrorRequest(message)) {
@@ -183,6 +191,7 @@ class MpvPlayer {
             if (message.name === "time-pos") {
               if (message.data !== session.position) session.lastAdvance = performance.now();
               session.position = message.data;
+              session.timing?.update(session.position);
             }
             if (message.name === "duration") session.duration = message.data;
             if (session.loaded && (message.name === "duration" ||
@@ -241,6 +250,13 @@ class MpvPlayer {
         throw new Error("The source stopped.");
       }
       void this.command(["request_log_messages", "no"]);
+      if (input.subtitlesMode && !session.live) {
+        const [size, name] = await Promise.all(["file-size", "filename"].map(property =>
+          this.request(["get_property", property], session)));
+        const identity = digest([title, name.data, size.data, duration.data]);
+        session.timing = new SubtitleController(command => this.request(command, session), this.timingCache, identity);
+      }
+      if (this.current !== session || session.stopped || session.ended) throw new Error("The source stopped.");
       session.loaded = true;
       session.lastAdvance = performance.now();
     } catch {
@@ -289,7 +305,7 @@ class MpvPlayer {
       session.reason = "stalled";
     }
     return { state: session.state, reason: session.reason, paused: session.paused, volume: session.volume,
-      tracks: session.tracks, subtitleDelay: session.subtitleDelay, positionMs: Math.round(session.position * 1000),
+      tracks: session.tracks, subtitleSync: session.timing?.state, subtitleDelay: session.subtitleDelay, positionMs: Math.round(session.position * 1000),
       durationMs: Math.round(session.duration * 1000) };
   }
 
@@ -324,11 +340,17 @@ class MpvPlayer {
     }
   }
 
-  chooseSubtitle(id) {
+  async chooseSubtitle(id) {
     if (!this.current) return false;
     this.current.manualSubtitle = true;
     ++this.current.subtitleGeneration;
-    return this.command(["set_property", "sid", id]);
+    const session = this.current;
+    const generation = session.subtitleGeneration;
+    const ok = await this.command(["set_property", "sid", id]);
+    if (ok && this.current === session && generation === session.subtitleGeneration) {
+      session.timing?.select(id, undefined, session.position);
+    }
+    return ok;
   }
 
   async selectSubtitle(track, generation) {
@@ -352,7 +374,11 @@ class MpvPlayer {
       available = Array.isArray(data) && data.find((entry) => entry.type === "sub" && entry["external-filename"] === url);
     }
     if (this.current !== session || generation !== session.subtitleGeneration || !available || !Number.isInteger(available.id)) return false;
-    return (await this.request(["set_property", "sid", available.id], session)).ok;
+    const selected = await this.request(["set_property", "sid", available.id], session);
+    if (this.current !== session || generation !== session.subtitleGeneration || !selected.ok || session.stopped) return false;
+    const align = track.forced !== true && !/\bforced\b/i.test(track.label ?? "");
+    session.timing?.select(available.id, align ? url : undefined, session.position);
+    return true;
   }
 
   async stop(cancelPending = true) {
@@ -363,6 +389,7 @@ class MpvPlayer {
     if (session.loaded && session.position > 0 && session.duration > 0) {
       this.onProgress({ positionMs: Math.round(session.position * 1000), durationMs: Math.round(session.duration * 1000) });
     }
+    session.timing?.dispose();
     session.stopped = true;
     session.state = "idle";
     if (session.conn?.writable) session.conn.write('{"command":["quit"]}\n', (error) => {

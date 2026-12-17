@@ -6,7 +6,7 @@ import type { SubtitleTrack } from "./types";
 
 const FULLSCREEN_CONTROLS_IDLE_MS = 3000;
 const SUBTITLE_DELAY_STEP = 0.25;
-const MAX_SUBTITLE_DELAY = 60;
+const MAX_SUBTITLE_DELAY = 600;
 const languageNames = typeof Intl.DisplayNames === "function"
   ? new Intl.DisplayNames(["en"], { type: "language", fallback: "none" }) : undefined;
 
@@ -54,6 +54,7 @@ export class WindowsPlayback {
   private readonly subtitles: HTMLSelectElement;
   private readonly subtitleFeedback: HTMLElement;
   private readonly delayButtons: HTMLButtonElement[];
+  private readonly autoSync: HTMLButtonElement | null;
   private readonly delayReset: HTMLButtonElement;
   private readonly fullscreenButton: HTMLButtonElement;
   private readonly pauseButton: HTMLButtonElement;
@@ -91,11 +92,19 @@ export class WindowsPlayback {
     this.subtitleFeedback = host.querySelector<HTMLElement>("[data-native-subtitle-feedback]")!;
     this.delayButtons = Array.from(host.querySelectorAll<HTMLButtonElement>("[data-native-subtitle-delay]"));
     this.delayReset = host.querySelector<HTMLButtonElement>("[data-native-subtitle-delay=reset]")!;
-    for (const button of this.delayButtons) {
+    this.autoSync = host.querySelector<HTMLButtonElement>("[data-native-sync]");
+    if (this.autoSync) {
+      const button = this.autoSync;
       button.onclick = () => {
+        const enable = button.getAttribute("aria-pressed") !== "true";
+        void globalThis.lantern?.subtitleSync(enable).catch(() => false);
+      };
+    }
+    for (const button of this.delayButtons) {
+      button.onclick = event => {
         const action = button.dataset.nativeSubtitleDelay;
         const offset = action === "earlier" ? -SUBTITLE_DELAY_STEP : SUBTITLE_DELAY_STEP;
-        void this.changeSubtitleDelay(action === "reset" ? 0 : this.subtitleDelay + offset);
+        void this.changeSubtitleDelay(action === "reset" ? 0 : this.subtitleDelay + offset * (event.shiftKey ? 20 : 1));
       };
     }
     this.fullscreenButton = host.querySelector<HTMLButtonElement>("[data-native-action=fullscreen]")!;
@@ -275,7 +284,17 @@ export class WindowsPlayback {
 
     const tracks = status.tracks ?? [];
     if (!this.delayRequests) this.subtitleDelay = status.subtitleDelay ?? 0;
-    this.updateSubtitleDelay();
+    if (this.autoSync) {
+      const mode = status.subtitleSync;
+      const enabled = mode === "measuring" || mode === "matched";
+      this.autoSync.hidden = !mode || mode === "unavailable";
+      this.autoSync.disabled = !this.playing;
+      this.autoSync.setAttribute("aria-pressed", String(enabled));
+      this.autoSync.textContent = mode === "measuring" ? "Matching dialogue…" : mode === "matched" ? "Auto synced" :
+        mode === "failed" ? "Retry sync" : "Auto sync";
+      this.autoSync.title = enabled ? "Match dialogue locally during playback. Click to turn off and reset." :
+        "Match subtitle timing to the playing audio. Allow a minute of dialogue.";
+    }
     const signature = JSON.stringify(tracks);
     if (signature !== this.trackList) {
       this.trackList = signature;
@@ -288,6 +307,7 @@ export class WindowsPlayback {
       this.subtitleTracks = tracks.filter((track) => track.type === "sub");
       if (!this.changingSubtitle) this.renderSubtitles();
     }
+    this.updateSubtitleDelay();
     this.subtitles.disabled = !this.playing || this.changingSubtitle || this.subtitles.options.length <= 1;
   }
 
@@ -345,8 +365,10 @@ export class WindowsPlayback {
     this.subtitleDelay = Math.max(-MAX_SUBTITLE_DELAY, Math.min(MAX_SUBTITLE_DELAY, value));
     this.delayRequests++;
     this.updateSubtitleDelay();
-    await globalThis.lantern?.subtitleDelay(this.subtitleDelay).catch(() => false);
-    if (version === this.subtitleVersion) this.delayRequests--;
+    const ok = await globalThis.lantern?.subtitleDelay(this.subtitleDelay).catch(() => false);
+    if (version !== this.subtitleVersion) return;
+    this.delayRequests--;
+    this.subtitleFeedback.textContent = ok ? "" : "Could not change subtitle timing.";
   }
 
   private updateSubtitleDelay(): void {
@@ -430,10 +452,11 @@ function markup(title: string, skip: number, hasNextEpisode: boolean): string {
         <label>Audio <select data-native-audio aria-label="Audio track" disabled><option>—</option></select></label>
         <label>Subtitles <select data-native-subtitles aria-label="Subtitles" disabled><option>Off</option></select></label>
         <div class="lantern-subtitle-sync" role="group" aria-label="Subtitle sync">
+          ${globalThis.lantern?.platform === "windows" ? '<button data-native-sync aria-pressed="false" hidden>Auto sync</button>' : ""}
           <span>Sync</span>
-          <button data-native-subtitle-delay="earlier" aria-label="Show subtitles earlier" title="Show subtitles 0.25 seconds earlier" disabled>−</button>
+          <button data-native-subtitle-delay="earlier" aria-label="Show subtitles earlier" title="Show subtitles 0.25 seconds earlier. Shift-click for 5 seconds." disabled>−</button>
           <button data-native-subtitle-delay="reset" aria-label="Reset subtitle sync" title="Reset subtitle sync" disabled>0.00s</button>
-          <button data-native-subtitle-delay="later" aria-label="Show subtitles later" title="Show subtitles 0.25 seconds later" disabled>+</button>
+          <button data-native-subtitle-delay="later" aria-label="Show subtitles later" title="Show subtitles 0.25 seconds later. Shift-click for 5 seconds." disabled>+</button>
         </div>
         <label class="lantern-subtitle-size">Subtitle size
           <input type="range" min="${SUB_MIN}" max="${SUB_MAX}" step="0.05" value="1" data-native-subtitle-size aria-label="Subtitle size" disabled>

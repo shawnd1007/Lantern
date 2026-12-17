@@ -2,6 +2,12 @@
 
 User-visible changes by platform. See the [downloads table](README.md#downloads) for the current builds.
 
+## Windows 0.6.7 · 2026-12-17
+
+- Lantern now compares external SRT and WebVTT subtitle timings with the audio playing on your PC. It can compensate for different playback speeds and recheck the timing after an edit. The first match typically needs about a minute of clear dialogue.
+- Options shows when Lantern is matching dialogue and when it has applied a correction. Each subtitle track has its own adjustment. Use the minus and plus buttons for a quarter second, or Shift-click for five seconds. Manual changes stop automatic adjustment until you choose Auto sync again.
+- Lantern remembers measured timing near each scene for the same video and subtitle track. The local cache contains fingerprints and timing values. Audio samples and dialogue are never saved to that cache.
+
 ## [Windows 0.6.6](https://github.com/shawnd1007/Lantern/releases/tag/v0.6.6) · 2026-12-16
 
 - Choose from 28 subtitle languages in Settings. English forced subtitles are the default. Lantern also checks OpenSubtitles v3 for supported movies and episodes. In Options, switch tracks, adjust subtitle timing and size, or change the picture fit.
