@@ -194,8 +194,10 @@ export function renderSearchShell(host: HTMLElement, addons: Addon[], initialQue
       const items = await fetchSearchPage(catalog.ref, search.query, catalog.skip);
       if (!isCurrent(search)) return;
       // Paging Movies can insert several rows above a focused Series result.
-      const anchor = document.documentElement?.classList?.contains("lantern-android-tv") &&
-        results.contains(document.activeElement) ? document.activeElement : null;
+      const classes = document.documentElement?.classList;
+      const phone = classes?.contains("lantern-android-phone");
+      const anchor = phone ? document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest("a.poster")
+        : classes?.contains("lantern-android-tv") && results.contains(document.activeElement) ? document.activeElement : null;
       const before = anchor?.getBoundingClientRect().top;
       if (fromCinemeta && firstPage) search.pendingCinemeta--;
       const key = items.length ? itemKey(items[0]) : undefined;
@@ -207,7 +209,7 @@ export function renderSearchShell(host: HTMLElement, addons: Addon[], initialQue
         appendResults(items, search, fromCinemeta);
       }
       paintResults(search);
-      if (anchor && before !== undefined && anchor === document.activeElement) {
+      if (anchor && before !== undefined && (phone ? results.contains(anchor) : anchor === document.activeElement)) {
         window.scrollBy(0, anchor.getBoundingClientRect().top - before);
       }
     }));

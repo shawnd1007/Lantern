@@ -340,7 +340,7 @@ function startHeroTimer(): void {
   const host = document.getElementById("featured");
   heroTimer = window.setInterval(() => {
     if (generation !== heroGeneration) return;
-    if (document.hidden) return; // pause while the tab is backgrounded
+    if (document.hidden || document.getElementById("detail-host")?.classList.contains("active")) return;
     if (!host || document.getElementById("featured") !== host || heroPool.length < 2) {
       disposeFeatured();
       return;

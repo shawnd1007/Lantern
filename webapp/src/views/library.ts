@@ -1,3 +1,4 @@
+import { watchNextPage } from "../lib/tvPaging";
 import { browserLibraryItems, continueWatching, hasNativeAccountProjection, libraryViewKey, localPlaybackHistory, nativeLibraryItems, nativeWatchlistItems } from "../lib/store";
 import { escapeHtml as esc, httpUrl } from "../lib/dom";
 import { hashFor } from "../lib/router";
@@ -168,6 +169,16 @@ export function renderLibrary(host: HTMLElement): void {
       appendNearEnd();
     });
     grid.addEventListener("focusout", () => { current.textContent = ""; });
+  } else if (more && grid) {
+    // Phone scrolling uses the page viewport. Keep Show more as a fallback.
+    const append = () => {
+      const start = view.limit;
+      view.limit += PAGE_SIZE;
+      grid.insertAdjacentHTML("beforeend", rows.slice(start, view.limit)
+        .map((row, index) => tile(row, section, start + index)).join(""));
+      if (view.limit < rows.length) watchNextPage(grid.lastElementChild as HTMLElement, append);
+    };
+    if (watchNextPage(grid.lastElementChild as HTMLElement, append)) more.remove();
   }
   page.addEventListener("error", event => { if (event.target instanceof HTMLImageElement) event.target.hidden = true; }, true);
   page.onclick = event => {

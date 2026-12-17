@@ -207,10 +207,10 @@ export function canonicalizeSettings(s: Settings): Settings {
 let cache: Settings | null = null;
 const listeners = new Set<(s: Settings) => void>();
 
-// Older TV builds wrote "always" with an empty language even when subtitles
+// Older Android builds wrote "always" with an empty language even when subtitles
 // had never been configured. Apply the same migration on a profile switch.
-function tvSubtitleDefaults(s: Settings): Settings {
-  if (!globalThis.document?.documentElement?.classList?.contains?.("lantern-android-tv")) return s;
+function androidSubtitleDefaults(s: Settings): Settings {
+  if (!globalThis.document?.documentElement?.classList?.contains?.("lantern-android")) return s;
   if (typeof s.subtitleLang === "string" && s.subtitleLang.trim()) return s;
   return { ...s, subtitleLang: "en", subtitlesMode: s.subtitlesMode === "off" ? "off" : "forced" };
 }
@@ -220,22 +220,22 @@ function tvSubtitleDefaults(s: Settings): Settings {
  *  long predates the fix) from feeding a legacy id straight back into the account on the next write-up. */
 export function getSettings(): Settings {
   if (cache) return cache;
-  // A stored preference wins on every platform. Only Android TV defaults to true black.
+  // A stored preference wins on every platform. Android defaults to true black.
   const defaults = { ...DEFAULTS };
-  if (globalThis.document?.documentElement?.classList?.contains?.("lantern-android-tv")) defaults.background = "oled";
+  if (globalThis.document?.documentElement?.classList?.contains?.("lantern-android")) defaults.background = "oled";
   try {
     const raw = localStorage.getItem(KEY);
     cache = canonicalizeSettings(raw ? { ...defaults, ...(JSON.parse(raw) as Partial<Settings>) } : defaults);
   } catch {
     cache = defaults;
   }
-  cache = tvSubtitleDefaults(cache);
+  cache = androidSubtitleDefaults(cache);
   return cache;
 }
 
 /** Patch + persist + apply + notify. Returns the new settings. */
 export function updateSettings(patch: Partial<Settings>): Settings {
-  const next = tvSubtitleDefaults({ ...getSettings(), ...patch });
+  const next = androidSubtitleDefaults({ ...getSettings(), ...patch });
   cache = next;
   try {
     localStorage.setItem(KEY, JSON.stringify(next));

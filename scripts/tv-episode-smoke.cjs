@@ -114,4 +114,5 @@ async function run({ evaluate, press, waitFor, until, width }) {
     "S6E2 restored the exact row, honored Up to Episodes, kept Watch focused and played the selected source once");
 }
 
-smoke({ fixture, hash: "#/detail/series/tt90001", run }).catch(error => { console.error(error); process.exitCode = 1; });
+module.exports = fixture;
+if (require.main === module) smoke({ fixture, hash: "#/detail/series/tt90001", run }).catch(error => { console.error(error); process.exitCode = 1; });

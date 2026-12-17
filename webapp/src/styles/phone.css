@@ -1,0 +1,113 @@
+/* Touch navigation stays within thumb reach, even in landscape. */
+.lantern-android-phone {
+  --brandbar-h: 50px;
+  --tabbar-h: 64px;
+  --space-page: clamp(12px, 3.6vw, 28px);
+  --space-edge: var(--space-page);
+  scroll-padding-block: var(--brandbar-h) var(--tabbar-h);
+}
+.lantern-android-phone body { background: var(--bg); }
+.lantern-android-phone .brandbar { background: linear-gradient(var(--bg) 68%, transparent); }
+.lantern-android-phone .brand { font-size: 1.55rem; }
+.lantern-android-phone .tabbar {
+  inset: auto 0 0;
+  max-width: none;
+  transform: none;
+  justify-content: center;
+  gap: 0;
+  padding: 4px 0 calc(4px + env(safe-area-inset-bottom, 0px));
+  background: var(--bg);
+  border-radius: 0;
+  border-top: 1px solid var(--hairline);
+}
+.lantern-android-phone .tab {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 120px;
+  min-height: 48px;
+  flex-direction: column;
+  justify-content: center;
+  font-size: clamp(9px, 2.48vw, 12px);
+  padding: 0;
+  gap: 3px;
+  border-radius: 10px;
+}
+.lantern-android-phone .tab .ico { width: 20px; height: 20px; }
+.lantern-android-phone .tab.active { background: var(--accent-soft); color: var(--accent-bright); box-shadow: none; }
+.lantern-android-phone :is(.chip, .seg, .back, .ctx-item, select, .library-collection, .library-filter, .library-tool) { min-height: 44px; }
+.lantern-android-phone .seg { padding-inline: .65rem; }
+.lantern-android-phone .settings-row-control select {
+  border: 1px solid var(--hairline);
+  border-radius: 10px;
+  padding-inline: 12px;
+  color: var(--text);
+  background: var(--surface-2);
+  font: inherit;
+}
+.lantern-android-phone .featured { height: clamp(320px, 48vh, 460px); margin-bottom: 14px; }
+.lantern-android-phone .featured-content { gap: 8px; padding-bottom: 14px; }
+.lantern-android-phone .featured-title, .lantern-android-phone .detail-title { font-size: 2rem; overflow-wrap: anywhere; }
+.lantern-android-phone .featured-synopsis { font-size: .94rem; -webkit-line-clamp: 2; }
+.lantern-android-phone .search-input { min-width: 0; }
+.lantern-android-phone .addon-card { flex-wrap: wrap; gap: 10px; }
+.lantern-android-phone .addon-text { flex-basis: 155px; overflow-wrap: anywhere; }
+.lantern-android-phone .addon-actions { flex-wrap: wrap; margin-left: auto; max-width: 100%; }
+.lantern-android-phone .catalog-view-switch :is(button, a) { min-height: 42px; }
+.lantern-android-phone .catalog-filters { gap: 8px; }
+.lantern-android-phone .catalog-filters label { justify-content: space-between; }
+.lantern-android-phone .catalog-filters select { min-width: 0; width: 50vw; }
+.lantern-android-phone .ctx-menu { max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); overflow: auto; }
+.lantern-android-phone .poster:hover { transform: none; }
+.lantern-android-phone .rail > :is(.poster, .card-wrap) { width: clamp(100px, 28vw, 144px); }
+.lantern-android-phone .rail { gap: 10px; padding-block: 8px; }
+.lantern-android-phone :is(.library-grid, .grid) {
+  grid-template-columns: repeat(auto-fill, minmax(101px, 1fr));
+  gap: 12px 9px;
+}
+.lantern-android-phone .library-page { padding-top: 0; }
+.lantern-android-phone .library-mast { padding: 4px 0; background: none; border: 0; }
+.lantern-android-phone :is(.library-mast p, .library-eyebrow), .lantern-android-phone .library-mast::after { display: none; }
+.lantern-android-phone .library-mast h1 { font-size: 1.9rem; margin: 0; }
+.lantern-android-phone .library-collections { margin: .35rem 0 .65rem; gap: 6px; }
+.lantern-android-phone .library-collection { margin: 0; padding: .35rem .5rem; font-size: .8rem; }
+.lantern-android-phone .library-filters { margin: 0 0 .65rem; }
+.lantern-android-phone .library-caption { padding: .45rem; overflow-wrap: anywhere; }
+.lantern-android-phone .library-caption strong { font-size: .86rem; }
+.lantern-android-phone .library-caption small { font-size: .73rem; }
+.lantern-android-phone .library-badge { max-width: 95%; font-size: .68rem; }
+.lantern-android-phone .streaming-directory-grid { grid-template-columns: repeat(auto-fill, minmax(138px, 1fr)); gap: 10px; }
+.lantern-android-phone .streaming-directory-card { padding: 10px; min-height: 80px; font-size: .88rem; gap: 8px; }
+.lantern-android-phone .streaming-directory-logo { flex-basis: 2.6rem; }
+.lantern-android-phone .detail-overlay { overscroll-behavior: contain; scroll-padding-block: var(--brandbar-h) var(--tabbar-h); }
+.lantern-android-phone .detail-body { padding-top: clamp(112px, 27vh, 240px); gap: 14px; }
+.lantern-android-phone .detail-body > * { max-width: 100%; }
+.lantern-android-phone .detail-page-back { position: absolute; top: 54px; left: var(--space-edge); }
+.lantern-android-phone .detail-page-back-episode { display: none; }
+.lantern-android-phone .back { top: 54px; }
+.lantern-android-phone .hero-actions .btn-primary { white-space: normal; min-height: 48px; max-width: 100%; height: auto; padding-block: 6px; }
+.lantern-android-phone .lantern-player-controls { max-height: 46vh; overflow: auto; padding: 8px 12px 12px; }
+.lantern-android-phone .lantern-player-actions { flex-direction: column; align-items: stretch; }
+.lantern-android-phone .lantern-player-buttons { justify-content: center; gap: 6px; }
+.lantern-android-phone .lantern-player-buttons button { padding-inline: 5px; }
+.lantern-android-phone .lantern-player-settings { min-width: 0; justify-content: center; }
+.lantern-android-phone .lantern-player-timeline input { height: 32px; }
+.lantern-android-phone .lantern-player-settings label { max-width: 100%; justify-content: space-between; }
+.lantern-android-phone .lantern-player-settings [data-native-subtitles] { max-width: min(60vw, 280px); }
+.lantern-android-phone [data-phone-options][aria-expanded=true] { border-color: var(--accent-bright); }
+.lantern-android-phone .lantern-player-settings select { min-width: 0; }
+.lantern-android-phone .lantern-playback button { min-height: 44px; min-width: 44px; }
+@media (max-width: 540px) {
+  .lantern-android-phone .library-collections { display: grid; grid-template-columns: 1.4fr 1fr .85fr; }
+  .lantern-android-phone .library-collection { justify-content: center; min-width: 0; padding-inline: 4px; }
+  .lantern-android-phone .library-collection :is(.ico, b) { display: none; }
+  .lantern-android-phone .library-tool { padding-inline: .55rem; }
+  .lantern-android-phone .settings-row-control select { max-width: 100%; }
+  .lantern-android-phone .settings-row-control label { min-width: 0; }
+}
+@media (max-height: 480px) {
+  .lantern-android-phone .lantern-player-actions { flex-direction: row; justify-content: center; align-items: flex-start; margin-top: 0; }
+  .lantern-android-phone .lantern-player-buttons { position: sticky; top: 0; }
+  .lantern-android-phone .lantern-player-settings { padding-bottom: 10px; }
+  .lantern-android-phone .detail-body { padding-top: 106px; gap: 8px; }
+  .lantern-android-phone .lantern-player-controls { max-height: 47vh; padding-block: 4px; }
+}

@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { watchNextPage } from "./tvPaging.ts";
 
-test("TV paging fires once, ignores replaced and detached markers, and leaves desktop manual", () => {
-  let tv = false, calls = 0, current;
-  globalThis.document = { documentElement: { classList: { contains: () => tv } } };
+test("Android paging fires once, ignores replaced and detached markers, and leaves desktop manual", () => {
+  let android = false, calls = 0, current;
+  globalThis.document = { documentElement: { classList: { contains: name => android && name === "lantern-android" } } };
   globalThis.window = { innerHeight: 720 };
   globalThis.IntersectionObserver = class {
     constructor(callback) { current = callback; }
@@ -15,7 +15,7 @@ test("TV paging fires once, ignores replaced and detached markers, and leaves de
   const load = () => calls++;
   const visible = [{ isIntersecting: true }];
   assert.equal(watchNextPage(marker, load), false);
-  tv = true;
+  android = true;
   assert.equal(watchNextPage(marker, load), true);
   const stale = current;
   watchNextPage(marker, load);

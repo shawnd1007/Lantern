@@ -87,6 +87,7 @@ test("source pages keep add-on order, exact click identity and reset on filterin
   closeDetail();
 });
 test("Android manual source and quality selections play only the requested stream", async t => {
+  documentClasses.add("lantern-android");
   documentClasses.add("lantern-android-tv");
   globalThis.lantern = { platform: "android" };
   t.after(() => {
@@ -210,6 +211,7 @@ test("a slower previous title cannot repaint a newer title", async () => {
   closeDetail();
 });
 test("Android TV plays the next unwatched episode from the series hero and still allows browsing sources by episode", async t => {
+  documentClasses.add("lantern-android");
   documentClasses.add("lantern-android-tv");
   globalThis.lantern = { platform: "android" };
   t.after(() => {
@@ -248,6 +250,7 @@ test("Android TV plays the next unwatched episode from the series hero and still
   assert.match(host.innerHTML, /data-action="toggle-sources"/);
 });
 test("TV Watch can be pressed while S6E2 loads and starts that episode just once", async t => {
+  documentClasses.add("lantern-android");
   documentClasses.add("lantern-android-tv");
   t.after(() => { documentClasses.clear(); closeDetail(); });
   const videoId = "tt123:6:2";
@@ -269,6 +272,7 @@ test("TV Watch can be pressed while S6E2 loads and starts that episode just once
   assert.equal(f.played[0].url, "https://media.invalid/tt123:6:2/0");
 });
 test("leaving a loading TV episode cancels Watch even if its sources arrive after another episode", async t => {
+  documentClasses.add("lantern-android");
   documentClasses.add("lantern-android-tv");
   t.after(() => { documentClasses.clear(); closeDetail(); });
   const late = deferred();
@@ -286,6 +290,7 @@ test("leaving a loading TV episode cancels Watch even if its sources arrive afte
   assert.equal(f.played[0].options.item.resumeId, "tt123:1:3");
 });
 test("an empty TV episode result offers refresh and does not carry the Watch request into a retry", async t => {
+  documentClasses.add("lantern-android");
   documentClasses.add("lantern-android-tv");
   t.after(() => { documentClasses.clear(); closeDetail(); });
   const pending = deferred();

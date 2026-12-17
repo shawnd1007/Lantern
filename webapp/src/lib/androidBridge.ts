@@ -47,7 +47,7 @@ function tvLegacyPort(host: AndroidWindow): AndroidPort | undefined {
 
 function install(host: AndroidWindow, port: AndroidPort, tv: boolean): void {
   document.documentElement.classList.add("lantern-android");
-  if (tv) document.documentElement.classList.add("lantern-android-tv");
+  document.documentElement.classList.add(tv ? "lantern-android-tv" : "lantern-android-phone");
   let requestId = 0;
   let progressAt = 0;
   let reportedEnd = false;
@@ -98,11 +98,8 @@ function install(host: AndroidWindow, port: AndroidPort, tv: boolean): void {
     play: (input) => {
       progressAt = 0;
       reportedEnd = false;
-      if (tv) {
-        const { subtitlesMode, subtitleLang } = getSettings();
-        return request("play", { ...input, subtitlesMode, subtitleLang });
-      }
-      return request("play", input);
+      const { subtitlesMode, subtitleLang } = getSettings();
+      return request("play", { ...input, subtitlesMode, subtitleLang });
     },
     playExternal: (input) => request("playExternal", input),
     aspectRatio: (ratio) => request("aspectRatio", ratio),
@@ -140,11 +137,11 @@ function install(host: AndroidWindow, port: AndroidPort, tv: boolean): void {
       "#lantern-tv-link-dialog button, [data-tv-catalog-picker] [data-tv-catalog-done]",
     );
     if (dismiss) { dismiss.click(); return true; }
+    if (document.querySelector(".ctx-menu")) {
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      return true;
+    }
     if (tv && !document.querySelector("#player:not(.hidden)")) {
-      if (document.querySelector(".ctx-menu")) {
-        document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-        return true;
-      }
       if (document.querySelector("#detail-host.active") && history.length > 1) return false;
       if (location.hash === "" || location.hash === "#/") return "exit";
     }

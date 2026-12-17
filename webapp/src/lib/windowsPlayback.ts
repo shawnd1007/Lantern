@@ -81,6 +81,17 @@ export class WindowsPlayback {
     this.audio = host.querySelector<HTMLSelectElement>("[data-native-audio]")!;
     this.subtitles = host.querySelector<HTMLSelectElement>("[data-native-subtitles]")!;
     this.fullscreenButton = host.querySelector<HTMLButtonElement>("[data-native-action=fullscreen]");
+    const options = host.querySelector<HTMLButtonElement>("[data-phone-options]");
+    if (options) {
+      const panel = host.querySelector<HTMLElement>(".lantern-player-settings")!;
+      panel.hidden = true;
+      options.onclick = () => {
+        panel.hidden = !panel.hidden;
+        options.setAttribute("aria-expanded", String(!panel.hidden));
+        if (panel.hidden) this.scheduleHide();
+      };
+      if (this.fullscreenButton) options.after(this.fullscreenButton);
+    }
     this.pauseButton = host.querySelector<HTMLButtonElement>("[data-native-action=pause]")!;
     this.sleepTimer = host.querySelector<HTMLSelectElement>("[data-native-sleep]")!;
     this.subtitleSize = host.querySelector<HTMLInputElement>("[data-native-subtitle-size]")!;
@@ -180,6 +191,8 @@ export class WindowsPlayback {
   };
 
   dismissControlsForBack(): boolean {
+    const options = !this.tv && this.host.querySelector<HTMLButtonElement>('[data-phone-options][aria-expanded="true"]');
+    if (options) { options.click(); return true; }
     if (!this.tv) return this.leaveFullscreen();
     if (this.tvOptions?.close() || this.tvTimeline?.cancel()) {
       this.scheduleHide();
@@ -259,7 +272,7 @@ export class WindowsPlayback {
     }
     const interactive = "button:focus-visible, input:focus-visible, select:focus-visible, input:active";
     const selectOpen = CSS.supports("selector(select:open)") && this.host.querySelector("select:open");
-    if (this.dragging || selectOpen || this.host.querySelector(interactive)) {
+    if (this.dragging || selectOpen || this.host.querySelector(interactive + ', [data-phone-options][aria-expanded="true"]')) {
       this.scheduleHide();
       return;
     }
@@ -322,7 +335,7 @@ export class WindowsPlayback {
       const choices = type === "sub" ? [new Option("Off", "no")] : [];
       for (const track of available) {
         let label = track.title || track.lang || "Track " + track.id;
-        if (this.tv && type === "sub") {
+        if (globalThis.lantern?.platform === "android" && type === "sub") {
           const language = subtitleLanguage(track.lang)?.[1] || track.lang;
           const title = track.forced && !/\bforced\b/i.test(track.title)
             ? "Forced for foreign language" : track.title;
@@ -392,8 +405,10 @@ function markup(title: string, skip: number, tv: boolean): string {
         <button data-native-action="back10" aria-label="Back ${skip} seconds" title="Back ${skip} seconds">${icon("rewind")}<small>${skip}</small></button>
         <button class="lantern-player-pause" data-native-action="pause" aria-label="Pause" disabled>${icon("pause")}</button>
         <button data-native-action="fwd10" aria-label="Forward ${skip} seconds" title="Forward ${skip} seconds">${icon("fast-forward")}<small>${skip}</small></button>
+        ${!tv && globalThis.lantern?.platform === "android"
+          ? '<button data-phone-options aria-expanded="false" aria-controls="playback-settings">Options</button>' : ""}
       </div>
-      <div class="lantern-player-settings">
+      <div class="lantern-player-settings" id="playback-settings">
         <button class="lantern-next-source" data-native-action="next-source" hidden>Next source</button>
         <label>Sleep timer
           <select data-native-sleep aria-label="Sleep timer" disabled>

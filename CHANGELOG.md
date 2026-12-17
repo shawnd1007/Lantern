@@ -2,6 +2,13 @@
 
 Record user-visible features and fixes here when pushing them to GitHub. When publishing a build, include the same highlights in its release notes.
 
+## Android phone 0.6.10 · build 21
+
+- Phones now start in OLED Black and keep your existing Warm choice. The bottom bar fits all eight tabs in portrait and landscape.
+- Scroll through Library, Discover, Search and catalogs to load more titles. Library remembers sorting and collection filters. Hold a poster for actions and use Back to dismiss the menu.
+- Tap Watch while sources load to play the chosen episode once. Episodes returns to the same season and row. Play and Resume on a series start the indicated episode directly.
+- Choose among 28 subtitle languages and Forced only, Always or Off in Settings. The built-in player uses English forced subtitles by default and includes OpenSubtitles v3. Use Options in the player to change tracks for the current video.
+
 ## Android and TV 0.6.9 · 2026-12-16
 
 - After you choose a TV episode, **Watch** stays focused while Lantern finds sources. Press Select during the search to start once a source is ready. Choosing **Episodes** returns to the same row.

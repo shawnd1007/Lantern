@@ -348,21 +348,21 @@ function appearanceSection(accentID: string, background: string, textScale: numb
 }
 
 function audioSubtitlesSection(audioLang: string, subtitleLang: string, mode: SubtitlesMode): string {
-  const tv = document.documentElement.classList.contains?.("lantern-android-tv");
+  const android = globalThis.lantern?.platform === "android";
   // Order and ids follow TrackPreferences.ForcedPolicy (off / forced / always). "Always" is what the webapp
   // used to call "on".
   const subMode = segmented([
     { value: "off", label: "Off", on: mode === "off" },
-    { value: "forced", label: tv ? "Forced only" : "Forced", on: mode === "forced" },
+    { value: "forced", label: android ? "Forced only" : "Forced", on: mode === "forced" },
     { value: "always", label: "Always", on: mode === "always" },
   ], "subtitles-mode", "mode");
   const body =
     row("Default audio", globalThis.lantern
       ? '<span class="settings-row-sub">English when available</span>'
       : langSelect("audio-lang", audioLang, "Original")) +
-    row("Subtitle language", tv ? tvSubtitleSelect(subtitleLang) : langSelect("subtitle-lang", subtitleLang, "None")) +
+    row("Subtitle language", android ? androidSubtitleSelect(subtitleLang) : langSelect("subtitle-lang", subtitleLang, "None")) +
     row("Subtitles", subMode);
-  if (tv) return group("Audio & Subtitles", body,
+  if (android) return group("Audio & Subtitles", body,
     "Forced only shows translations for foreign dialogue when available. Always shows full subtitles in your chosen language. The player menu changes only the current video.");
   return group("Audio & Subtitles", body, globalThis.lantern
     ? "Choose a different track in the player while watching."
@@ -517,7 +517,7 @@ function secretField(id: string, key: string, value: string, placeholder: string
   </span>`;
 }
 
-function tvSubtitleSelect(value: string): string {
+function androidSubtitleSelect(value: string): string {
   const code = subtitleLanguage(value)?.[0] ?? value;
   const options = subtitleLanguages.map(([id, name]) =>
     `<option value="${id}"${code === id ? " selected" : ""}>${name}</option>`);

@@ -1,5 +1,6 @@
 import "./lib/androidCompat";
 import "./styles/app.css";
+import "./styles/phone.css";
 import "./styles/tv.css"; // 10-foot presentation; scoped under html.tv, inert unless the TV layer turns on
 import "./lib/androidBridge";
 
@@ -13,7 +14,7 @@ import { close as closePlayer, isPlayerOpen } from "./lib/player";
 import { isDesktop, primeTorrentServer } from "./lib/desktop";
 import { icon } from "./lib/icons";
 import { initCardMenu } from "./lib/cardmenu";
-import { disposeFeatured, loadBoard, renderBoardShell } from "./views/board";
+import { continueWatchingRail, disposeFeatured, loadBoard, renderBoardShell } from "./views/board";
 import {
   discoverTypes,
   loadDiscover,
@@ -65,7 +66,7 @@ const APP_SHELL = `
       ? `<a class="tab" data-nav="genres" href="#/genres">${icon("genres")}<span>Genres</span></a>`
       : `<a class="tab" data-nav="live" href="#/live">${icon("live")}<span>Live</span></a>`}
     ${globalThis.lantern
-      ? `<a class="tab" data-nav="services" href="#/services/movie">${icon("pip")}<span>Streaming Services</span></a>` : ""}
+      ? `<a class="tab" data-nav="services" aria-label="Streaming Services" href="#/services/movie">${icon("pip")}<span>${document.documentElement.classList.contains("lantern-android-phone") ? "Services" : "Streaming Services"}</span></a>` : ""}
     <a class="tab" data-nav="library" href="#/library">${icon("library")}<span>Library</span></a>
     <a class="tab" data-nav="search" href="#/search/">${icon("search")}<span>Search</span></a>
     <a class="tab" data-nav="addons" href="#/addons">${icon("addons")}<span>Add-ons</span></a>
@@ -131,7 +132,8 @@ let browseReturn: HTMLAnchorElement | null = null;
 let libraryReturn: { key: string; scroll: number; gridScroll: number } | undefined;
 
 function closeDetailPage(): void {
-  if (["genres", "catalog", "search", "library"].includes(lastSurface) && history.length > 1) history.back();
+  if (history.length > 1 && (["genres", "catalog", "search", "library"].includes(lastSurface) ||
+      document.documentElement.classList.contains("lantern-android-phone"))) history.back();
   else navigate({ name: "home" });
 }
 
@@ -139,8 +141,11 @@ async function renderRoute(route: Route): Promise<void> {
   const returningToLibrary = previousRoute === "detail" && route.name === "library";
   if (route.name !== "detail" && route.name !== "library") libraryReturn = undefined;
   const returningToSearch = previousRoute === "detail" && route.name === "search";
+  const phone = document.documentElement.classList.contains("lantern-android-phone");
+  const keepBoard = phone && (lastSurface === "home" || lastSurface === "discover") &&
+    !!mainHost().querySelector("#featured");
   const returningToBrowse = previousRoute === "detail" && location.hash === browseHash
-    && (route.name === "genres" || route.name === "catalog");
+    && (route.name === "genres" || route.name === "catalog" || (keepBoard && route.name === lastSurface));
   const changingSurface = route.name !== lastSurface;
   previousRoute = route.name;
   if (route.name !== "detail") lastSurface = route.name;
@@ -156,11 +161,20 @@ async function renderRoute(route: Route): Promise<void> {
   // Leaving Detail for any non-detail route tears the overlay down.
   if (route.name !== "detail") setDetailVisible(false);
 
-  // Stop the Home featured-hero rotation before painting any route; the Home case re-arms it. Without
-  // this the rotation interval keeps firing against a detached DOM after the user navigates away.
-  disposeFeatured();
+  // Phone details overlay the current board. Keep loaded pages and rail positions until the board is replaced.
+  if (!keepBoard || (route.name !== "detail" && !returningToBrowse)) disposeFeatured();
   if (returningToSearch && restoreSearchFocus(route.query, addons)) return;
   if (returningToBrowse) {
+    if (route.name === "home") {
+      const rail = mainHost().querySelector('[aria-labelledby="rail-cw"]');
+      const offset = rail?.querySelector(".rail")?.scrollLeft ?? 0;
+      const top = browseReturn?.getBoundingClientRect().top;
+      rail?.remove();
+      mainHost().querySelector("#featured")?.insertAdjacentHTML("afterend", continueWatchingRail());
+      const updated = mainHost().querySelector('[aria-labelledby="rail-cw"] .rail');
+      if (updated) updated.scrollLeft = offset;
+      if (top !== undefined && browseReturn?.isConnected) window.scrollBy(0, browseReturn.getBoundingClientRect().top - top);
+    }
     const title = mainHost().querySelector("h1")?.textContent;
     if (title) document.title = title + " · Lantern Player";
     if (browseReturn?.isConnected) browseReturn.focus({ preventScroll: true });
@@ -168,7 +182,7 @@ async function renderRoute(route: Route): Promise<void> {
     return;
   }
   if (route.name !== "detail") {
-    if (changingSurface && document.documentElement.classList.contains("lantern-android-tv")) window.scrollTo(0, 0);
+    if (changingSurface && document.documentElement.classList.contains("lantern-android")) window.scrollTo(0, 0);
     disposeGenres();
     browseHash = undefined;
     browseReturn = null;
@@ -176,6 +190,7 @@ async function renderRoute(route: Route): Promise<void> {
 
   switch (route.name) {
     case "home": {
+      if (phone) browseHash = location.hash;
       renderBoardShell(mainHost(), addons);
       await loadBoard(addons);
       return;
@@ -183,6 +198,7 @@ async function renderRoute(route: Route): Promise<void> {
     case "discover": {
       const types = discoverTypes(addons);
       const type = types.includes(route.type) ? route.type : (types[0] ?? "movie");
+      if (phone) browseHash = location.hash;
       renderDiscoverShell(mainHost(), addons, type);
       await loadDiscover(addons, type);
       return;
@@ -288,7 +304,7 @@ function wireGlobalClicks(): void {
       key: tile.dataset.tvKey, scroll: window.scrollY, gridScroll: tile.closest("#library-grid")?.scrollTop ?? 0,
     };
     if (globalThis.lantern && ev.target instanceof Element) {
-      const card = ev.target.closest<HTMLAnchorElement>("[data-catalog-grid] a.poster");
+      const card = ev.target.closest<HTMLAnchorElement>("#main a.poster");
       if (card) browseReturn = card;
     }
     const hit = actionOf(ev.target);
@@ -385,7 +401,9 @@ function wireGlobalClicks(): void {
       return;
     }
     if (el("detail-host")?.classList.contains("active")) {
-      closeDetailPage();
+      const episodes = document.querySelector<HTMLButtonElement>('#detail-host [data-action="close-episode"]');
+      if (episodes && document.documentElement.classList.contains("lantern-android-phone")) episodes.click();
+      else closeDetailPage();
     }
   });
 }
@@ -428,8 +446,8 @@ async function start(): Promise<void> {
   applySettings(); // theme + text size live before first paint (overrides the default :root tokens)
   dismissSplash();
   app.innerHTML = APP_SHELL;
+  initCardMenu(); // Let an open poster menu consume Back before the detail page.
   wireGlobalClicks();
-  initCardMenu(); // right-click / long-press context menu on poster cards
   initTvPlatform(); // Remote input on Android TV, webOS and Tizen.
 
   // Install receiving listeners before the first async load so a fast account GET cannot be missed.

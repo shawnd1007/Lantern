@@ -201,7 +201,7 @@ final class MediaPlayback {
                     .setMediaSourceFactory(new DefaultMediaSourceFactory(networkAndSubtitles)).build();
             player.setAudioAttributes(AudioAttributes.DEFAULT, true);
             player.setHandleAudioBecomingNoisy(true);
-            subtitleSelection = new SubtitleSelection(input.optString("subtitlesMode", television ? "forced" : "off"),
+            subtitleSelection = new SubtitleSelection(input.optString("subtitlesMode", "forced"),
                     input.optString("subtitleLang", "en"));
             player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
                     .setPreferredAudioLanguages("en", "eng").setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build());

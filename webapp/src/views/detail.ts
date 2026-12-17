@@ -193,9 +193,14 @@ async function loadStreams(type: string, id: string, playWhenReady = false): Pro
   render();
   // The series and all its episodes can share a route. Start on Watch once, even if
   // Episodes was previously focused. Later redraws respect any deliberate D-pad move.
-  if (hostEl && isTvEpisode() && !isPlayerOpen()) {
+  if (hostEl && isAndroidEpisode() && !isPlayerOpen()) {
     hostEl.scrollTop = 0;
-    hostEl.querySelector<HTMLElement>('[data-action="play-best"]')?.focus();
+    const watch = hostEl.querySelector<HTMLElement>('[data-action="play-best"]');
+    if (document.documentElement.classList.contains("lantern-android-phone")) {
+      if (watch && watch.getBoundingClientRect().bottom > window.innerHeight - 72) {
+        watch.scrollIntoView({ block: "center" });
+      }
+    } else watch?.focus();
   }
   const groups = await fetchStreams(addons, type, id);
   if (state !== owner || token !== streamReqToken) return;
@@ -480,8 +485,8 @@ function showSourcePicker(): true {
   return true;
 }
 
-function isTvEpisode(): boolean {
-  return !!state?.openEpisode && document.documentElement.classList.contains("lantern-android-tv");
+function isAndroidEpisode(): boolean {
+  return !!state?.openEpisode && document.documentElement.classList.contains("lantern-android");
 }
 
 /** The action cluster: the one primary CTA (Watch / Resume / loading / no-source) + Quality + Sources +
@@ -499,7 +504,7 @@ function heroActions(groups: RankedGroup[], { saved, stream }: ReturnType<typeof
   if (!streamCount) {
     // Keep the same focus identity while waiting. A disabled button would send
     // the remote to the first enabled action, which is the way back to Episodes.
-    if (isTvEpisode()) {
+    if (isAndroidEpisode()) {
       const label = state.watchWhenReady ? "Starting when ready…" : "Watch · Finding the best source…";
       return `<div class="hero-actions">
         <button class="btn-primary" data-action="play-best" aria-busy="true"><span class="spinner" aria-hidden="true"></span><span>${label}</span></button>
@@ -661,11 +666,11 @@ function seasonSelector(seasons: number[]): string {
   return `<div class="season-selector">${chips}</div>`;
 }
 
-/** The series hero on Android TV starts the chosen episode in one press. */
+/** The series hero on Android starts the chosen episode in one press. */
 function seriesPrimaryButton(videos: Video[]): string {
   const pick = seriesPrimaryEpisode(videos);
   if (!pick) return "";
-  const action = document.documentElement.classList.contains("lantern-android-tv") ? "play-episode" : "open-episode";
+  const action = document.documentElement.classList.contains("lantern-android") ? "play-episode" : "open-episode";
   return `<button class="btn-primary" data-action="${action}" data-video-id="${escapeHtml(pick.video.id)}">${icon("play")}<span>${escapeHtml(pick.label)}</span></button>`;
 }
 
@@ -1046,7 +1051,7 @@ function nextEpisode(current: Video): Video | null {
 async function playBest(): Promise<boolean> {
   if (!state) return true;
   if (state.streamsLoading) {
-    if (isTvEpisode() && !state.watchWhenReady) {
+    if (isAndroidEpisode() && !state.watchWhenReady) {
       state.watchWhenReady = true;
       render();
     }
@@ -1112,6 +1117,7 @@ async function openEpisode(videoId: string | undefined, playWhenReady = false): 
   const episode = detail.meta.videos?.find((v) => v.id === videoId);
   if (!episode) return true;
   detail.openEpisode = episode;
+  detail.selectedSeason = episode.season ?? 0;
   detail.showAllSources = false;
   detail.sourceFilter = null;
   detail.pickerOpen = false;
@@ -1122,7 +1128,7 @@ async function openEpisode(videoId: string | undefined, playWhenReady = false): 
 
 async function closeEpisode(): Promise<boolean> {
   if (!state) return true;
-  const returnId = isTvEpisode() ? state.openEpisode?.id : undefined;
+  const returnId = isAndroidEpisode() ? state.openEpisode?.id : undefined;
   streamReqToken++; // do not publish the closed episode's in-flight sources onto the series page
   state.openEpisode = null;
   state.groups = [];
@@ -1136,8 +1142,10 @@ async function closeEpisode(): Promise<boolean> {
   render();
   if (returnId) {
     const list = hostEl?.querySelector(".episodes");
-    if (list) Array.from(list.querySelectorAll<HTMLButtonElement>(".episode"))
-      .find(row => row.dataset.videoId === returnId)?.focus();
+    const row = list && Array.from(list.querySelectorAll<HTMLButtonElement>(".episode"))
+      .find(row => row.dataset.videoId === returnId);
+    if (document.documentElement.classList.contains("lantern-android-phone")) row?.scrollIntoView({ block: "center" });
+    else row?.focus();
   }
   return true;
 }

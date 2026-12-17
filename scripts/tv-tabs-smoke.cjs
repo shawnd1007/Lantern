@@ -72,7 +72,7 @@ async function until(test, description) {
   throw Error("Timed out waiting for " + description);
 }
 
-async function main({ fixture = installFixture, hash = "#/", run } = {}) {
+async function main({ fixture = installFixture, hash = "#/", run, phone = false } = {}) {
   const server = rendererServer(fixture);
   const profile = await mkdtemp(join(tmpdir(), "lantern-tabs-"));
   server.listen(0, "127.0.0.1");
@@ -117,12 +117,15 @@ async function main({ fixture = installFixture, hash = "#/", run } = {}) {
       }
       await delay(32);
     }
-    await cdp("Emulation.setDeviceMetricsOverride", { width, height: Math.round(width * 9 / 16), deviceScaleFactor: 1920 / width, mobile: false });
+    await cdp("Emulation.setDeviceMetricsOverride", phone
+      ? { width, height: Math.round(width * 2), deviceScaleFactor: 2, mobile: true }
+      : { width, height: Math.round(width * 9 / 16), deviceScaleFactor: 1920 / width, mobile: false });
+    if (phone) await cdp("Emulation.setTouchEmulationEnabled", { enabled: true });
     await cdp("Runtime.enable");
     await cdp("Page.navigate", { url: origin + "/" + hash });
     const waitFor = selector => until(() => evaluate("!!document.querySelector(" + JSON.stringify(selector) + ")"), selector);
     if (run) {
-      await run({ evaluate, press, waitFor, until, width });
+      await run({ evaluate, press, waitFor, until, width, cdp });
       assert.deepEqual(errors, []);
       return;
     }
@@ -265,4 +268,5 @@ function focusInfo() {
 }
 
 module.exports = main;
+module.exports.installFixture = installFixture;
 if (require.main === module) main().catch(error => { console.error(error); process.exitCode = 1; });
