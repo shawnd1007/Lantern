@@ -2,7 +2,7 @@
 const observers = new WeakMap<HTMLElement, IntersectionObserver>();
 
 export function watchNextPage(marker: HTMLElement, load?: () => void, rows?: HTMLElement) {
-  if (globalThis.lantern?.platform !== "windows" ||
+  if (!["windows", "macos"].includes(globalThis.lantern?.platform ?? "") ||
       typeof IntersectionObserver === "undefined") return false;
   observers.get(marker)?.disconnect();
   observers.delete(marker);

@@ -137,7 +137,7 @@ export function initCardMenu(): void {
   document.addEventListener("keydown", (ev) => {
     if (ev.key !== "Escape" || !openMenuEl) return;
     closeMenu();
-    if (globalThis.lantern?.platform === "windows") ev.stopImmediatePropagation();
+    if (["windows", "macos"].includes(globalThis.lantern?.platform ?? "")) ev.stopImmediatePropagation();
   });
   window.addEventListener("scroll", closeMenu, { passive: true });
 }

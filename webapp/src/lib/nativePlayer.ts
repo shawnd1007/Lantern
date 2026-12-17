@@ -178,7 +178,7 @@ export async function playNative(stream: Stream, title: string, options: NativeP
   if (!playerHost) return;
   const host = playerHost;
   const desktop = !!globalThis.lantern;
-  const windows = desktop && globalThis.lantern?.platform !== "macos";
+  const windows = desktop;
   const skip = desktop ? getSettings().skipStep : SEEK_STEP_SECONDS;
   if (desktop) windowsPlayer = new WindowsPlayback(host, title, skip, windows && !!options.onNextEpisode);
   else render(host, title);

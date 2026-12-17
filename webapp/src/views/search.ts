@@ -194,7 +194,7 @@ export function renderSearchShell(host: HTMLElement, addons: Addon[], initialQue
       const items = await fetchSearchPage(catalog.ref, search.query, catalog.skip);
       if (!isCurrent(search)) return;
       // Paging Movies can insert several rows above a focused Series result.
-      const anchor = globalThis.lantern?.platform === "windows"
+      const anchor = ["windows", "macos"].includes(globalThis.lantern?.platform ?? "")
         ? (results.contains(document.activeElement) ? document.activeElement :
           document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest("a.poster")) : null;
       const before = anchor?.getBoundingClientRect().top;

@@ -2,6 +2,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 
 contextBridge.exposeInMainWorld("lantern", {
   guided: true,
+  ...(process.platform === "darwin" ? { configureQuickSetup: (input) => ipcRenderer.invoke("lantern:quick-setup", input) } : {}),
   platform: process.platform === "darwin" ? "macos" : "windows",
   shouldOfferSetup: () => ipcRenderer.invoke("lantern:offer-setup"),
   requestAddon: (url, timeoutMs) => ipcRenderer.invoke("lantern:addon", { url, timeoutMs }),

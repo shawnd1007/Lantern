@@ -67,6 +67,12 @@ async function run(window, player) {
     window.show();
     const origin = "http://127.0.0.1:" + server.address().port;
     const invoke = (body) => window.webContents.executeJavaScript(body);
+    await until("fresh key-only setup", () => invoke('!!document.querySelector("#quick-key")'), 30000);
+    assert.equal(await invoke('document.querySelector("#quick-key").type'), "password");
+    assert.equal(await invoke('document.querySelectorAll("[data-guided-form]").length'), 0);
+    assert.equal(await invoke('localStorage.getItem("vortx.web.addons.v1")'), null);
+    await invoke('document.querySelector("[data-quick-advanced]").click()');
+    await until("advanced setup fallback", () => invoke('!!document.querySelector("#addon-form")'));
     assert.equal(await invoke("lantern.layoutVideo({left:40,top:160,right:680,bottom:520,scale:devicePixelRatio})"), true);
     assert.equal(await invoke(`lantern.play({url:${JSON.stringify(origin + "/missing")},start:0,title:"Missing"})`), false);
     for (const format of ["mp4", "m3u8"]) {

@@ -108,7 +108,7 @@ export async function openDetail(host: HTMLElement, installed: Addon[], type: st
     void loadStreams(type, id);
   } else if (videoId) {
     const video = meta.videos?.find((entry) => entry.id === videoId ||
-      (globalThis.lantern?.platform === "windows" &&
+      (["windows", "macos"].includes(globalThis.lantern?.platform ?? "") &&
         localPlaybackIdentity(type, entry.id) === localPlaybackIdentity(type, videoId)));
     if (video) {
       state.openEpisode = video;
@@ -181,7 +181,7 @@ function rankedFiltered(): RankedGroup[] {
 
 function rememberedSource(groups: RankedGroup[]) {
   const meta = state?.meta;
-  if (globalThis.lantern?.platform !== "windows" || !meta) return;
+  if (!["windows", "macos"].includes(globalThis.lantern?.platform ?? "") || !meta) return;
   const saved = savedPlaybackSource(meta.type, meta.id, state?.openEpisode?.id ?? meta.id);
   if (saved) return { ...saved, stream: findPreferredSource(groups, saved.preference, saved.sameVideo) };
 }
@@ -196,7 +196,7 @@ async function loadStreams(type: string, id: string, start = false): Promise<boo
   state.sourcePage = 0;
   state.groups = [];
   render();
-  if (state.openEpisode && globalThis.lantern?.platform === "windows" && hostEl && !isPlayerOpen()) {
+  if (state.openEpisode && ["windows", "macos"].includes(globalThis.lantern?.platform ?? "") && hostEl && !isPlayerOpen()) {
     hostEl.scrollTop = 0;
     hostEl.querySelector<HTMLElement>('[data-action="play-best"]')?.focus();
   }
@@ -310,7 +310,7 @@ function render(): void {
   if (!hostEl || !state?.meta) return;
   document.title = `${state.meta.name} · Lantern Player`;
   if (isSeries(state.type, state.meta)) {
-    const focused = globalThis.lantern?.platform === "windows" && state.openEpisode &&
+    const focused = ["windows", "macos"].includes(globalThis.lantern?.platform ?? "") && state.openEpisode &&
       hostEl.contains?.(document.activeElement) ? (document.activeElement as HTMLElement)?.dataset.action : undefined;
     renderSeries(hostEl, state.meta);
     if (focused === "play-best" || focused === "close-episode") {
@@ -476,7 +476,7 @@ function heroActions(groups: RankedGroup[], extraActions: string, saved: ReturnT
       ${extraActions}</div>`;
   }
   if (!top) {
-    if (state.openEpisode && globalThis.lantern?.platform === "windows") {
+    if (state.openEpisode && ["windows", "macos"].includes(globalThis.lantern?.platform ?? "")) {
       const label = state.watchWhenReady ? "Starting when ready…" : "Watch · Finding the best source…";
       return `<div class="hero-actions">
         <button class="btn-primary" data-action="play-best" aria-busy="true"><span class="spinner" aria-hidden="true"></span><span>${label}</span></button>
@@ -493,7 +493,7 @@ function heroActions(groups: RankedGroup[], extraActions: string, saved: ReturnT
   const watchText = saved && !saved.stream
     ? "Choose source"
     : resumePos > 0 ? `Resume · ${formatTime(resumePos)}` : `Watch · ${escapeHtml(watchLabel(saved?.stream ?? top))}`;
-  const canSwitch = !!saved?.stream || (globalThis.lantern?.platform === "windows" && resumePos > 0);
+  const canSwitch = !!saved?.stream || (["windows", "macos"].includes(globalThis.lantern?.platform ?? "") && resumePos > 0);
   const sourceText = state.showAllSources ? "Hide sources" : canSwitch ? "Choose source" : `Sources · ${streamCount}`;
   const sourceAction = canSwitch && !state.showAllSources ? "choose-source" : "toggle-sources";
   return `<div class="hero-actions">
@@ -635,7 +635,7 @@ function seasonSelector(seasons: number[]): string {
 function seriesPrimaryButton(videos: Video[]): string {
   const pick = seriesPrimaryEpisode(videos);
   if (!pick) return "";
-  const action = globalThis.lantern?.platform === "windows" ? "play-episode" : "open-episode";
+  const action = ["windows", "macos"].includes(globalThis.lantern?.platform ?? "") ? "play-episode" : "open-episode";
   return `<button class="btn-primary" data-action="${action}" data-video-id="${escapeHtml(pick.video.id)}">${icon("play")}<span>${escapeHtml(pick.label)}</span></button>`;
 }
 
@@ -646,7 +646,7 @@ function seriesPrimaryEpisode(videos: Video[]): { video: Video; label: string } 
   if (!eps.length) return null;
   const rid = state?.meta ? cwResumeId(state.meta.id) : null;
   if (rid) {
-    const v = eps.find((e) => e.id === rid || (globalThis.lantern?.platform === "windows" &&
+    const v = eps.find((e) => e.id === rid || (["windows", "macos"].includes(globalThis.lantern?.platform ?? "") &&
       localPlaybackIdentity("series", e.id) === localPlaybackIdentity("series", rid)));
     if (v) return { video: v, label: `Resume S${v.season ?? 0}E${v.episode ?? 0}` };
   }
@@ -884,7 +884,7 @@ async function playStream(stream: Stream, { continuingNative = false, explicit =
     const runtimeMinutes = Number(/^(\d+)\s*min/i.exec(nativeMeta?.runtime ?? "")?.[1] ?? 0);
     const groups = rankedFiltered();
     const live = detail?.type === "tv" || detail?.type === "channel";
-    const remember = globalThis.lantern?.platform === "windows" && nativeMeta && !live
+    const remember = ["windows", "macos"].includes(globalThis.lantern?.platform ?? "") && nativeMeta && !live
       ? capturePlaybackSource(nativeMeta.type, nativeMeta.id, episode?.id ?? nativeMeta.id)
       : undefined;
     const saved = remember && !explicit ? rememberedSource(groups) : undefined;
@@ -924,7 +924,7 @@ async function playStream(stream: Stream, { continuingNative = false, explicit =
       onClose: () => { if (state === detail) render(); },
       subtitles: globalThis.lantern && nativeMeta
         ? (source) => fetchSubtitles(addons, nativeMeta.type, episode?.id ?? nativeMeta.id,
-          globalThis.lantern?.platform === "macos" ? undefined : source)
+          source)
         : undefined,
     });
     return;
@@ -1016,7 +1016,7 @@ async function playEpisodeById(videoId: string, canContinue?: () => boolean): Pr
 async function playBest(): Promise<boolean> {
   if (!state) return true;
   if (state.streamsLoading) {
-    if (state.openEpisode && !state.watchWhenReady && globalThis.lantern?.platform === "windows") {
+    if (state.openEpisode && !state.watchWhenReady && ["windows", "macos"].includes(globalThis.lantern?.platform ?? "")) {
       state.watchWhenReady = true;
       render();
     }
@@ -1120,7 +1120,7 @@ async function closeEpisode(): Promise<boolean> {
   state.pickerOpen = false;
   state.pickerTier = null;
   render();
-  if (prior && globalThis.lantern?.platform === "windows") {
+  if (prior && ["windows", "macos"].includes(globalThis.lantern?.platform ?? "")) {
     const list = hostEl?.querySelector(".episodes");
     if (list) Array.from(list.querySelectorAll<HTMLButtonElement>(".episode"))
       .find(row => row.dataset.videoId === prior.id)?.focus();

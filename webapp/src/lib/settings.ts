@@ -212,7 +212,7 @@ const listeners = new Set<(s: Settings) => void>();
 // Older Windows builds wrote "always" with an empty language even when subtitles
 // had never been configured. Apply the same migration on a profile switch.
 function windowsSubtitleDefaults(s: Settings): Settings {
-  if (globalThis.lantern?.platform !== "windows") return s;
+  if (!["windows", "macos"].includes(globalThis.lantern?.platform ?? "")) return s;
   if (typeof s.subtitleLang === "string" && s.subtitleLang.trim()) return s;
   return { ...s, subtitleLang: "en", subtitlesMode: s.subtitlesMode === "off" ? "off" : "forced" };
 }
@@ -224,7 +224,7 @@ export function getSettings(): Settings {
   if (cache) return cache;
   // A stored preference wins on every platform. Windows defaults to true black.
   const defaults = { ...DEFAULTS };
-  if (globalThis.lantern?.platform === "windows") defaults.background = "oled";
+  if (["windows", "macos"].includes(globalThis.lantern?.platform ?? "")) defaults.background = "oled";
   try {
     const raw = localStorage.getItem(KEY);
     cache = canonicalizeSettings(raw ? { ...defaults, ...(JSON.parse(raw) as Partial<Settings>) } : defaults);
@@ -269,7 +269,7 @@ export function applySettings(s: Settings = getSettings()): void {
   root.style.setProperty("--on-accent", accent.onAccent);
   root.style.setProperty("--glow-accent", `0 0 18px ${hexToRgba(accent.base, 0.6)}`);
 
-  if (globalThis.lantern?.platform === "windows") root.classList.toggle("windows-oled", s.background === "oled");
+  if (["windows", "macos"].includes(globalThis.lantern?.platform ?? "")) root.classList.toggle("windows-oled", s.background === "oled");
   if (s.background === "oled") {
     root.style.setProperty("--bg", OLED.bg);
     root.style.setProperty("--surface", OLED.surface1);

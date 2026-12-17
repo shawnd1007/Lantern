@@ -37,7 +37,7 @@ export function renderAddons(host: HTMLElement, addons: Addon[], onChange: () =>
       <div class="addons-head">
         <h1 class="page-title">Add-ons</h1>
         <div class="guided-actions">
-          ${globalThis.lantern?.guided ? '<a class="chip" href="#/setup">Guided setup</a>' : ""}
+          ${globalThis.lantern?.guided ? `<a class="chip" href="#/setup">${globalThis.lantern.platform === "macos" ? "Quick Setup" : "Guided setup"}</a>` : ""}
           <button class="chip" data-action="recheck-health">Re-check all</button>
         </div>
       </div>
@@ -70,7 +70,7 @@ function addonRow(addon: Addon): string {
   // Add-ons that expose a configuration page (debrid keys, catalog options) get a Configure link that
   // opens it in a new tab. Stremio signals this with manifest.behaviorHints.configurable.
   const configurable = (manifest as { behaviorHints?: { configurable?: boolean } }).behaviorHints?.configurable === true;
-  const configureBtn = configurable
+  const configureBtn = configurable && !transportUrl.startsWith("https://lantern-quick-setup.invalid/")
     ? `<a class="chip" href="${escapeHtml(configureUrl(transportUrl))}" target="_blank" rel="noopener noreferrer">Configure</a>`
     : "";
   return `

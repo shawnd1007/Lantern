@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, Menu, protocol, screen, shell } = require("electron");
+const { app, BrowserWindow, ipcMain, Menu, protocol, safeStorage, screen, shell } = require("electron");
 const path = require("node:path");
 const { existsSync, mkdirSync } = require("node:fs");
 const { SleepTimer } = require("./sleep-timer.cjs");
@@ -8,6 +8,7 @@ const { shouldOfferSetup } = require("./setup-profile.cjs");
 const { VideoSurface } = require("./video-surface.cjs");
 const { MacVideoSurface } = require("./macos-video.cjs");
 const { appUrl, requestAddon, serveRenderer } = require("./transport.cjs");
+const { QuickSetup } = require("./quick-setup.cjs");
 const { requestServiceCatalog } = require("./service-catalog.cjs");
 
 const { productName } = require("../package.json");
@@ -27,6 +28,7 @@ mkdirSync(profile, { recursive: true });
 const showInitialSetup = shouldOfferSetup(profile);
 app.setPath("userData", profile);
 app.setPath("sessionData", profile);
+const quickSetup = mac ? new QuickSetup(profile, safeStorage) : null;
 if (process.platform === "win32") app.setAppUserModelId("org.lanternplayer.windows");
 
 function addHandlers(window, player, video) {
@@ -60,7 +62,8 @@ function addHandlers(window, player, video) {
       return callback(input);
     });
   }
-  handle("lantern:addon", ({ url, timeoutMs }) => requestAddon(url, timeoutMs));
+  handle("lantern:addon", ({ url, timeoutMs }) => quickSetup ? quickSetup.request(url, timeoutMs) : requestAddon(url, timeoutMs));
+  if (quickSetup) handle("lantern:quick-setup", input => quickSetup.configure(input));
   handle("lantern:service-catalog", (input) => requestServiceCatalog(input, app.getLocale()));
   handle("lantern:offer-setup", () => showInitialSetup);
   handle("lantern:video-layout", (rect) => video.layout(rect));
@@ -202,7 +205,7 @@ void app.whenReady().then(async () => {
   const launch = mac ? (_binary, options, handle) => video.launch(options, handle) : undefined;
   const player = new MpvPlayer(path.join(resources, "mpv", "mpv.exe"), (progress) => {
     if (!window.isDestroyed()) window.webContents.send("lantern:progress", progress);
-  }, smoke, () => sleep.endVideo(), launch, mac ? undefined : path.join(profile, "subtitle-sync-v1.json"));
+  }, smoke, () => sleep.endVideo(), launch, path.join(profile, "subtitle-sync-v1.json"));
   const sleep = addHandlers(window, player, video);
   let playerClosed = false;
   app.on("before-quit", (event) => {

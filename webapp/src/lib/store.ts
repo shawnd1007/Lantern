@@ -150,7 +150,7 @@ export async function loadInstalledAddons(): Promise<Addon[]> {
   const urls = installedUrls();
   // Defaults belong to the app, not the user's synced add-on list. Respect
   // restricted profiles and an explicit account-level disable on upgrades.
-  const windows = globalThis.lantern?.platform === "windows";
+  const windows = ["windows", "macos"].includes(globalThis.lantern?.platform ?? "");
   const disabled = nativeProfile()?.settings.disabledAddons;
   const includeSubtitles = windows && urls.length && !(Array.isArray(disabled) && disabled.some(isOpenSubtitles));
   const results = await Promise.allSettled(urls.filter(u => !windows || !isOpenSubtitles(u)).map((u) => loadAddon(u)));
@@ -191,6 +191,22 @@ export async function addAddon(transportUrl: string, isCurrent: () => boolean = 
   persist([...installedUrls(), addon.transportUrl]); // store exactly the normalized URL that loaded
   addonsSyncPusher?.({ added: addon.transportUrl, descriptor: addon });
   return addon;
+}
+
+const QUICK_SETUP_ALIAS = /^https:\/\/lantern-quick-setup\.invalid\/(?:torrentio|aiostreams)\/manifest\.json$/;
+
+export async function installQuickSetupAddons(urls: string[], isCurrent: () => boolean): Promise<Addon[]> {
+  if (globalThis.lantern?.platform !== "macos" || nativeProjection || nativeBlockedScope || !isCurrent()) {
+    throw new Error("Quick Setup is not available in this profile.");
+  }
+  if (urls.some(url => !QUICK_SETUP_ALIAS.test(url))) throw new Error("Invalid managed provider.");
+  const candidates = await Promise.allSettled([...new Set(urls)].map(loadAddon));
+  if (!isCurrent()) throw new Error("Setup was interrupted.");
+  const ready = candidates.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
+  const next = [...installedUrls().filter(url => !QUICK_SETUP_ALIAS.test(url)), ...ready.map(addon => addon.transportUrl)];
+  // A failed storage write must not be mistaken for successful onboarding.
+  localStorage.setItem(STORAGE_KEY, JSON.stringify([...new Set(next)]));
+  return ready;
 }
 
 /** Remove an add-on by transport URL (Cinemeta cannot be removed - it backs Home + meta). */

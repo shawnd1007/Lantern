@@ -231,6 +231,17 @@ test("Windows autoplay keeps the original sleep deadline across episodes and sea
   assert.deepEqual(f.sleep.status(), armed);
 });
 
+test("macOS autoplay keeps the original sleep deadline across episodes and seasons", async t => {
+  const f = await windowsSeries(t, undefined, { platform: "macos" });
+  const armed = f.sleep.set({ option: 15, action: "sleep-displays" });
+  await f.endEpisode();
+  assert.equal(f.played[1]?.title, "Series · S1E3");
+  assert.deepEqual(f.sleep.status(), armed);
+  await f.endEpisode();
+  assert.equal(f.played[2]?.title, "Series · S2E1");
+  assert.deepEqual(f.sleep.status(), armed);
+});
+
 function animeGroup(id, { skipDub = false, ticket = "first" } = {}) {
   const streams = ["Sub", "Dub"].filter((edition) => !skipDub || edition !== "Dub").map((edition) => ({
     name: `1080p ${edition}`,
@@ -259,9 +270,46 @@ test("Windows resumes the selected dub with a fresh link and carries it into aut
   assert.match(f.played[2].url, /tt123:1:3\/Dub\.mkv/);
 });
 
+test("macOS resumes the selected dub with a fresh link and carries it into autoplay", async t => {
+  let ticket = "first";
+  const f = await windowsSeries(t, async id => [animeGroup(id, { ticket })], { platform: "macos", choose: true });
+  assert.match(f.played[0].url, /Dub\.mkv/);
+  await closeNative();
+  ticket = "refreshed";
+  f.positions.set("tt123:1:2", 18);
+  await f.open(); await flush();
+  assert.match(f.host.innerHTML, /Saved source/);
+  assert.match(f.host.innerHTML, /Choose source/);
+  await action("choose-source");
+  assert.match(f.host.innerHTML, /class="badge">Saved</);
+  await action("play-best");
+  assert.match(f.played[1].url, /Dub\.mkv\?token=refreshed/);
+  assert.equal(f.played[1].start, 18);
+  await f.endEpisode();
+  assert.match(f.played[2].url, /tt123:1:3\/Dub\.mkv/);
+});
+
 test("Windows offers source selection if the saved edition is gone and keeps the episode position", async t => {
   let skipDub = false;
   const f = await windowsSeries(t, async id => [animeGroup(id, { skipDub })], { platform: "windows", choose: true });
+  await closeNative();
+  skipDub = true;
+  f.positions.set("tt123:1:2", 27);
+  await f.open(); await flush();
+  await action("play-best");
+  assert.equal(f.played.length, 1);
+  assert.match(f.host.innerHTML, /Saved source unavailable/);
+  assert.match(f.host.innerHTML, /data-action="play-stream"/);
+  await action("play-stream", { base: "anime", index: "0" });
+  assert.match(f.played[1].url, /Sub\.mkv/);
+  assert.equal(f.played[1].start, 27);
+  await f.endEpisode();
+  assert.match(f.played[2].url, /tt123:1:3\/Sub\.mkv/);
+});
+
+test("macOS offers source selection if the saved edition is gone and keeps the episode position", async t => {
+  let skipDub = false;
+  const f = await windowsSeries(t, async id => [animeGroup(id, { skipDub })], { platform: "macos", choose: true });
   await closeNative();
   skipDub = true;
   f.positions.set("tt123:1:2", 27);

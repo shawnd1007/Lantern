@@ -66,3 +66,41 @@ cd android
 On Windows, use `.\gradlew.bat` instead of `./gradlew`. The output is `android/app/build/outputs/apk/release/app-release-unsigned.apk`. Sign it with Android SDK `apksigner` using the existing production key for APKs that update public installations. Use `:app:assembleDebug` for local debugging.
 
 The [phone and tablet APK](https://github.com/shawnd1007/Lantern/releases/download/android-v0.6.10/Lantern-Player-0.6.10-android.apk) is version 0.6.10. Android TV and Fire TV remain on version 0.6.9. For a shared release, publish the verified signed APK to its versioned release and to the [permanent Android download](https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk) using the [Android release procedure](https://github.com/shawnd1007/Lantern/blob/android-public/docs/android-releases.md).
+
+
+### macOS Quick Setup preview (clean profile)
+
+Use the Quick Setup preview branch and run the commands above. Launch the
+built app with a completely empty, isolated Chromium profile. This creates
+a new profile each time; it does not migrate any add-ons, history or keys
+from an existing installation.
+
+```sh
+npm run build:macos
+npm start -- --user-data-dir="$(mktemp -d)"
+```
+
+For an installed preview app, quit all running copies first, then:
+
+```sh
+open -na "/Applications/Lantern Player.app" --args --user-data-dir="$(mktemp -d)"
+```
+
+Enter your own premium Real-Debrid API key in Quick Setup and confirm the
+provider disclosure. Lantern validates the account, configures Torrentio
+and creates an AIOStreams configuration for the account's debrid library
+on the public ElfHosted instance. Cinemeta and OpenSubtitles are built-in.
+Each playback provider is verified independently; a public instance can
+reject automatic configuration or disable its library preset. If only one
+connects, you can open Lantern and retry the other later. Advanced setup
+remains accessible without requiring any custom links for Quick Setup.
+
+Keys and configured provider URLs are handled by the macOS main process;
+the encrypted local file uses Electron safeStorage and the renderer saves
+only reserved, credential-free aliases. The third-party services receive
+the key when you consent. Never share your key or generated install links.
+Use playback sources you are authorized to access. The preview is not a
+public release or a notarized distribution.
+
+The first-run and playback smoke test uses a disposable profile and
+generated local media; it does not need or send a real Debrid API key.

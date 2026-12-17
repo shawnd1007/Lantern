@@ -108,7 +108,7 @@ export class WindowsPlayback {
       };
     }
     this.fullscreenButton = host.querySelector<HTMLButtonElement>("[data-native-action=fullscreen]")!;
-    if (globalThis.lantern?.platform === "windows") {
+    if (["windows", "macos"].includes(globalThis.lantern?.platform ?? "")) {
       const panel = host.querySelector<HTMLElement>(".lantern-player-settings")!;
       const buttons = host.querySelector<HTMLElement>(".lantern-player-buttons")!;
       panel.hidden = true;
@@ -444,7 +444,7 @@ function markup(title: string, skip: number, hasNextEpisode: boolean): string {
         </label>
         <span class="lantern-source-counter lantern-sleep-remaining" data-native-sleep-remaining></span>
         <label class="lantern-player-volume">${icon("volume-2")}<input type="range" min="0" max="100" value="100" data-native-volume aria-label="Volume" disabled></label>
-        ${globalThis.lantern?.platform === "windows" ? `<label>Picture
+        ${["windows", "macos"].includes(globalThis.lantern?.platform ?? "") ? `<label>Picture
           <select data-native-aspect aria-label="Aspect ratio">
             <option value="fit">Fit</option><option value="zoom">Zoom</option><option value="stretch">Stretch</option>
             <option value="16:9">16:9</option><option value="4:3">4:3</option>
@@ -452,7 +452,7 @@ function markup(title: string, skip: number, hasNextEpisode: boolean): string {
         <label>Audio <select data-native-audio aria-label="Audio track" disabled><option>—</option></select></label>
         <label>Subtitles <select data-native-subtitles aria-label="Subtitles" disabled><option>Off</option></select></label>
         <div class="lantern-subtitle-sync" role="group" aria-label="Subtitle sync">
-          ${globalThis.lantern?.platform === "windows" ? '<button data-native-sync aria-pressed="false" hidden>Auto sync</button>' : ""}
+          ${["windows", "macos"].includes(globalThis.lantern?.platform ?? "") ? '<button data-native-sync aria-pressed="false" hidden>Auto sync</button>' : ""}
           <span>Sync</span>
           <button data-native-subtitle-delay="earlier" aria-label="Show subtitles earlier" title="Show subtitles 0.25 seconds earlier. Shift-click for 5 seconds." disabled>−</button>
           <button data-native-subtitle-delay="reset" aria-label="Reset subtitle sync" title="Reset subtitle sync" disabled>0.00s</button>

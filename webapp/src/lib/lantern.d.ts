@@ -11,6 +11,7 @@ declare global {
     guided?: boolean;
     platform?: "macos" | "windows";
     shouldOfferSetup?(): Promise<boolean>;
+    configureQuickSetup?(input: { key: string; consent: boolean }): Promise<{ error?: string; results?: { id: "torrentio" | "aiostreams"; state: "ready" | "unavailable"; url?: string; message?: string }[] }>;
     requestAddon(url: string, timeoutMs?: number): Promise<unknown>;
     requestServiceCatalog?(input: ServiceCatalogRequest): Promise<ServiceCatalogPage>;
     play(input: { url: string; start: number | null; title?: string; headers?: Record<string, string>;

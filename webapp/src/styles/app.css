@@ -2849,3 +2849,14 @@ html:has(.lantern-playback:not(.hidden)) { overflow: hidden; }
 @media (max-width: 760px) {
   .tab[data-nav="services"] span { max-width: 100%; white-space: normal; text-align: center; line-height: 1.1; }
 }
+
+
+/* macOS key-only onboarding */
+.quick-setup { max-width: 650px; }
+.quick-setup #quick-key { width: 100%; }
+.quick-setup .quick-consent { display: flex; gap: .65rem; align-items: flex-start; margin: .9rem 0 1rem; line-height: 1.45; color: var(--muted); }
+.quick-setup .quick-consent input { flex: none; margin-top: .2rem; }
+.quick-results { list-style: none; padding: 0; margin: 1rem 0 0; }
+.quick-results li { padding: .65rem 0; border-top: 1px solid var(--hairline); }
+.quick-ready { color: #78c99b; }
+.quick-unavailable { color: var(--muted); }

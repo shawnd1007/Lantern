@@ -126,13 +126,13 @@ let browseReturn: HTMLAnchorElement | null = null;
 let libraryReturn: { key: string; scroll: number } | undefined;
 
 function closeDetailPage(): void {
-  if (history.length > 1 && (globalThis.lantern?.platform === "windows" || ["genres", "catalog", "search", "library"].includes(lastSurface))) history.back();
+  if (history.length > 1 && (["windows", "macos"].includes(globalThis.lantern?.platform ?? "") || ["genres", "catalog", "search", "library"].includes(lastSurface))) history.back();
   else navigate({ name: "home" });
 }
 let focusSearchOnRender = false;
 
 async function renderRoute(route: Route): Promise<void> {
-  const windows = globalThis.lantern?.platform === "windows";
+  const windows = ["windows", "macos"].includes(globalThis.lantern?.platform ?? "");
   const keepBoard = windows && (lastSurface === "home" || lastSurface === "discover");
   const returningToLibrary = previousRoute === "detail" && route.name === "library";
   if (route.name !== "detail" && route.name !== "library") libraryReturn = undefined;
@@ -214,6 +214,8 @@ async function renderRoute(route: Route): Promise<void> {
       if (!globalThis.lantern?.guided) { navigate({ name: "addons" }); return; }
       renderGuidedSetup(mainHost(), addons, (addon) => {
         addons = orderedAddons([...addons.filter((entry) => entry.transportUrl !== addon.transportUrl), addon]);
+      }, (ready) => {
+        addons = orderedAddons([...addons.filter(entry => !entry.transportUrl.startsWith("https://lantern-quick-setup.invalid/")), ...ready]);
       });
       return;
     }
@@ -405,7 +407,7 @@ function wireGlobalClicks(): void {
     }
     if (el("detail-host")?.classList.contains("active")) {
       const episodes = document.querySelector<HTMLButtonElement>('#detail-host [data-action="close-episode"]');
-      if (episodes && globalThis.lantern?.platform === "windows") episodes.click();
+      if (episodes && ["windows", "macos"].includes(globalThis.lantern?.platform ?? "")) episodes.click();
       else closeDetailPage();
     }
   });
@@ -446,7 +448,7 @@ async function start(): Promise<void> {
   const app = el("app");
   if (!app) return;
   normalizeApproveEntry(); // rescue the legacy /approve?c=..&k=.. path form into the hash route (#153)
-  if (globalThis.lantern?.platform === "windows") document.documentElement.classList.add("lantern-windows");
+  if (["windows", "macos"].includes(globalThis.lantern?.platform ?? "")) document.documentElement.classList.add("lantern-windows");
   applySettings(); // theme + text size live before first paint (overrides the default :root tokens)
   dismissSplash();
   app.innerHTML = APP_SHELL;

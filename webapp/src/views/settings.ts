@@ -351,7 +351,7 @@ function appearanceSection(accentID: string, background: string, textScale: numb
 }
 
 function audioSubtitlesSection(audioLang: string, subtitleLang: string, mode: SubtitlesMode): string {
-  const windows = globalThis.lantern?.platform === "windows";
+  const windows = ["windows", "macos"].includes(globalThis.lantern?.platform ?? "");
   // Order and ids follow TrackPreferences.ForcedPolicy (off / forced / always). "Always" is what the webapp
   // used to call "on".
   const subMode = segmented([

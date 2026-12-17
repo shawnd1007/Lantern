@@ -215,7 +215,7 @@ export function continueWatchingRail(): string {
             "cw",
             "Remove from Continue Watching",
             item.duration > 0 ? item.position / item.duration : undefined,
-            globalThis.lantern?.platform === "windows" && item.resumeId !== item.id ? item.resumeId : undefined,
+            ["windows", "macos"].includes(globalThis.lantern?.platform ?? "") && item.resumeId !== item.id ? item.resumeId : undefined,
           ),
         )
         .join("")}</div>

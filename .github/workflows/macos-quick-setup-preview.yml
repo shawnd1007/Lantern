@@ -1,0 +1,50 @@
+name: macOS Quick Setup preview
+
+on:
+  push:
+    branches: [codex/macos-quick-setup]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-preview:
+    runs-on: macos-15
+    timeout-minutes: 35
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+      LANTERN_MAC_SIGN_IDENTITY: '-'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.22.2'
+      - name: Verify Apple Silicon runner
+        run: test "$(uname -m)" = arm64
+      - name: Install build dependencies
+        run: |
+          brew install mpv ffmpeg
+          npm ci
+          npx --yes npm@12.2.0 --prefix webapp ci
+      - name: Unit and renderer tests
+        run: |
+          npm test
+          npm run test:renderer
+      - name: Build test package
+        run: npm run package:macos
+      - name: Upload non-release preview
+        uses: actions/upload-artifact@v4
+        with:
+          name: Lantern-macOS-quick-setup-preview
+          path: |
+            release/macos/*.dmg
+            release/macos/*.zip
+          if-no-files-found: error
+          retention-days: 7
+      - name: Clean profile and native playback smoke test
+        run: |
+          export LANTERN_TEST_PROFILE="$(mktemp -d)"
+          npm start -- --smoke-test

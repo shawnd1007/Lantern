@@ -22,7 +22,7 @@ function networkUrl(value, { addon = false } = {}) {
   return url;
 }
 
-async function requestAddon(value, timeoutMs) {
+async function requestAddon(value, timeoutMs, { sameOrigin = false } = {}) {
   let url = networkUrl(value, { addon: true });
   const delay = Number.isFinite(timeoutMs) ? Math.max(500, Math.min(timeoutMs, 15000)) : 12000;
   const signal = AbortSignal.timeout(delay);
@@ -38,6 +38,7 @@ async function requestAddon(value, timeoutMs) {
         await response.body?.cancel();
         const next = networkUrl(new URL(location, url).href, { addon: true });
         if (url.protocol === "https:" && next.protocol !== "https:") break;
+        if (sameOrigin && next.origin !== url.origin) break;
         url = next;
         continue;
       }
