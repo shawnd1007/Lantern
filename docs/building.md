@@ -4,7 +4,8 @@
 | --- | --- | --- |
 | Windows x64 | [Default branch](https://github.com/shawnd1007/Lantern/tree/main) | [Windows 0.6.4](https://github.com/shawnd1007/Lantern/tree/v0.6.4) |
 | macOS on Apple Silicon | [Default branch](https://github.com/shawnd1007/Lantern/tree/main) | [Source used for the tested Mac package](https://github.com/shawnd1007/Lantern/tree/0abbb0b21b4b0b9e775f33491e3d045a2d2dcaa0) |
-| Android, Android TV, and Fire TV | [Android branch](https://github.com/shawnd1007/Lantern/tree/android-public) | [Android 0.6.9](https://github.com/shawnd1007/Lantern/tree/android-v0.6.9) |
+| Android phone and tablet | [Android branch](https://github.com/shawnd1007/Lantern/tree/android-public) | [Android 0.6.10](https://github.com/shawnd1007/Lantern/tree/android-v0.6.10) |
+| Android TV and Fire TV | [Android branch](https://github.com/shawnd1007/Lantern/tree/android-public) | [Android 0.6.9](https://github.com/shawnd1007/Lantern/tree/android-v0.6.9) |
 
 Use Node.js 24 with npm and run the commands from the root of the platform checkout. The shared renderer pins its own npm version.
 
@@ -64,4 +65,4 @@ cd android
 
 On Windows, use `.\gradlew.bat` instead of `./gradlew`. The output is `android/app/build/outputs/apk/release/app-release-unsigned.apk`. Sign it with Android SDK `apksigner` using the existing production key for APKs that update public installations. Use `:app:assembleDebug` for local debugging.
 
-Android phones, tablets, Android TV, and compatible Fire TV devices share the same APK. Publish each verified signed APK to its versioned release and to the [permanent Android download](https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk) using the [Android release procedure](https://github.com/shawnd1007/Lantern/blob/android-public/docs/android-releases.md).
+The [phone and tablet APK](https://github.com/shawnd1007/Lantern/releases/download/android-v0.6.10/Lantern-Player-0.6.10-android.apk) is version 0.6.10. Android TV and Fire TV remain on version 0.6.9. For a shared release, publish the verified signed APK to its versioned release and to the [permanent Android download](https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk) using the [Android release procedure](https://github.com/shawnd1007/Lantern/blob/android-public/docs/android-releases.md).

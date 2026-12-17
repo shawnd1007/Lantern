@@ -10,7 +10,7 @@ Build Lantern on an Apple Silicon Mac using the [macOS build guide](building.md#
 
 ## Android phone and tablet
 
-Download the [signed APK](../README.md#downloads), open it from Downloads, and allow the installation when Android prompts you. Install the update over your existing Lantern app to keep your add-ons, settings, and library.
+Download the [signed phone and tablet APK](https://github.com/shawnd1007/Lantern/releases/download/android-v0.6.10/Lantern-Player-0.6.10-android.apk), open it from Downloads, and allow the installation when Android prompts you. Install the update over your existing Lantern app to keep your add-ons, settings, and library.
 
 ## Android TV and NVIDIA Shield
 
