@@ -4,6 +4,10 @@
 
 Run the Windows x64 setup executable from the [downloads table](../README.md#downloads). The installer is unsigned. If Lantern is already installed, choose **Settings → Updates → Check for updates**. In-app updates keep your add-ons, settings, and library.
 
+Press **Ctrl+F** to search. On a series page, select **Play** or **Resume** to start the indicated episode, or open an episode to choose a source. If sources are still loading, click **Watch** once. **Episodes** returns to your row.
+
+During playback, press **N** for the next episode or **F** for fullscreen. Open **Options** to change audio, picture fit, or subtitles. Use **Settings → Audio & Subtitles** to save a language and choose **Forced only**, **Always**, or **Off** for future videos. By default, Lantern looks for English translations of foreign dialogue.
+
 ## macOS
 
 Build Lantern on an Apple Silicon Mac using the [macOS build guide](building.md#macos-on-apple-silicon). Press **Command-F** to jump to Search. Public installer signing and notarization are pending.

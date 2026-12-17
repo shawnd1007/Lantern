@@ -2,7 +2,7 @@
 
 | Platform | Development source | Published source |
 | --- | --- | --- |
-| Windows x64 | [Default branch](https://github.com/shawnd1007/Lantern/tree/main) | [Windows 0.6.4](https://github.com/shawnd1007/Lantern/tree/v0.6.4) |
+| Windows x64 | [Default branch](https://github.com/shawnd1007/Lantern/tree/main) | [Windows 0.6.6](https://github.com/shawnd1007/Lantern/tree/v0.6.6) |
 | macOS on Apple Silicon | [Default branch](https://github.com/shawnd1007/Lantern/tree/main) | [Source used for the tested Mac package](https://github.com/shawnd1007/Lantern/tree/0abbb0b21b4b0b9e775f33491e3d045a2d2dcaa0) |
 | Android phone and tablet | [Android branch](https://github.com/shawnd1007/Lantern/tree/android-public) | [Android 0.6.10](https://github.com/shawnd1007/Lantern/tree/android-v0.6.10) |
 | Android TV and Fire TV | [Android branch](https://github.com/shawnd1007/Lantern/tree/android-public) | [Android 0.6.9](https://github.com/shawnd1007/Lantern/tree/android-v0.6.9) |
