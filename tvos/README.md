@@ -1,5 +1,9 @@
 # Lantern for Apple TV
 
+For the current native app, open the [0.6.9 build 23 project](Native/README.md). It includes the streaming service directory, episode browser and optional Real-Debrid Quick Setup.
+
+## Legacy build 20
+
 Lantern 0.6.4 build 20 brings the [Android TV browsing interface](https://github.com/shawnd1007/Lantern/tree/ae4d5a03bbbee0ddd5bf1229efbb1b3754e015e8) to Apple TV. The tvOS host provides Siri Remote input, the system text editor, add-on networking and full-screen libmpv playback. This build uses the tvOS WebKit runtime for personal sideloading. Apple does not publish a [tvOS web view API](https://developer.apple.com/design/human-interface-guidelines/web-views).
 
 ## Add-ons

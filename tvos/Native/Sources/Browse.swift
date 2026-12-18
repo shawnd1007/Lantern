@@ -1,0 +1,633 @@
+import UIKit
+
+struct Sheet {
+  let title: String
+  let options: [String]
+  let selected: Int?
+  var index: Int
+  var columns = 1
+  let choose: (Int) -> Void
+}
+
+final class Browser: UIViewController {
+  let tabs = [
+    "Home", "Discover", "Genres", "Streaming Services", "Library", "Search", "Add-ons", "Settings",
+  ]
+  let collections = ["Continue Watching", "Watchlist", "Playback History"]
+  let filters = ["All", "Movies", "Series"]
+  let remote = RemoteSurface(frame: .zero)
+  let canvas = UIView(frame: CGRect(x: 0, y: 0, width: 1920, height: 1080))
+  let movie = UIView()
+  let library = Library()
+  let cache = NSCache<NSString, UIImage>()
+  var images = [String: UIImage]()
+  var page = 0, cursor = Cursor(), offset = 0
+  var managing = false
+  var sheet: Sheet?
+  var catalog = [Title](), results = [Title]()
+  var addons = [Addon]()
+  var browse = Browsing()
+  var featuredService: Service?
+  var homeServices = [(String, [Title])]()
+  var homeServiceTask: Task<Void, Never>?
+  var catalogRails = [(String, [Title])]()
+  var query = "", media = 0
+  var message = "", installing = false
+  var posterLoads = [String: Task<UIImage?, Never>]()
+  var generation = 0, searchID = 0
+  var setupTask: Task<Void, Never>?
+  var manifests: Task<[Addon], Never>?
+  var metadata = Object()
+  var detailID = 0, seasonIndex = 0, episodeIndex = 0
+  var detail: Title?
+  var detailFocus = 0, episode: Object?, episodes = [Object]()
+  var sources = [Object](), sourceID = 0, loading = false, queued = false
+  var detailsNote = ""
+  let playback = Playback()
+  lazy var player = Player(parent: movie) { [weak self] in self?.closePlayer() }
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    view.backgroundColor = .black
+    view.addSubview(movie)
+    view.addSubview(remote)
+    remote.addSubview(canvas)
+    remote.onKey = { [weak self] key, held in self?.input(key, held) }
+    cache.countLimit = 100
+    reload()
+    offerSetup()
+  }
+  override func viewDidLayoutSubviews() {
+    super.viewDidLayoutSubviews()
+    movie.frame = view.bounds
+    remote.frame = view.bounds
+    canvas.transform = CGAffineTransform(
+      scaleX: view.bounds.width / 1920, y: view.bounds.height / 1080)
+    canvas.center = CGPoint(x: view.bounds.midX, y: view.bounds.midY)
+  }
+  override var preferredFocusEnvironments: [UIFocusEnvironment] { [remote] }
+  var items: [Title] {
+    let v = library.viewer
+    switch page {
+    case 0: return v.lists[0] + v.lists[1] + catalog
+    case 1:
+      if browse.selection.catalog != nil { return browse.titles }
+      return catalog.filter { media == 0 || $0.series == (media == 2) }
+    case 2, 3: return browse.titles
+    case 4:
+      let filter = v.filters[v.collection]
+      let rows = v.lists[v.collection].filter { filter == 0 || $0.series == (filter == 2) }
+      return v.alphabetical
+        ? rows.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending } : rows
+    case 5: return results.filter { media == 0 || $0.series == (media == 2) }
+    default: return []
+    }
+  }
+  var first: Int { page == 4 ? 3 : 2 }
+  var index: Int { (cursor.row - first) * columns + cursor.col }
+  var currentTitle: Title? {
+    if page == 0 {
+      guard cursor.row >= 1 else { return nil }
+      if cursor.row == 1 { return feature }
+      let rail = rails[cursor.row - 2].1
+      return rail.indices.contains(cursor.col) ? rail[cursor.col] : nil
+    }
+    if genreBoard {
+      guard cursor.row >= 3 && cursor.row % 2 == 1 else { return nil }
+      let titles = browse.genreRows[genreKey(categories[genreIndex])] ?? []
+      return titles.indices.contains(cursor.col) ? titles[cursor.col] : nil
+    }
+    return items.indices.contains(index) ? items[index] : nil
+  }
+  var feature: Title? {
+    #if DEBUG && targetEnvironment(simulator)
+      if offlineSample && library.profile == 0 {
+        return Title([
+          "id": "feature", "name": "Proxies", "type": "movie", "releaseInfo": "2026",
+          "genres": ["Thriller"],
+        ])
+      }
+    #endif
+    return catalog.first ?? library.viewer.lists[0].first ?? library.viewer.lists[1].first
+  }
+  var rails: [(String, [Title])] {
+    let lists = library.viewer.lists
+    var rows = [(collections[0], lists[0]), (collections[1], lists[1])]
+    rows += homeServices
+    if catalogRails.isEmpty {
+      rows.append(("Discover", catalog))
+    } else {
+      let seeds = lists[0] + lists[1] + lists[2]
+      let known = Set(seeds.map(\.id))
+      let tags = Set(seeds.prefix(12).flatMap(\.genres))
+      let picks = catalog.filter { !known.contains($0.id) && !tags.isDisjoint(with: $0.genres) }
+      if !picks.isEmpty { rows.append(("Top Picks", Array(picks.prefix(24)))) }
+      rows += catalogRails
+    }
+    rows.append((collections[2], lists[2]))
+    return rows.filter { !$0.1.isEmpty }
+  }
+  struct Setting {
+    let name: String, choices: [String], selected: Int
+    let apply: (inout Viewer, Int) -> Void
+    init(
+      _ name: String, _ choices: [String], _ selected: Int,
+      _ apply: @escaping (inout Viewer, Int) -> Void
+    ) {
+      self.name = name
+      self.choices = choices
+      self.selected = selected
+      self.apply = apply
+    }
+  }
+  var preferences: [Setting] {
+    let v = library.viewer
+    let o = v.options
+    let languages = Languages.all.map { $0[1] }
+    let levels = StreamOptions.heights
+    let sizes = StreamOptions.sizes
+    let steps = StreamOptions.skips
+    let presets = [(0, 0, 0), (1080, 1080, 15), (720, 720, 5)]
+    let preset = presets.firstIndex { $0 == (o.preferred, o.maximum, o.size) }
+    return [
+      Setting("Profile", ["Main", "Guest"], library.profile) { _, _ in },
+      Setting("Background", ["OLED Black", "Warm"], v.warm ? 1 : 0) { $0.warm = $1 == 1 },
+      Setting("App text size", ["Standard", "Larger"], v.large ? 1 : 0) { $0.large = $1 == 1 },
+      Setting("Default player", ["Built-in", "VLC", "Infuse"], v.external) { $0.external = $1 },
+      Setting("Subtitle language", languages, v.language) { $0.language = $1 },
+      Setting("Subtitles", ["Off", "Forced only", "Always"], v.mode) { $0.mode = $1 },
+      Setting("Preferred quality", StreamOptions.labels, levels.firstIndex(of: o.preferred) ?? 0) {
+        $0.options.preferred = levels[$1]
+      },
+      Setting("Quality preset", ["Best", "Balanced", "Fast"], preset ?? -1) { viewer, i in
+        let p = presets[i]
+        viewer.options.preferred = p.0
+        viewer.options.maximum = p.1
+        viewer.options.size = p.2
+        viewer.options.addonOrder = false
+      },
+      Setting(
+        "Max quality", ["Unlimited", "4K", "1080p", "720p", "480p"],
+        levels.firstIndex(of: o.maximum) ?? 0
+      ) {
+        $0.options.maximum = levels[$1]
+      },
+      Setting(
+        "Max file size", ["Unlimited", "5 GB", "15 GB", "40 GB"], sizes.firstIndex(of: o.size) ?? 0
+      ) {
+        $0.options.size = sizes[$1]
+      },
+      Setting("Source order", ["Highest resolution", "Add-on order"], o.addonOrder ? 1 : 0) {
+        $0.options.addonOrder = $1 == 1
+      },
+      Setting("HDR sources only", ["Off", "On"], o.hdr ? 1 : 0) { $0.options.hdr = $1 == 1 },
+      Setting("Hide AV1 sources", ["Off", "On"], o.hideAV1 ? 1 : 0) {
+        $0.options.hideAV1 = $1 == 1
+      },
+      Setting("Audio language", languages, o.audio) { $0.options.audio = $1 },
+      Setting("Subtitle size", ["Small", "Medium", "Large"], o.subtitleSize) {
+        $0.options.subtitleSize = $1
+      },
+      Setting("Skip step", steps.map { "\($0) seconds" }, steps.firstIndex(of: o.skip) ?? 0) {
+        $0.options.skip = steps[$1]
+      },
+    ]
+  }
+  var settings: [(String, String)] {
+    let o = library.viewer.options
+    return preferences.map { ($0.name, $0.selected < 0 ? "Custom" : $0.choices[$0.selected]) }
+      + [
+        ("Hide words", o.hidden.isEmpty ? "None" : o.hidden),
+        ("Require words", o.required.isEmpty ? "None" : o.required),
+      ]
+  }
+  var addonRows: [(String, String)] {
+    [
+      ("Quick Setup", "Real-Debrid"), ("Install from link", installing ? "Checking…" : "Enter URL"),
+      ("Recheck add-ons", "Refresh"),
+      ("OpenSubtitles v3", library.viewer.subtitles ? "Default  ·  On" : "Off"),
+    ]
+      + library.viewer.links.map { link in
+        (
+          addons.first { $0.url == link }?.name ?? URL(string: link)?.host ?? "Add-on",
+          addons.contains { $0.url == link } ? "Connected" : "Unavailable"
+        )
+      }
+  }
+  var rows: [Int] {
+    if page == 0 { return [8, feature == nil ? 1 : 5] + rails.map { $0.1.count } }
+    if page == 6 || page == 7 {
+      return [8] + Array(repeating: 1, count: page == 6 ? addonRows.count : settings.count)
+    }
+    if genreBoard {
+      return [8, controls.count]
+        + categories.flatMap { category -> [Int] in
+          [8, max(1, browse.genreRows[genreKey(category)]?.count ?? 0)]
+        }
+    }
+    let count = directory ? services.count : items.count
+    return (page == 4 ? [8, 3, 5] : [8, controls.count])
+      + stride(from: 0, to: count, by: columns).map { min(columns, count - $0) }
+  }
+  func reload() {
+    generation += 1
+    searchID += 1
+    let token = generation
+    addons = []
+    catalog = []
+    results = []
+    query = ""
+    browse = Browsing()
+    homeServiceTask?.cancel()
+    homeServiceTask = nil
+    homeServices = []
+    featuredService = nil
+    catalogRails = []
+    media = 0
+    message = library.viewer.links.isEmpty ? "Connect a catalog in Add-ons" : "Loading catalogs…"
+    #if DEBUG && targetEnvironment(simulator)
+      if offlineSample && library.profile == 0 {
+        catalog = Sample.titles
+        message = ""
+        Task {
+          images = await Sample.artwork()
+          render()
+        }
+      }
+    #endif
+    render()
+    let links = library.viewer.links
+    let account =
+      links.contains(where: QuickSetup.aliases.contains)
+      ? try? QuickSetup.read(library.profile) : nil
+    // A saved title can be opened before the first catalog finishes.
+    let pending = Task {
+      var found = [Addon]()
+      for link in links {
+        let managed = QuickSetup.aliases.contains(link)
+        let manifest =
+          managed
+          ? await account?.fetch(link, path: "manifest.json") ?? [:] : await Addon.fetch(link)
+        guard token == generation else { return [Addon]() }
+        guard !manifest.string("id").isEmpty, manifest.string("id") != Addon.subtitleID else {
+          continue
+        }
+        found.append(Addon(url: link, manifest: manifest, managed: managed ? account : nil))
+      }
+      return found
+    }
+    manifests = pending
+    Task {
+      let found = await pending.value
+      guard token == generation else { return }
+      addons = found
+      render()
+      var seen = Set(catalog.map(\.id))
+      // Load independent rails progressively. Discover can select every eligible catalog.
+      for ref in refs.filter({ $0.required.isEmpty }).prefix(12) {
+        let response = await ref.fetch()
+        guard token == generation else { return }
+        guard let titles = response?.items, !titles.isEmpty else { continue }
+        let row = Array(titles.prefix(100))
+        catalogRails.append((ref.label, row))
+        catalog += row.filter { seen.insert($0.id).inserted }
+        render()
+      }
+      if !links.isEmpty { message = catalog.isEmpty ? "No catalog titles available" : "" }
+      render()
+    }
+  }
+  func openTab(_ i: Int) {
+    page = i
+    cursor = Cursor(0, i)
+    offset = 0
+    media = 0
+    managing = false
+    searchID += 1
+    browse = Browsing()
+    if i == 5 && !query.isEmpty { search(query) }
+    message =
+      catalog.isEmpty
+      ? (library.viewer.links.isEmpty ? "Connect a catalog in Add-ons" : "Loading catalogs…") : ""
+  }
+  func input(_ key: UIPress.PressType, _ hold: Bool) {
+    guard presentedViewController == nil else { return }
+    defer { render() }
+    let dx = key == .leftArrow ? -1 : key == .rightArrow ? 1 : 0
+    let dy = key == .upArrow ? -1 : key == .downArrow ? 1 : 0
+    if var menu = sheet {
+      if key == .menu {
+        if setupTask != nil { cancelSetup() }
+        sheet = nil
+        return
+      }
+      if key == .playPause && playback.active {
+        command("pause", [playback.status["paused"] as? Bool != true])
+        poll()
+        return
+      }
+      if key == .select {
+        sheet = nil
+        menu.choose(menu.index)
+        return
+      }
+      let i = menu.index + dx + dy * menu.columns
+      if menu.options.indices.contains(i)
+        && (dx == 0 || i / menu.columns == menu.index / menu.columns)
+      {
+        menu.index = i
+        sheet = menu
+      } else if dy > 0 && (menu.index / menu.columns + 1) * menu.columns < menu.options.count {
+        menu.index = menu.options.count - 1
+        sheet = menu
+      }
+      return
+    }
+    if playback.active {
+      playerInput(key, dx, dy)
+      return
+    }
+    if let detail {
+      if hold && key == .select && !queued {
+        similarTitles(detail, genres: metadata["genres"] as? [String] ?? detail.genres)
+        return
+      }
+      detailInput(key, dx, dy)
+      return
+    }
+    if key == .menu {
+      if managing {
+        managing = false
+      } else if browse.editing {
+        finishServiceEdits()
+      } else if browse.expanded {
+        backToDirectory()
+      } else if cursor.row != 0 {
+        cursor = Cursor(0, page)
+        offset = 0
+      } else {
+        openTab(0)
+      }
+      return
+    }
+    if key == .select {
+      select(hold)
+      return
+    }
+    let counts = rows
+    if dx != 0 {
+      let next = cursor.col + dx
+      if next >= 0 && next < counts[cursor.row] { cursor.col = next }
+      if layout == "Rows" && cursor.row >= 2 && dx > 0 && next >= counts[cursor.row] - 4
+        && browse.next != nil
+      {
+        loadSelection(more: true)
+      }
+    } else if dy != 0 {
+      let next = cursor.row + dy
+      guard counts.indices.contains(next) else {
+        if dy > 0 && browse.next != nil { loadSelection(more: true) }
+        if dy > 0 && page == 5 && !browse.searchPages.isEmpty { searchMore() }
+        if page == 4 && dy > 0 {
+          cursor = Cursor(1, 0)
+          offset = 0
+        }
+        return
+      }
+      let p = library.viewer
+      var col = min(cursor.col, counts[next] - 1)
+      if next == 0 {
+        col = page
+      } else if page == 4 && next == 1 {
+        col = p.collection
+      } else if page == 4 && next == 2 {
+        col = p.filters[p.collection]
+      } else if next == 1 {
+        col = [1, 3].contains(page) ? media : 0
+      } else if cursor.row < first || page == 0 || genreBoard {
+        col = 0
+      }
+      cursor = Cursor(next, col)
+      offset = max(0, min(next - first, max(offset, next - first - visibleRows + 1)))
+      if dy > 0 && next >= counts.count - 2 && layout != "Rows" {
+        if browse.next != nil { loadSelection(more: true) }
+        if page == 5 && !browse.searchPages.isEmpty { searchMore() }
+      }
+    }
+  }
+  func select(_ held: Bool) {
+    let row = cursor.row
+    let col = cursor.col
+    if row == 0 {
+      openTab(col)
+      return
+    }
+    if page == 7 {
+      editSetting(row - 1)
+      return
+    }
+    if page == 6 {
+      editAddon(row - 1)
+      return
+    }
+    if page == 0 && feature == nil && row == 1 && col == 0 {
+      openTab(6)
+      return
+    }
+    if page == 4 && row < 3 {
+      if row == 1 {
+        library.viewer.collection = col
+        managing = false
+      } else if col < 3 {
+        library.viewer.filters[library.viewer.collection] = col
+      } else if col == 3 {
+        library.viewer.alphabetical.toggle()
+      } else {
+        managing.toggle()
+      }
+      offset = 0
+      library.save()
+      return
+    }
+    if page == 0 && row == 1 && col == 4 {
+      let choices = Service.all.filter(\.builtin)
+      menu(
+        "Streaming Services", choices.map(\.name),
+        choices.firstIndex { $0.id == featuredService?.id }, columns: 3
+      ) {
+        self.chooseHomeService(choices[$0])
+      }
+      return
+    }
+    if page == 0 && row == 1 && col > 0 {
+      openTab(3)
+      browse.homeShortcut = col
+      if col == 3 {
+        showSaved()
+      } else {
+        setKind(col - 1)
+        browse.expanded = true
+        cursor = Cursor(1, media)
+        loadSelection()
+      }
+      return
+    }
+    if directory && row >= 2 {
+      pickService(index, held: held)
+      return
+    }
+    if genreBoard && row >= 2 && currentTitle == nil {
+      genreAction()
+      return
+    }
+    if row == 1 && page != 0 {
+      browseControl(col)
+      return
+    }
+    guard let title = currentTitle else { return }
+    if held || managing { titleMenu(title) } else { open(title) }
+  }
+  func titleMenu(_ item: Title) {
+    let saved = library.viewer.lists[1].contains { $0.id == item.id }
+    var options = ["Open", saved ? "Remove from Library" : "Add to Library"]
+    var list = page == 4 ? library.viewer.collection : 1
+    if page == 0 && cursor.row >= 2 {
+      list = collections.firstIndex(of: rails[cursor.row - 2].0) ?? 1
+    }
+    if list != 1 { options.append("Remove from " + collections[list]) }
+    if !item.genres.isEmpty { options.append("More Like This") }
+    options.append("Cancel")
+    menu(item.name, options, nil) { i in
+      if i == 0 {
+        self.open(item)
+        return
+      }
+      guard i < options.count - 1 else { return }
+      if options[i] == "More Like This" {
+        self.similarTitles(item, genres: item.genres)
+        return
+      }
+      if i == 1 {
+        self.toggle(item)
+      } else {
+        self.library.viewer.lists[list].removeAll {
+          $0.id == item.id && $0.resumeId == item.resumeId
+        }
+      }
+      self.library.save()
+    }
+  }
+  func toggle(_ item: Title) {
+    if library.viewer.lists[1].contains(where: { $0.id == item.id }) {
+      library.viewer.lists[1].removeAll { $0.id == item.id }
+    } else {
+      library.viewer.lists[1].insert(item, at: 0)
+    }
+    library.save()
+  }
+  func menu(
+    _ name: String, _ choices: [String], _ selected: Int?, columns: Int = 1,
+    _ action: @escaping (Int) -> Void
+  ) {
+    guard !choices.isEmpty else { return }
+    sheet = Sheet(
+      title: name, options: choices, selected: selected, index: selected ?? 0, columns: columns,
+      choose: action)
+  }
+  func editor(_ title: String, _ initial: String, _ submit: @escaping (String) -> Void) {
+    let alert = UIAlertController(title: title, message: nil, preferredStyle: .alert)
+    alert.addTextField {
+      $0.text = initial
+      $0.autocorrectionType = .no
+      $0.autocapitalizationType = .none
+    }
+    alert.addAction(UIAlertAction(title: "Cancel", style: .cancel))
+    alert.addAction(
+      UIAlertAction(title: "Done", style: .default) { [weak alert] _ in
+        submit(
+          alert?.textFields?.first?.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "")
+        self.render()
+      })
+    present(alert, animated: true)
+  }
+  func editSetting(_ i: Int) {
+    let all = preferences
+    guard all.indices.contains(i) else {
+      let hide = i == all.count
+      let o = library.viewer.options
+      editor(settings[i].0 + " (comma separated)", hide ? o.hidden : o.required) { value in
+        if hide {
+          self.library.viewer.options.hidden = String(value.prefix(256))
+        } else {
+          self.library.viewer.options.required = String(value.prefix(256))
+        }
+        self.library.save()
+      }
+      return
+    }
+    let setting = all[i]
+    menu(
+      setting.name, setting.choices, setting.selected < 0 ? nil : setting.selected,
+      columns: setting.choices.count > 8 ? 4 : 1
+    ) { n in
+      if i == 0 {
+        self.library.load(n)
+        self.reload()
+      } else {
+        setting.apply(&self.library.viewer, n)
+      }
+      self.library.save()
+    }
+  }
+  func editAddon(_ index: Int) {
+    if index == 0 {
+      setupPrompt()
+      return
+    }
+    let i = index - 1
+    if i == 0 && !installing {
+      editor("Install add-on", "") { link in
+        guard Addon.valid(link) else {
+          self.message = "Use an HTTPS link ending in /manifest.json"
+          return
+        }
+        self.installing = true
+        let token = self.generation
+        Task {
+          let data = await Addon.fetch(link)
+          self.installing = false
+          guard token == self.generation else { return }
+          if data.string("id").isEmpty {
+            self.message = "Could not load this manifest"
+            self.render()
+            return
+          }
+          if Addon.isSubtitles(link) || data.string("id") == Addon.subtitleID {
+            self.library.viewer.subtitles = true
+          } else if !self.library.viewer.links.contains(link) {
+            self.library.viewer.links.append(link)
+          }
+          self.library.save()
+          self.reload()
+        }
+      }
+    } else if i == 1 {
+      reload()
+    } else if i == 2 {
+      library.viewer.subtitles.toggle()
+      library.save()
+    } else if i >= 3 {
+      menu(addonRows[index].0, ["Cancel", "Remove add-on"], nil) { n in
+        if n == 1 {
+          let link = self.library.viewer.links.remove(at: i - 3)
+          if QuickSetup.aliases.contains(link)
+            && !self.library.viewer.links.contains(where: QuickSetup.aliases.contains)
+          {
+            try? QuickSetup.save(nil, self.library.profile)
+          }
+          self.library.save()
+          self.reload()
+        }
+      }
+    }
+  }
+}
