@@ -6,6 +6,7 @@ struct Sheet {
   let selected: Int?
   var index: Int
   var columns = 1
+  var preferredColumn: Int?
   let choose: (Int) -> Void
 }
 
@@ -33,6 +34,8 @@ final class Browser: UIViewController {
   var catalogRails = [(String, [Title])]()
   weak var liveResults: LiveResults?
   var query = "", media = 0
+  var recentQueries: [String] { Array((library.viewer.recentSearches ?? []).prefix(10)) }
+  var showingRecents: Bool { page == 5 && query.isEmpty }
   var message = "", installing = false
   var posterLoads = [String: Task<UIImage?, Never>]()
   var generation = 0, searchID = 0
@@ -230,6 +233,11 @@ final class Browser: UIViewController {
           [8, max(1, browse.genreRows[genreKey(category)]?.count ?? 0)]
         }
     }
+    if showingRecents {
+      return [tabs.count, controls.count] + stride(from: 0, to: recentQueries.count, by: 2).map {
+        min(2, recentQueries.count - $0)
+      }
+    }
     let count = directory ? services.count : items.count
     return (page == 4 ? [8, 3, 5] : [8, controls.count])
       + stride(from: 0, to: count, by: columns).map { min(columns, count - $0) }
@@ -303,13 +311,17 @@ final class Browser: UIViewController {
     }
   }
   func openTab(_ i: Int) {
+    let reopeningSearch = page == 5 && i == 5
     page = i
     cursor = Cursor(0, i)
     offset = 0
-    media = 0
     managing = false
-    searchID += 1
-    browse = Browsing()
+    if !reopeningSearch {
+      media = 0
+      searchID += 1
+      browse = Browsing()
+      if i == 5 && !query.isEmpty { search(query, live: true) }
+    }
     if i == 5 { showSearch() }
     message =
       catalog.isEmpty
@@ -345,16 +357,23 @@ final class Browser: UIViewController {
         menu.choose(menu.index)
         return
       }
-      let i = menu.index + dx + dy * menu.columns
-      if menu.options.indices.contains(i)
-        && (dx == 0 || i / menu.columns == menu.index / menu.columns)
-      {
-        menu.index = i
-        sheet = menu
-      } else if dy > 0 && (menu.index / menu.columns + 1) * menu.columns < menu.options.count {
-        menu.index = menu.options.count - 1
-        sheet = menu
+      let row = menu.index / menu.columns
+      if dx != 0 {
+        let i = menu.index + dx
+        if menu.options.indices.contains(i), i / menu.columns == row {
+          menu.index = i
+          menu.preferredColumn = nil
+        }
+      } else if dy != 0 {
+        // Moving through a short final row should not lose the user's column.
+        let start = (row + dy) * menu.columns
+        if menu.options.indices.contains(start) {
+          let column = menu.preferredColumn ?? menu.index % menu.columns
+          menu.preferredColumn = column
+          menu.index = min(start + column, menu.options.count - 1)
+        }
       }
+      sheet = menu
       return
     }
     if playback.active {
@@ -416,6 +435,8 @@ final class Browser: UIViewController {
         col = p.collection
       } else if page == 4 && next == 2 {
         col = p.filters[p.collection]
+      } else if page == 5 && next == 1 && cursor.row > 1 && media != 0 {
+        col = media + 2
       } else if next == 1 {
         col = [1, 3].contains(page) ? media : 0
       } else if cursor.row < first || page == 0 || genreBoard {
@@ -505,7 +526,16 @@ final class Browser: UIViewController {
       browseControl(col)
       return
     }
+    if showingRecents {
+      let recent = (row - first) * 2 + col
+      guard recentQueries.indices.contains(recent) else { return }
+      search(recentQueries[recent])
+      cursor = Cursor(1, 0)
+      offset = 0
+      return
+    }
     guard let title = currentTitle else { return }
+    if page == 5 && !held { rememberQuery() }
     if held || managing { titleMenu(title) } else { open(title) }
   }
   func titleMenu(_ item: Title) {
@@ -558,8 +588,9 @@ final class Browser: UIViewController {
     _ action: @escaping (Int) -> Void
   ) {
     guard !choices.isEmpty else { return }
+    let validSelection = selected.flatMap { choices.indices.contains($0) ? $0 : nil }
     sheet = Sheet(
-      title: name, options: choices, selected: selected, index: selected ?? 0, columns: columns,
+      title: name, options: choices, selected: validSelection, index: validSelection ?? 0, columns: columns,
       choose: action)
   }
   func editor(_ title: String, _ initial: String, _ submit: @escaping (String) -> Void) {
@@ -670,11 +701,19 @@ extension Browser {
     let search = UISearchController(searchResultsController: grid)
     search.searchBar.placeholder = "Search movies and series"
     search.searchBar.text = query
+    grid.searchBar = search.searchBar
     search.searchResultsUpdater = grid
     search.obscuresBackgroundDuringPresentation = false
     let container = UISearchContainerViewController(searchController: search)
     container.view.backgroundColor = background
     container.modalPresentationStyle = .fullScreen
+    // Match the instant presentation on Back. The default dismissal animation
+    // otherwise swallows the next directional press on the Search tab.
+    let back = UILongPressGestureRecognizer(target: grid, action: #selector(LiveResults.closeSearch(_:)))
+    back.allowedPressTypes = [NSNumber(value: UIPress.PressType.menu.rawValue)]
+    back.allowedTouchTypes = []
+    back.minimumPressDuration = 0
+    search.view.addGestureRecognizer(back)
     present(container, animated: false) {
       search.isActive = true
       search.searchBar.becomeFirstResponder()
@@ -711,6 +750,8 @@ extension Browser {
 
 final class LiveResults: UICollectionViewController, UISearchResultsUpdating {
   weak var browser: Browser?
+  weak var searchBar: UISearchBar?
+  private(set) var browsingResults = false
   private var displayed = [Title]()
   private var last: String?
   private let status = UILabel()
@@ -758,10 +799,22 @@ final class LiveResults: UICollectionViewController, UISearchResultsUpdating {
     return view.subviews.contains { composing($0) }
   }
 
+  @objc func closeSearch(_ gesture: UILongPressGestureRecognizer) {
+    guard gesture.state == .began, let browser, browser.liveResults === self else { return }
+    browser.dismiss(animated: false)
+  }
+
   override func viewWillDisappear(_ animated: Bool) {
+    let hadPendingEdit = pendingInput != nil
     pendingInput?.cancel()
     pendingInput = nil
     editingPhrase = false
+    // Back can arrive before the typing delay expires. Keep the last complete
+    // edit, but never submit an unfinished dictation or marked text.
+    if hadPendingEdit, let browser, browser.liveResults === self, browser.page == 5,
+      let bar = searchBar, !hasProvisionalInput(bar) {
+      commit((bar.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines), in: browser)
+    }
     super.viewWillDisappear(animated)
   }
 
@@ -817,15 +870,30 @@ final class LiveResults: UICollectionViewController, UISearchResultsUpdating {
     browser.offset = 0
     browser.cursor = Cursor(0, 5)
     browser.render()
-    if isViewLoaded { collectionView.contentOffset = .zero }
+    // tvOS reserves the space above the results for its search field and
+    // keyboard. Scrolling to zero collapses both, even while typing.
+    if isViewLoaded {
+      let top = -collectionView.adjustedContentInset.top
+      if collectionView.contentOffset.y > top {
+        collectionView.setContentOffset(CGPoint(x: 0, y: top), animated: false)
+      }
+    }
   }
   func refresh() {
     guard pendingInput == nil, isViewLoaded, let browser else { return }
     let titles = browser.query.isEmpty ? browser.catalog : browser.items
     status.text = titles.isEmpty ? (browser.browse.busy ? "Searching…" : browser.query.isEmpty ? "Type or dictate a title" : "No matching titles") : nil
     guard displayed.map({ $0.id }) != titles.map({ $0.id }) else { return }
-    displayed = titles
-    collectionView.reloadData()
+    // Later pages extend the grid without replacing the focused poster.
+    let count = displayed.count
+    if count > 0 && titles.count > count && zip(displayed, titles).allSatisfy({ $0.id == $1.id }) {
+      let paths = (count..<titles.count).map { IndexPath(item: $0, section: 0) }
+      displayed = titles
+      UIView.performWithoutAnimation { collectionView.insertItems(at: paths) }
+    } else {
+      displayed = titles
+      collectionView.reloadData()
+    }
   }
   override func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
     displayed.count
@@ -848,6 +916,7 @@ final class LiveResults: UICollectionViewController, UISearchResultsUpdating {
   }
   override func collectionView(_ collectionView: UICollectionView, didUpdateFocusIn context: UICollectionViewFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
     (context.previouslyFocusedView as? UICollectionViewCell)?.layer.borderWidth = 0
+    browsingResults = context.nextFocusedIndexPath != nil
     if let next = context.nextFocusedIndexPath {
       collectionView.cellForItem(at: next)?.layer.borderWidth = 5
       if next.item >= displayed.count - 8, let browser, !browser.browse.searchPages.isEmpty {
@@ -859,6 +928,12 @@ final class LiveResults: UICollectionViewController, UISearchResultsUpdating {
     guard pendingInput == nil, let browser, displayed.indices.contains(indexPath.item) else { return }
     let item = displayed[indexPath.item]
     browser.rememberQuery()
+    // The full-screen results and the Search tab have different column counts.
+    if let i = browser.items.firstIndex(where: { $0.id == item.id }) {
+      let row = i / browser.columns
+      browser.cursor = Cursor(browser.first + row, i % browser.columns)
+      browser.offset = max(0, row - browser.visibleRows + 1)
+    }
     browser.liveResults = nil
     browser.dismiss(animated: false) {
       browser.open(item)

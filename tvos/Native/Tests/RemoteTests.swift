@@ -74,6 +74,185 @@ final class RemoteTests: XCTestCase {
     check("Library", "Library")
   }
 
+  private func openSearch(file: String = "") -> XCUIElement {
+    start(file: file)
+    press(.right, 5)
+    press(.select)
+    let field = app.searchFields.firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    return field
+  }
+
+  private func checkKeyboard(_ field: XCUIElement, at y: CGFloat) {
+    // A field can still exist and accept input while scrolled above the TV.
+    XCTAssertGreaterThan(y, 0)
+    XCTAssertEqual(field.frame.minY, y, accuracy: 2)
+    let keyboard = app.keyboards.firstMatch
+    XCTAssertTrue(keyboard.hasFocus)
+    XCTAssertGreaterThan(keyboard.frame.minY, field.frame.maxY)
+    XCTAssertLessThan(keyboard.frame.maxY, app.frame.maxY)
+  }
+
+  func testSearchTyping() {
+    let field = openSearch()
+    let startY = field.frame.minY
+    for letter in ["d", "u", "n", "e"] {
+      field.typeText(letter)
+      // Allow each edit to trigger a distinct search and grid layout.
+      Thread.sleep(forTimeInterval: 0.65)
+      checkKeyboard(field, at: startY)
+      if letter == "d" { shot("Typing d") }
+    }
+    XCTAssertEqual(field.value as? String, "dune")
+    shot("Typing dune")
+    press(.down)
+    press(.select)
+    check("Watch", "Details")
+    press(.menu)
+    check("Dune", "Search")
+    shot("Back to Dune")
+    press(.up)
+    check("dune", "Search")
+    press(.right, 5)
+    check("New search", "Search")
+    press(.select)
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    XCTAssertNotEqual(field.value as? String, "dune")
+    press(.menu)
+    check("Search titles", "Search")
+    press(.down)
+    check("dune", "Search")
+    shot("Recent query")
+    press(.select)
+    press(.down)
+    check("Dune", "Search")
+  }
+
+  func testSearchRemoteEditing() {
+    let field = openSearch()
+    let y = field.frame.minY
+    // Enter letters with the actual tvOS linear keyboard and Siri Remote.
+    press(.right, 3)
+    press(.select)
+    Thread.sleep(forTimeInterval: 0.6)
+    checkKeyboard(field, at: y)
+    XCTAssertEqual(field.value as? String, "d")
+    press(.down)
+    press(.up)
+    checkKeyboard(field, at: y)
+    field.typeText("unezzz")
+    Thread.sleep(forTimeInterval: 1.4)
+    checkKeyboard(field, at: y)
+    XCTAssertTrue(app.staticTexts["No matching titles"].exists)
+    field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 3))
+    Thread.sleep(forTimeInterval: 1.4)
+    checkKeyboard(field, at: y)
+    XCTAssertEqual(field.value as? String, "dune")
+    shot("Edited query")
+  }
+
+  func testSearchImmediateMenuNavigation() {
+    _ = openSearch()
+    press(.menu)
+    press(.down)
+    press(.right)
+    press(.select)
+    check("Search titles", "Recent searches")
+    press(.menu)
+    check("Recent searches", "Search")
+  }
+
+  func testSearchQuickBack() {
+    let field = openSearch()
+    field.typeText("king")
+    press(.menu)
+    check("Search", "Search")
+    press(.down)
+    check("king", "Search")
+    press(.right, 4)
+    check("Series", "Search")
+    press(.select)
+    press(.down)
+    check("Tulsa King", "Search")
+    press(.up)
+    check("Series", "Search")
+  }
+
+  func testServiceMenuLastRow() {
+    start()
+    press(.down)
+    press(.right, 4)
+    press(.select)
+    press(.right, 2)
+    press(.down, 11)
+    let above = focus.label
+    press(.down)
+    check("ZEE5", "Streaming Services")
+    shot("Service menu")
+    press(.up)
+    check(above, "Streaming Services")
+    press(.menu)
+    check("Streaming Services", "Home")
+  }
+
+  func testPublicSearchTyping() throws {
+    try XCTSkipUnless(ProcessInfo.processInfo.environment["LANTERN_LIVE_CATALOGS"] == "1")
+    let field = openSearch(file: "PublicDetails")
+    let y = field.frame.minY
+    field.typeText("Brooklyn")
+    Thread.sleep(forTimeInterval: 1.4)
+    XCTAssertTrue(app.cells.matching(NSPredicate(format: "label CONTAINS[c] 'Brooklyn'"))
+      .firstMatch.waitForExistence(timeout: 18))
+    checkKeyboard(field, at: y)
+    field.typeText(" Nine-Nine")
+    Thread.sleep(forTimeInterval: 1.4)
+    XCTAssertTrue(app.cells["Brooklyn Nine-Nine"].waitForExistence(timeout: 18))
+    checkKeyboard(field, at: y)
+    shot("Live typing")
+  }
+
+  func testSearchHistoryAfterRelaunch() {
+    let field = openSearch()
+    field.typeText("dune")
+    Thread.sleep(forTimeInterval: 1.4)
+    XCTAssertTrue(app.cells["Dune"].exists)
+    press(.down)
+    press(.select)
+    check("Watch", "Details")
+    press(.down)
+    press(.right)
+    check("Mark watched", "Details")
+    press(.select)
+    check("Mark unwatched", "Details")
+    app.terminate()
+    start(reset: false)
+    press(.right, 4)
+    press(.select)
+    press(.down)
+    check("Watchlist   42", "Library")
+    press(.right)
+    check("Playback History   16", "Library")
+    press(.select)
+    press(.down, 2)
+    check("Dune", "Library")
+    shot("Saved history")
+    press(.select)
+    press(.down)
+    press(.right)
+    check("Mark unwatched", "Details")
+    press(.select)
+    check("Mark watched", "Details")
+    press(.menu)
+    press(.menu)
+    press(.right)
+    press(.select)
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    press(.menu)
+    check("Search", "Search")
+    press(.down, 2)
+    check("dune", "Search")
+  }
+
   func testSpeechRevisions() {
     start(file: "CheckSpeech")
     press(.right, 5)

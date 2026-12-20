@@ -412,7 +412,7 @@ extension Browser {
     } else if page == 1 {
       widths = [140, 165, 160, 680, 170]
     } else {
-      widths = [780, 260, 130, 160, 160]
+      widths = [650, 276, 130, 160, 160, 208]
     }
     let inline = directory || genreBoard
     var x: CGFloat = inline ? 1834 - widths.reduce(0, +) - CGFloat(widths.count - 1) * 18 : 88
@@ -431,22 +431,22 @@ extension Browser {
       drawGenre()
       return
     }
-    if page == 5 && query.isEmpty {
-      let recent = library.viewer.recentSearches ?? []
+    if showingRecents {
+      let recent = recentQueries
       canvas.text(
         recent.isEmpty ? "Search for a movie or TV show" : "Recent searches",
         CGRect(x: 90, y: 365, width: 1600, height: 60), 35, .bold)
-      for (i, name) in recent.prefix(8).enumerated() {
-        canvas.text(
-          name, CGRect(x: 92, y: 445 + 62 * i, width: 1610, height: 56), 30, .medium, muted)
+      for (i, name) in recent.enumerated() {
+        let frame = CGRect(x: 90 + 880 * (i % 2), y: 455 + 106 * (i / 2), width: 852, height: 78)
+        button(name, frame, false, cursor == Cursor(first + i / 2, i % 2))
       }
       return
     }
     let visible = items
     if !visible.isEmpty {
-      let count =
-        browse.busy
-        ? "Loading…" : String(visible.count) + (browse.next == nil ? "" : "+") + " titles"
+      let more = browse.next != nil || (page == 5 && !browse.searchPages.isEmpty)
+      let total = visible.count == 1 && !more ? "1 title" : "\(visible.count)\(more ? "+" : "") titles"
+      let count = browse.busy ? "Loading…" : total
       canvas.text(
         count, CGRect(x: 1520, y: 155, width: 310, height: 50), 25, .medium, muted, .right)
       remote.accessibilityHint = count
@@ -665,6 +665,11 @@ extension Browser {
     }
     base.text(
       "Back to cancel", CGRect(x: 46, y: h - 65, width: w - 92, height: 38), 22, .medium, muted)
+    if menu.options.count > count * columns {
+      base.text(
+        "\(menu.index + 1) of \(menu.options.count)", CGRect(x: w - 312, y: h - 65, width: 266, height: 38),
+        22, .semibold, muted, .right)
+    }
     remote.accessibilityValue = menu.title
     remote.accessibilityLabel = menu.options[menu.index]
   }

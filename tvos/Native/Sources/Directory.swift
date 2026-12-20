@@ -405,7 +405,10 @@ extension Browser {
       ]
     }
     if page == 1 { return filters + [s.catalog?.label ?? "Choose catalog", "Refresh"] }
-    if page == 5 { return [query.isEmpty ? "Search titles" : query, "Recent searches"] + filters }
+    if page == 5 {
+      return [query.isEmpty ? "Search titles" : query, "Recent searches"] + filters
+        + (query.isEmpty ? [] : ["New search"])
+    }
     return []
   }
   var heading: String {
@@ -534,7 +537,7 @@ extension Browser {
       if col == 0 {
         showSearch()
       } else if col == 1 {
-        let recent = library.viewer.recentSearches ?? []
+        let recent = recentQueries
         menu("Recent searches", recent + [recent.isEmpty ? "Search titles" : "Clear searches"], nil)
         { i in
           if i < recent.count {
@@ -546,6 +549,10 @@ extension Browser {
             self.library.save()
           }
         }
+      } else if col == 2 + filters.count {
+        search("", live: true)
+        cursor = Cursor(1, 0)
+        showSearch()
       } else {
         media = col - 2
       }
@@ -802,7 +809,9 @@ extension Browser {
       }
       guard token == searchID else { return }
       // Movie searches can finish before series searches. Put exact matches first.
-      if requests.contains(where: { $0.1 == 0 }) {
+      // Once the viewer moves into results, keep the poster under the remote.
+      if cursor.row < first, liveResults?.browsingResults != true,
+        requests.contains(where: { $0.1 == 0 }) {
         let exact = results.filter { $0.name.caseInsensitiveCompare(query) == .orderedSame }
         results = exact + results.filter { $0.name.caseInsensitiveCompare(query) != .orderedSame }
       }

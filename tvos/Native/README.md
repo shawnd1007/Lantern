@@ -1,8 +1,16 @@
-# Lantern for Apple TV · 0.6.9 build 27
+# Lantern for Apple TV · 0.6.9 build 29
 
 Open `tvos/Native/LanternTV.xcodeproj` and select the **LanternTV** scheme. This project uses UIKit and the tvOS 17+ SDK. The original project one directory above still uses the web runtime. The native target does not run its preparation script or bundle the renderer.
 
 The Debug app uses `org.lanternplayer.tvos.nativepreview` to isolate it from the installed beta. Release uses `org.lanternplayer.tvos`. Choose your development team in Signing & Capabilities and use an appropriate bundle identifier for your team when signing your own build.
+
+## Search and menus in build 29
+
+- The search field and keyboard stay visible as you type. Press Down to browse the results and Up from the first row to edit. Press Back to access the Search tab and its filters.
+- Choose **New search** to start with a blank field. With the keyboard closed and the field empty, move down to run any of your last ten searches. **Recent searches** also lets you clear the list for this profile.
+- Back from a title opened in search results returns to that poster. New results can load without moving the poster you are browsing.
+- Long menus show your position. Moving down to a short final row and back up restores your column.
+- The app retains build 28’s Top Shelf artwork, the existing profile and playback data formats, and the earlier speech and playback features below.
 
 ## Changes in build 27
 
