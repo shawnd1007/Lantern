@@ -532,7 +532,7 @@ extension Browser {
     offset = 0
     if page == 5 {
       if col == 0 {
-        editor("Search titles", query) { self.search($0) }
+        showSearch()
       } else if col == 1 {
         let recent = library.viewer.recentSearches ?? []
         menu("Recent searches", recent + [recent.isEmpty ? "Search titles" : "Clear searches"], nil)
@@ -753,21 +753,26 @@ extension Browser {
     }
   }
 
-  func search(_ text: String) {
+  func rememberQuery() {
+    guard !query.isEmpty else { return }
+    let previous = library.viewer.recentSearches ?? []
+    library.viewer.recentSearches =
+      [query] + previous.filter { $0.caseInsensitiveCompare(query) != .orderedSame }.prefix(9)
+    library.save()
+  }
+  func search(_ text: String, live: Bool = false) {
     query = String(text.prefix(120))
     media = 0
     searchID += 1
     results = []
     browse = Browsing()
     guard !query.isEmpty else { return }
-    let previous = library.viewer.recentSearches ?? []
-    library.viewer.recentSearches =
-      [query] + previous.filter { $0.caseInsensitiveCompare(query) != .orderedSame }.prefix(9)
-    library.save()
+    if !live { rememberQuery() }
     results = catalog.filter { $0.name.localizedCaseInsensitiveContains(query) }
     let token = searchID
     browse.busy = true
     Task {
+      guard token == searchID else { return }
       _ = await manifests?.value
       guard token == searchID else { return }
       browse.searchPages = refs.filter {

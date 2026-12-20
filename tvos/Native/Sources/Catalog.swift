@@ -38,13 +38,16 @@ struct Title: Codable {
   var year = ""
   var genres: [String] = []
   var service = ""
+  var viewedAt: Date?
+  var activity: String?
+  var episodeCode: String?
   var resumeId: String?
   var position: Double = 0
   var duration: Double = 0
   // Do not grow the bounded preferences store with provider responses.
   var preview = Object()
   enum CodingKeys: String, CodingKey {
-    case id, name, type, poster, year, genres, service, resumeId, position, duration
+    case viewedAt, activity, episodeCode, id, name, type, poster, year, genres, service, resumeId, position, duration
   }
   var series: Bool { type == "series" }
   var info: String {
@@ -177,6 +180,9 @@ struct Viewer: Codable {
   var links = [String]()
   var subtitles = true
   var lists = [[Title](), [Title](), [Title]()]
+  var watched: Set<String>?
+  var autoplay: Bool?
+  var infuseQueue: Bool?
   var external = 0
 
   init(legacy: Object = [:]) {

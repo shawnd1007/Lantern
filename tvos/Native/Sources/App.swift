@@ -19,10 +19,19 @@ final class LanternScene: UIResponder, UIWindowSceneDelegate {
         window = UIWindow(windowScene: scene)
         window?.rootViewController = Browser()
         window?.makeKeyAndVisible()
+        self.scene(scene, openURLContexts: options.urlContexts)
+    }
+    func scene(_ scene: UIScene, openURLContexts contexts: Set<UIOpenURLContext>) {
+        guard let browser = window?.rootViewController as? Browser else { return }
+        for context in contexts { browser.receive(context.url) }
+    }
+    func sceneDidBecomeActive(_ scene: UIScene) {
+        (window?.rootViewController as? Browser)?.returned()
     }
     func sceneWillResignActive(_ scene: UIScene) {
         guard let browser = window?.rootViewController as? Browser else { return }
         browser.remote.cancelPress()
+        browser.suspendPlayback()
         browser.player.pause()
     }
 }

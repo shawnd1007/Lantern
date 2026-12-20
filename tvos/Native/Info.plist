@@ -14,6 +14,9 @@
 <key>UISceneConfigurationName</key><string>Lantern</string>
 <key>UISceneDelegateClassName</key><string>LanternScene</string>
 </dict></array></dict></dict>
+<key>CFBundleURLTypes</key><array><dict>
+<key>CFBundleURLSchemes</key><array><string>$(PRODUCT_BUNDLE_IDENTIFIER)</string></array>
+</dict></array>
 <key>LSApplicationQueriesSchemes</key><array><string>vlc-x-callback</string><string>infuse</string></array>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 </dict></plist>

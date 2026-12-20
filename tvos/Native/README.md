@@ -1,10 +1,23 @@
-# Lantern for Apple TV · 0.6.9 build 23
+# Lantern for Apple TV · 0.6.9 build 27
 
 Open `tvos/Native/LanternTV.xcodeproj` and select the **LanternTV** scheme. This project uses UIKit and the tvOS 17+ SDK. The original project one directory above still uses the web runtime. The native target does not run its preparation script or bundle the renderer.
 
 The Debug app uses `org.lanternplayer.tvos.nativepreview` to isolate it from the installed beta. Release uses `org.lanternplayer.tvos`. Choose your development team in Signing & Capabilities and use an appropriate bundle identifier for your team when signing your own build.
 
-## Browsing in build 23
+## Changes in build 27
+
+- Select Search once to type or dictate. Results update automatically after speech settles, without a Done step.
+- Resume a movie or episode from Continue Watching. Playback History shows episode numbers, saved positions and dates for each local profile.
+- Use Mark watched, Mark unwatched or Mark watched through this episode to correct missing history.
+- The built-in player offers a six-second countdown before the next episode. Press Back to cancel.
+- Infuse 8.4.7 or later can play two episodes in sequence when both sources are available. On return, Lantern saves the position Infuse reports and lets you confirm which episodes you finished.
+- Open Watchlist from Home and use Trailer on title pages when YouTube metadata is available.
+
+### Installation and privacy
+
+Requires tvOS 17 or later. The IPA is unsigned and needs your own signing for sideloading. The source ZIP includes the native Xcode project. Use your own provider settings. When you select Infuse, it receives the playback links for queued titles. These may include provider credentials. Choose Built-in if you prefer to keep the links inside Lantern.
+
+## Browsing
 
 - Home has Movies, TV Shows and My Services. Choose Streaming Services beside those buttons to bring a service’s movie and show rows onto Home. Top Picks uses the genres of saved titles when available.
 - Streaming Services has 37 built-in services, 35 each for Movies and TV Shows. Choose a service to open its catalog. Hold Select on a tile to add it to My Services, or use Choose my services to change several. Press Back to return to the directory. Open My Services to browse the combined selection.

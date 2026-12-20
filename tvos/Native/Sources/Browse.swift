@@ -31,6 +31,7 @@ final class Browser: UIViewController {
   var homeServices = [(String, [Title])]()
   var homeServiceTask: Task<Void, Never>?
   var catalogRails = [(String, [Title])]()
+  weak var liveResults: LiveResults?
   var query = "", media = 0
   var message = "", installing = false
   var posterLoads = [String: Task<UIImage?, Never>]()
@@ -43,6 +44,9 @@ final class Browser: UIViewController {
   var detailFocus = 0, episode: Object?, episodes = [Object]()
   var sources = [Object](), sourceID = 0, loading = false, queued = false
   var detailsNote = ""
+  var advance: Task<Void, Never>?
+  var handoff: Handoff?
+  var preparing: UUID?
   let playback = Playback()
   lazy var player = Player(parent: movie) { [weak self] in self?.closePlayer() }
   override func viewDidLoad() {
@@ -187,6 +191,8 @@ final class Browser: UIViewController {
       Setting("Subtitle size", ["Small", "Medium", "Large"], o.subtitleSize) {
         $0.options.subtitleSize = $1
       },
+      Setting("Auto-play next episode", ["Off", "On"], v.autoplay == false ? 0 : 1) { $0.autoplay = $1 == 1 },
+      Setting("Infuse playlist", ["Off", "On · Infuse 8.4.7+"], v.infuseQueue == false ? 0 : 1) { $0.infuseQueue = $1 == 1 },
       Setting("Skip step", steps.map { "\($0) seconds" }, steps.firstIndex(of: o.skip) ?? 0) {
         $0.options.skip = steps[$1]
       },
@@ -214,7 +220,7 @@ final class Browser: UIViewController {
       }
   }
   var rows: [Int] {
-    if page == 0 { return [8, feature == nil ? 1 : 5] + rails.map { $0.1.count } }
+    if page == 0 { return [8, feature == nil ? 1 : 6] + rails.map { $0.1.count } }
     if page == 6 || page == 7 {
       return [8] + Array(repeating: 1, count: page == 6 ? addonRows.count : settings.count)
     }
@@ -304,7 +310,7 @@ final class Browser: UIViewController {
     managing = false
     searchID += 1
     browse = Browsing()
-    if i == 5 && !query.isEmpty { search(query) }
+    if i == 5 { showSearch() }
     message =
       catalog.isEmpty
       ? (library.viewer.links.isEmpty ? "Connect a catalog in Add-ons" : "Loading catalogs…") : ""
@@ -314,6 +320,15 @@ final class Browser: UIViewController {
     defer { render() }
     let dx = key == .leftArrow ? -1 : key == .rightArrow ? 1 : 0
     let dy = key == .upArrow ? -1 : key == .downArrow ? 1 : 0
+    if preparing != nil {
+      preparing = nil
+      detailsNote = "Opening canceled"
+      if key == .menu { return }
+    }
+    if advance != nil {
+      advance?.cancel()
+      advance = nil
+    }
     if var menu = sheet {
       if key == .menu {
         if setupTask != nil { cancelSetup() }
@@ -448,6 +463,13 @@ final class Browser: UIViewController {
       library.save()
       return
     }
+    if page == 0 && row == 1 && col == 5 {
+      library.viewer.collection = 1
+      library.viewer.filters[1] = 0
+      openTab(4)
+      cursor = Cursor(1, 1)
+      return
+    }
     if page == 0 && row == 1 && col == 4 {
       let choices = Service.all.filter(\.builtin)
       menu(
@@ -488,7 +510,7 @@ final class Browser: UIViewController {
   }
   func titleMenu(_ item: Title) {
     let saved = library.viewer.lists[1].contains { $0.id == item.id }
-    var options = ["Open", saved ? "Remove from Library" : "Add to Library"]
+    var options = ["Open", saved ? "Remove from Watchlist" : "Add to Watchlist"]
     var list = page == 4 ? library.viewer.collection : 1
     if page == 0 && cursor.row >= 2 {
       list = collections.firstIndex(of: rails[cursor.row - 2].0) ?? 1
@@ -520,7 +542,14 @@ final class Browser: UIViewController {
     if library.viewer.lists[1].contains(where: { $0.id == item.id }) {
       library.viewer.lists[1].removeAll { $0.id == item.id }
     } else {
-      library.viewer.lists[1].insert(item, at: 0)
+      var saved = item
+      saved.resumeId = nil
+      saved.activity = nil
+      saved.episodeCode = nil
+      saved.viewedAt = nil
+      saved.position = 0
+      saved.duration = 0
+      library.viewer.lists[1].insert(saved, at: 0)
     }
     library.save()
   }
@@ -628,6 +657,212 @@ final class Browser: UIViewController {
           self.reload()
         }
       }
+    }
+  }
+}
+
+extension Browser {
+  func showSearch() {
+    guard presentedViewController == nil else { return }
+    let grid = LiveResults()
+    grid.browser = self
+    liveResults = grid
+    let search = UISearchController(searchResultsController: grid)
+    search.searchBar.placeholder = "Search movies and series"
+    search.searchBar.text = query
+    search.searchResultsUpdater = grid
+    search.obscuresBackgroundDuringPresentation = false
+    let container = UISearchContainerViewController(searchController: search)
+    container.view.backgroundColor = background
+    container.modalPresentationStyle = .fullScreen
+    present(container, animated: false) {
+      search.isActive = true
+      search.searchBar.becomeFirstResponder()
+      grid.updateSearchResults(for: search)
+      #if DEBUG && targetEnvironment(simulator)
+      if self.library.demo && CommandLine.arguments.contains("-CheckSpeech") {
+        Task {
+          let before = self.query
+          grid.simulatedSpeech = true
+          search.searchBar.text = "How I"
+          grid.updateSearchResults(for: search)
+          try? await Task.sleep(nanoseconds: 1_500_000_000)
+          let held = self.query == before
+          search.searchBar.text = "How I met"
+          grid.updateSearchResults(for: search)
+          try? await Task.sleep(nanoseconds: 350_000_000)
+          grid.simulatedSpeech = false
+          search.searchBar.text = "How I Met Your Mother"
+          grid.updateSearchResults(for: search)
+          try? await Task.sleep(nanoseconds: 850_000_000)
+          let noPartial = self.query == before
+          try? await Task.sleep(nanoseconds: 700_000_000)
+          let final = self.query == "How I Met Your Mother"
+          self.dismiss(animated: false) {
+            self.menu("Speech checks", [held && noPartial && final ? "Passed" : "Failed"], nil) { _ in }
+            self.render()
+          }
+        }
+      }
+      #endif
+    }
+  }
+}
+
+final class LiveResults: UICollectionViewController, UISearchResultsUpdating {
+  weak var browser: Browser?
+  private var displayed = [Title]()
+  private var last: String?
+  private let status = UILabel()
+
+  init() {
+    let layout = UICollectionViewFlowLayout()
+    layout.itemSize = CGSize(width: 192, height: 336)
+    layout.minimumInteritemSpacing = 24
+    layout.minimumLineSpacing = 36
+    layout.sectionInset = UIEdgeInsets(top: 30, left: 76, bottom: 60, right: 76)
+    super.init(collectionViewLayout: layout)
+  }
+  required init?(coder: NSCoder) { fatalError() }
+
+  override func viewDidLoad() {
+    super.viewDidLoad()
+    collectionView.backgroundColor = .clear
+    collectionView.register(UICollectionViewCell.self, forCellWithReuseIdentifier: "result")
+    status.textAlignment = .center
+    status.textColor = .lightGray
+    collectionView.backgroundView = status
+    refresh()
+  }
+  private var pendingInput: Task<Void, Never>?
+  private var editingPhrase = false
+  private let initialDictationHint = (UITextInputContext.current()?.isDictationInputExpected ?? false)
+
+  #if DEBUG && targetEnvironment(simulator)
+  var simulatedSpeech = false
+  #endif
+
+  private func hasProvisionalInput(_ bar: UISearchBar) -> Bool {
+    #if DEBUG && targetEnvironment(simulator)
+    if simulatedSpeech { return true }
+    #endif
+    let dictating = !initialDictationHint && (UITextInputContext.current()?.isDictationInputExpected ?? false)
+    return dictating || Self.composing(bar) || (bar.text ?? "").contains("\u{FFFC}")
+  }
+
+  // UISearchBar.searchTextField is unavailable on tvOS. Check public text input
+  // state, including the field when UIKit hosts it inside the search bar.
+  private static func composing(_ view: UIView) -> Bool {
+    if let input = view as? UITextInput, input.markedTextRange != nil { return true }
+    if view.isFirstResponder, view.textInputMode?.primaryLanguage == "dictation" { return true }
+    return view.subviews.contains { composing($0) }
+  }
+
+  override func viewWillDisappear(_ animated: Bool) {
+    pendingInput?.cancel()
+    pendingInput = nil
+    editingPhrase = false
+    super.viewWillDisappear(animated)
+  }
+
+  func updateSearchResults(for searchController: UISearchController) {
+    guard let browser, browser.page == 5, browser.liveResults === self else { return }
+    let bar = searchController.searchBar
+    let text = bar.text ?? ""
+    let term = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    let composing = hasProvisionalInput(bar)
+    if pendingInput == nil && !composing && term == (last ?? browser.query) {
+      last = term
+      return
+    }
+    pendingInput?.cancel()
+    browser.searchID += 1
+    browser.browse.searchPages = []
+    browser.browse.busy = false
+    // A dictation hypothesis may replace an entire phrase. Some tvOS input
+    // sources deliver it without a marked range, so also coalesce revisions.
+    let previous = last ?? browser.query
+    let singleEdit = (term.hasPrefix(previous) && term.count == previous.count + 1)
+      || (previous.hasPrefix(term) && previous.count == term.count + 1)
+    editingPhrase = editingPhrase || composing || (UITextInputContext.current()?.isDictationInputExpected ?? false)
+      || (!singleEdit && !term.isEmpty)
+    let delay: UInt64 = editingPhrase ? 1_100_000_000 : 260_000_000
+    pendingInput = Task { [weak self, weak searchController] in
+      try? await Task.sleep(nanoseconds: delay)
+      while !Task.isCancelled {
+        guard let self, let searchController, searchController.isActive,
+          let owner = self.browser, owner.liveResults === self, owner.page == 5 else { return }
+        let current = searchController.searchBar
+        let value = current.text ?? ""
+        if self.hasProvisionalInput(current) ||
+          UIApplication.shared.applicationState != .active {
+          try? await Task.sleep(nanoseconds: 100_000_000)
+          continue
+        }
+        if value != text {
+          self.updateSearchResults(for: searchController)
+          return
+        }
+        self.pendingInput = nil
+        self.editingPhrase = false
+        self.commit(term, in: owner)
+        return
+      }
+    }
+  }
+
+  private func commit(_ term: String, in browser: Browser) {
+    last = term
+    browser.search(term, live: true)
+    browser.offset = 0
+    browser.cursor = Cursor(0, 5)
+    browser.render()
+    if isViewLoaded { collectionView.contentOffset = .zero }
+  }
+  func refresh() {
+    guard pendingInput == nil, isViewLoaded, let browser else { return }
+    let titles = browser.query.isEmpty ? browser.catalog : browser.items
+    status.text = titles.isEmpty ? (browser.browse.busy ? "Searching…" : browser.query.isEmpty ? "Type or dictate a title" : "No matching titles") : nil
+    guard displayed.map({ $0.id }) != titles.map({ $0.id }) else { return }
+    displayed = titles
+    collectionView.reloadData()
+  }
+  override func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+    displayed.count
+  }
+  override func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+    let cell = collectionView.dequeueReusableCell(withReuseIdentifier: "result", for: indexPath)
+    cell.contentView.subviews.forEach { $0.removeFromSuperview() }
+    let item = displayed[indexPath.item]
+    cell.accessibilityLabel = item.name
+    let cover = cell.contentView.art(browser?.images[item.id], CGRect(x: 0, y: 0, width: 192, height: 264))
+    cover.backgroundColor = .darkGray
+    cover.clipsToBounds = true
+    cover.layer.cornerRadius = 12
+    browser?.artwork(item, in: cover)
+    cell.contentView.text(item.name, CGRect(x: 4, y: 266, width: 184, height: 68), 24, .semibold, .white, .center, lines: 2)
+    cell.layer.cornerRadius = 12
+    cell.layer.borderColor = UIColor.systemOrange.cgColor
+    cell.layer.borderWidth = cell.isFocused ? 5 : 0
+    return cell
+  }
+  override func collectionView(_ collectionView: UICollectionView, didUpdateFocusIn context: UICollectionViewFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
+    (context.previouslyFocusedView as? UICollectionViewCell)?.layer.borderWidth = 0
+    if let next = context.nextFocusedIndexPath {
+      collectionView.cellForItem(at: next)?.layer.borderWidth = 5
+      if next.item >= displayed.count - 8, let browser, !browser.browse.searchPages.isEmpty {
+        browser.searchMore()
+      }
+    }
+  }
+  override func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+    guard pendingInput == nil, let browser, displayed.indices.contains(indexPath.item) else { return }
+    let item = displayed[indexPath.item]
+    browser.rememberQuery()
+    browser.liveResults = nil
+    browser.dismiss(animated: false) {
+      browser.open(item)
+      browser.render()
     }
   }
 }

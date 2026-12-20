@@ -29,6 +29,7 @@ final class Playback {
   var control = 0, size = 1, aspect = 0, sleep = 0
   var timer: Timer?
   var lastTrack = ""
+  var lastSaved = 0.0
   var session = UUID()
   var buttons: [String] { ["Timeline", "Audio", "Subtitles", "Size", "Aspect ratio", "Sleep"] }
   var tracks: [Object] { status.rows("tracks") }
@@ -63,10 +64,10 @@ final class Playback {
 extension Browser {
   var videoID: String { episode?.string("id") ?? detail?.id ?? "" }
   var resume: Double {
-    guard let entry = library.viewer.lists[0].first(where: { ($0.resumeId ?? $0.id) == videoID }) else {
-      return 0
-    }
-    return entry.position
+    let v = library.viewer
+    guard let value = v.lists[0].first(where: { $0.videoKey == videoID }) ?? v.lists[2].first(where: { $0.videoKey == videoID }),
+      value.activity != "Watched", value.activity != nil || !v.finished(videoID) else { return 0 }
+    return value.position
   }
   var seasons: [Int] {
     Set(episodes.map(\.seasonNumber)).sorted { ($0 == 0 ? Int.max : $0) < ($1 == 0 ? Int.max : $1) }
@@ -122,7 +123,8 @@ extension Browser {
         ($0.seasonNumber, $0.episodeNumber) < ($1.seasonNumber, $1.episodeNumber)
       }
       loading = false
-      if let picked = episodes.first(where: { $0.string("id") == item.resumeId }) {
+      let target = item.resumeId ?? library.viewer.lists[0].first(where: { $0.id == item.id })?.resumeId
+      if let picked = episodes.first(where: { $0.string("id") == target }) {
         episode = picked
         locateEpisode()
         findSources()
@@ -238,7 +240,13 @@ extension Browser {
       }
       return
     }
-    let last = sources.isEmpty ? 1 : 2
+    if dx != 0 || dy != 0 { queued = false }
+    let last = actions.count - 1
+    if dy > 0 && detailFocus < 3 && last >= 3 {
+      detailFocus = min(last, detailFocus + 3)
+      return
+    }
+    if dy < 0 && detailFocus >= 3 { detailFocus -= 3; return }
     if !episodes.isEmpty && (dy != 0 || (dx > 0 && detailFocus == last)) {
       queued = false
       locateEpisode()
@@ -250,9 +258,26 @@ extension Browser {
       return
     }
     guard key == .select else { return }
-    if detailFocus == 1 {
+    guard actions.indices.contains(detailFocus) else { detailFocus = 0; return }
+    let choice = actions[detailFocus]
+    if choice.contains("Watchlist") {
       toggle(item)
+      detailsNote = choice.hasPrefix("Add") ? "Added to Watchlist" : "Removed from Watchlist"
+    } else if choice == "Trailer" {
+      trailer()
+    } else if choice == "Next Episode", let next = following(episode) {
+      playNext(next)
+    } else if choice.hasPrefix("Mark") {
+      if let e = episode, e.episodeNumber > 1 {
+        menu(episodeLabel(e), [choice, "Mark watched through this episode", "Cancel"], nil) { i in
+          if i < 2 { self.changeWatched(through: i == 1) }
+        }
+      } else { changeWatched() }
     } else if detailFocus == 2 {
+      if sources.isEmpty {
+        if !loading && (!item.series || episode != nil) { findSources() }
+        return
+      }
       menu("Sources", sources.enumerated().map { sourceLabel($0.element, $0.offset) }, nil) {
         self.startPlayer($0)
       }
@@ -265,6 +290,18 @@ extension Browser {
     } else {
       startPlayer(0, fallback: true)
     }
+  }
+
+  var actions: [String] {
+    let saved = library.viewer.lists[1].contains { $0.id == detail?.id }
+    var labels = ["Watch", saved ? "Remove from Watchlist" : "Add to Watchlist"]
+    labels.append(loading ? "Loading sources…" : "Sources (\(sources.count))")
+    labels.append("Trailer")
+    if detail?.series == false || episode != nil {
+      labels.append(library.viewer.finished(videoID) ? "Mark unwatched" : "Mark watched")
+    }
+    if following(episode) != nil { labels.append("Next Episode") }
+    return labels
   }
 
   func sourceLabel(_ source: Object, _ index: Int) -> String {
@@ -346,25 +383,21 @@ extension Browser {
     if item.series && episode == nil {
       watch = loading ? "Loading episodes…" : episodes.isEmpty ? "Retry" : "Choose episode"
     } else if loading {
-      watch = queued ? "Starting when ready…" : "Watch  ·  Finding sources…"
+      watch = queued ? "Starting when ready…" : "Finding sources…"
     } else if sources.isEmpty {
       watch = "Refresh sources"
     } else {
       watch = resume > 0 ? "Resume" : "Watch"
     }
-    let wide: CGFloat = loading ? 392 : 252
-    button(watch, CGRect(x: 92, y: 866, width: wide, height: 76), true, detailFocus == 0)
-    let saved = library.viewer.lists[1].contains { $0.id == item.id }
-    button(
-      saved ? "Remove from Library" : "Add to Library",
-      CGRect(x: 116 + wide, y: 866, width: 306, height: 76), false, detailFocus == 1)
-    if !sources.isEmpty {
-      button(
-        "Sources (\(sources.count))", CGRect(x: 446 + wide, y: 866, width: 238, height: 76), false,
-        detailFocus == 2)
+    var labels = actions
+    labels[0] = watch
+    for (i, label) in labels.enumerated() {
+      let x: CGFloat = [92, 358, 718][i % 3]
+      let width: CGFloat = [250, 344, 250][i % 3]
+      button(label, CGRect(x: x, y: i < 3 ? 845 : 919, width: width, height: 62), i == 0, detailFocus == i)
     }
     let note = detailsNote.isEmpty ? sources.first.map { sourceLabel($0, 0) } ?? "" : detailsNote
-    canvas.text(note, CGRect(x: 92, y: 958, width: 910, height: 52), font, .medium, muted)
+    canvas.text(note, CGRect(x: 92, y: 988, width: 910, height: 52), font, .medium, muted)
   }
 
   func drawEpisodes(_ numbers: [Int], _ rows: [Object]) {
@@ -396,7 +429,8 @@ extension Browser {
       let rating = e.field("rating", "imdbRating")
       let facts = [
         date, rating == "0" || rating.isEmpty ? "" : "★ " + rating,
-        videoID == e.string("id") && resume > 0 ? "In progress" : "",
+        library.viewer.finished(e.string("id")) ? "✓ Watched" :
+          (library.viewer.lists[2].first { $0.videoKey == e.string("id") }?.activity ?? ""),
       ]
       .filter { !$0.isEmpty }.joined(separator: "   ·   ")
       cell.text(
@@ -425,18 +459,15 @@ extension Browser {
       ((stream["behaviorHints"] as? Object)?["proxyHeaders"] as? Object)?["request"] as? [String: String]
       ?? [:]
     if v.external != 0 {
-      if stream["localPlayerOnly"] as? Bool == true {
-        detailsNote = "This source contains account credentials. Choose Built-in in Settings."
+      if stream["localPlayerOnly"] as? Bool == true && v.external != 2 {
+        detailsNote = "Choose Infuse or Built-in for this source."
         return
       }
-      var link = URLComponents(
-        string: v.external == 1 ? "vlc-x-callback://x-callback-url/stream" : "infuse://x-callback-url/play")
-      link?.queryItems = [URLQueryItem(name: "url", value: stream.string("url"))]
-      guard headers.isEmpty, let url = link?.url, UIApplication.shared.canOpenURL(url) else {
-        detailsNote = "External player unavailable. Choose Built-in in Settings."
+      guard headers.isEmpty else {
+        detailsNote = "This source requires request headers. Choose Built-in in Settings."
         return
       }
-      UIApplication.shared.open(url, options: [:])
+      prepareExternal(stream.string("url"), playerID: v.external)
       return
     }
     let p = playback
@@ -448,6 +479,7 @@ extension Browser {
     p.manual = false
     p.control = 0
     p.status = [:]
+    p.lastSaved = 0
     p.position = 0
     p.duration = 0
     p.lastTrack = ""
@@ -476,6 +508,7 @@ extension Browser {
         return
       }
       p.starting = false
+      self.saveActivity("Started", position: self.resume)
       self.loadSubtitles(token)
       #if DEBUG && targetEnvironment(simulator)
         if self.library.demo && CommandLine.arguments.contains("-no-english-forced") {
@@ -524,8 +557,11 @@ extension Browser {
     p.position = p.status.number("positionMs") / 1000
     p.duration = p.status.number("durationMs") / 1000
     if p.status.string("state") != "playing" {
-      closePlayer()
+      closePlayer(completed: p.status.string("reason") == "eof" && p.status.string("state") != "failed")
       return
+    }
+    if abs(p.position - p.lastSaved) >= 10 || (p.status["paused"] as? Bool == true && p.lastSaved != p.position) {
+      checkpoint()
     }
     if !p.manual {
       let track = Playback.best(p.tracks, viewer: library.viewer)
@@ -536,8 +572,13 @@ extension Browser {
     }
     if p.controls { render() }
   }
-  func closePlayer() {
+  func closePlayer(completed: Bool = false) {
     let p = playback
+    guard p.active else { return }
+    let finished = completed || p.status.string("reason") == "eof"
+    let canAdvance = completed && p.sleep == 0
+    if finished { saveActivity("Watched", position: 0, duration: p.duration) }
+    else { checkpoint() }
     p.session = UUID()
     p.timer?.invalidate()
     p.timer = nil
@@ -546,17 +587,7 @@ extension Browser {
     p.aspect = 0
     sheet = nil
     command("stop")
-    if var item = detail, !library.demo && p.position > 2 && p.duration > 0 {
-      item.resumeId = videoID
-      item.position = p.position
-      item.duration = p.duration
-      library.viewer.lists[0].removeAll { $0.id == item.id }
-      if p.position < p.duration * 0.95 { library.viewer.lists[0].insert(item, at: 0) }
-      library.viewer.lists[2].removeAll { ($0.resumeId ?? $0.id) == videoID }
-      library.viewer.lists[2].insert(item, at: 0)
-      library.viewer.lists[2] = Array(library.viewer.lists[2].prefix(100))
-      library.save()
-    }
+    if canAdvance { offerNext(completed: true) }
     render()
   }
   func playerInput(_ key: UIPress.PressType, _ dx: Int, _ dy: Int) {

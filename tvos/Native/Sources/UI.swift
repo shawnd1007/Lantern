@@ -221,8 +221,8 @@ extension Browser {
       .semibold, light, .left, lines: 2)
     label.sizeToFit()
     clip.text(
-      item.preview.field("imdbRating").isEmpty
-        ? item.info : item.year + " · IMDb " + item.preview.field("imdbRating"),
+      item.activity == nil ? (item.preview.field("imdbRating").isEmpty
+        ? item.info : item.year + " · IMDb " + item.preview.field("imdbRating")) : item.activityLabel,
       CGRect(x: 10, y: h + label.bounds.height + 7, width: w - 20, height: 22), 18, .regular, muted
     )
     if managing {
@@ -260,7 +260,9 @@ extension Browser {
   func grid(_ items: [Title], top: CGFloat = 322, first: Int = 3) {
     if items.isEmpty {
       canvas.text(
-        page == 4 || message.isEmpty ? "No titles here yet" : message,
+        page == 4 ? (library.viewer.lists[library.viewer.collection].isEmpty
+          ? ["Start a title to continue watching here.", "Choose Add to Watchlist on any movie or series.", "Playback and external player handoffs appear here."][library.viewer.collection]
+          : "No matches for this filter.") : (message.isEmpty ? "No titles here yet" : message),
         CGRect(x: 100, y: 520, width: 1720, height: 80), 40, .semibold, muted, .center)
       return
     }
@@ -301,7 +303,7 @@ extension Browser {
     }
     if let item = currentTitle {
       canvas.text(
-        item.name, CGRect(x: 490, y: 242, width: 920, height: 55), 29, .bold, light, .center)
+        [item.name, item.activityLabel, item.viewedAt.map { DateFormatter.localizedString(from: $0, dateStyle: .medium, timeStyle: .short) } ?? ""].filter { !$0.isEmpty }.joined(separator: "  ·  "), CGRect(x: 490, y: 242, width: 920, height: 55), 29, .bold, light, .center)
     }
     button(
       p.alphabetical ? "Sort: A–Z" : "Sort: Recent",
@@ -316,6 +318,7 @@ extension Browser {
 
 extension Browser {
   func render() {
+    if page == 5 { liveResults?.refresh() }
     let counts = rows
     cursor.row = min(cursor.row, counts.count - 1)
     cursor.col = min(cursor.col, counts[cursor.row] - 1)
@@ -374,8 +377,8 @@ extension Browser {
     var x: CGFloat = 91
     let service =
       homeServiceTask == nil ? featuredService?.name ?? "Streaming Services" : "Loading…"
-    for (i, name) in ["View details", "Movies", "TV Shows", "My Services", service].enumerated() {
-      let w: CGFloat = [244, 158, 188, 221, 287][i]
+    for (i, name) in ["View details", "Movies", "TV Shows", "My Services", service, "Watchlist"].enumerated() {
+      let w: CGFloat = [244, 158, 188, 221, 287, 204][i]
       button(name, CGRect(x: x, y: 491, width: w, height: 70), i == 0, cursor == Cursor(1, i))
       x += w + 18
     }
@@ -588,6 +591,8 @@ extension Browser {
       "Max quality": "Hide results above this resolution. Unlabeled results stay visible.",
       "Max file size": "Hide larger files when the provider supplies a size.",
       "Audio language": "Preferred audio for the built-in player when the track is available.",
+      "Auto-play next episode": "Start the next episode after completion. Press Back to cancel.",
+      "Infuse playlist": "Queue one more episode with Auto-play on. Requires Infuse 8.4.7 or later.",
       "Subtitle size": "Default caption size for the built-in player.",
       "Skip step": "Seconds per press when seeking with the built-in player.",
       "Hide words": "Hide results matching any of these terms.",

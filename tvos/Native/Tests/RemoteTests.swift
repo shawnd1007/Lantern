@@ -74,6 +74,13 @@ final class RemoteTests: XCTestCase {
     check("Library", "Library")
   }
 
+  func testSpeechRevisions() {
+    start(file: "CheckSpeech")
+    press(.right, 5)
+    press(.select)
+    check("Passed", "Speech checks")
+  }
+
   func testTabsAndLanguage() {
     start()
     for name in [
@@ -81,15 +88,13 @@ final class RemoteTests: XCTestCase {
     ] {
       press(.right)
       press(.select)
+      if name == "Search" {
+        XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 5))
+        XCTAssertFalse(app.alerts.firstMatch.exists)
+        press(.menu)
+      }
       check(name, name)
       press(.down)
-      if name == "Search" {
-        press(.select)
-        XCTAssertTrue(app.alerts.firstMatch.waitForExistence(timeout: 5))
-        press(.menu)
-        XCTAssertTrue(app.alerts.firstMatch.waitForNonExistence(timeout: 5))
-        check("Search titles", name)
-      }
       if name == "Discover" { shot("15 Discover") }
       if name == "Genres" {
         press(.select)
@@ -331,6 +336,8 @@ final class RemoteTests: XCTestCase {
     press(.menu)
     press(.right, 3)
     press(.select)
+    XCTAssertTrue(app.searchFields.firstMatch.waitForExistence(timeout: 5))
+    press(.menu)
     press(.down)
     press(.right)
     press(.select)
@@ -425,7 +432,7 @@ final class RemoteTests: XCTestCase {
     check("S6E1   Episode 1", "Episodes")
     press(.down)
     press(.select)
-    check("Watch  ·  Finding sources…", "Details")
+    check("Finding sources…", "Details")
     shot("09 Loading")
     check("Watch", "Details")
     shot("10 Ready")
@@ -460,7 +467,7 @@ final class RemoteTests: XCTestCase {
     press(.menu)
     check("Video", "Playback")
     press(.menu)
-    check("Watch", "Details")
+    check("Resume", "Details")
     press(.menu)
     check("Wednesday", "Library")
   }

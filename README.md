@@ -20,7 +20,7 @@
 | **Android phone and tablet** | [Download signed APK](https://github.com/shawnd1007/Lantern/releases/download/android-v0.6.11/Lantern-Player-0.6.11-android.apk) · [Release notes](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.11) | Android 8.0 or later and updated Android System WebView |
 | **Android TV and NVIDIA Shield** | [Download signed APK](https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk) · [TV setup](docs/getting-started.md#android-tv-and-nvidia-shield) | Android TV 8.0 or later and updated WebView |
 | **Amazon Fire TV** | Downloader code [**1999708**](https://aftv.news/1999708) · [Direct APK](https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk) · [Fire TV setup](docs/getting-started.md#amazon-fire-tv) | Compatible Android-based Fire TV devices running Fire OS 7 or later |
-| **Apple TV** | [Build native Lantern 0.6.9 (23) from source](tvos/Native/README.md) | tvOS 17 or later and device signing for personal sideloading. |
+| **Apple TV** | [Apple TV 0.6.9 (27)](https://github.com/shawnd1007/Lantern/releases/tag/tvos-v0.6.9-build.27) · [Build from source](tvos/Native/README.md) | tvOS 17 or later and device signing for personal sideloading. |
 | **iPhone** | [Download unsigned iPhone IPA](https://github.com/shawnd1007/Lantern/releases/download/apple-preview-v0.6.4/Lantern-0.6.4-iPhone-unsigned.ipa) · [Apple source and build guides](https://github.com/shawnd1007/Lantern/releases/download/apple-preview-v0.6.4/Lantern-0.6.4-Apple-source.zip) | iOS 17 or later and device signing for personal sideloading. |
 
 ## Screenshots
