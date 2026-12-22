@@ -226,6 +226,7 @@ final class MediaPlayback {
             });
             player.addListener(new Player.Listener() {
                 private boolean triedHls;
+                private final PauseRecovery recovery = new PauseRecovery();
 
                 @Override
                 public void onTracksChanged(Tracks tracks) {
@@ -255,7 +256,16 @@ final class MediaPlayback {
 
                 @Override
                 public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
-                    if (player == session) refreshTvSession();
+                    if (player != session || failed) return;
+                    long now = SystemClock.elapsedRealtime();
+                    if (!playWhenReady) {
+                        recovery.pause(now);
+                    } else if (startResult == null && session.getPlaybackState() != Player.STATE_ENDED &&
+                            recovery.resume(now, !live && !session.isCurrentMediaItemLive() &&
+                                    session.isCurrentMediaItemSeekable())) {
+                        setItem(live || session.isCurrentMediaItemLive() ? C.TIME_UNSET : session.getCurrentPosition());
+                    }
+                    refreshTvSession();
                 }
 
                 @Override
@@ -273,6 +283,17 @@ final class MediaPlayback {
                         subtitleAttachment = null;
                         setItem(session.getCurrentPosition());
                         return;
+                    }
+                    if (!failed && startResult == null &&
+                            ((error.errorCode >= PlaybackException.ERROR_CODE_IO_UNSPECIFIED &&
+                              error.errorCode <= PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE) ||
+                             error.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW ||
+                             error.errorCode == PlaybackException.ERROR_CODE_TIMEOUT)) {
+                        if (!session.getPlayWhenReady() && recovery.deferWhilePaused()) return;
+                        if (recovery.takeRetry(SystemClock.elapsedRealtime())) {
+                            setItem(live || session.isCurrentMediaItemLive() ? C.TIME_UNSET : session.getCurrentPosition());
+                            return;
+                        }
                     }
                     if (startResult != null && !triedHls && item.localConfiguration.mimeType == null &&
                             error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED) {

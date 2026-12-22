@@ -2,6 +2,10 @@
 
 Record user-visible features and fixes here when pushing them to GitHub. When publishing a build, include the same highlights in its release notes.
 
+## Android and TV 0.6.13 · build 24 · 2026-12-22
+
+- Resume seekable video from the paused position with a fresh connection after a pause of 30 seconds or longer. If the stream disconnects while paused, press Play to reconnect without leaving the player.
+
 ## Android and TV 0.6.11 · build 22 · 2026-12-17
 
 - Connect a premium Real-Debrid account on first launch or in **Add-ons → Quick Setup**. Enter your [personal API key](https://real-debrid.com/apitoken) and review the permission to share it with Real-Debrid, Torrentio and ElfHosted AIOStreams.
