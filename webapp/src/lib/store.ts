@@ -579,6 +579,17 @@ export function localWatchedIds(): Set<string> {
   return new Set(localPlaybackHistory().filter((item) => item.watched).map((item) => localPlaybackIdentity(item.type, item.resumeId)));
 }
 
+/** Explicit corrections can undo completion. Ordinary progress samples cannot. */
+export function correctEpisode(item: LocalPlaybackItem & { resumeId: string }, watched: boolean): void {
+  if (!canReadLocalHistory()) return;
+  const identity = localPlaybackIdentity(item.type, item.resumeId);
+  const rows = localPlaybackHistory().filter(row => localPlaybackIdentity(row.type, row.resumeId) !== identity);
+  try {
+    localStorage.setItem(scopedKey(HISTORY_KEY), JSON.stringify([{ ...item, watched, playedAt: Date.now() }, ...rows]));
+  } catch { return; }
+  if (watched && cwResumeId(item.id) === item.resumeId) clearProgress(item.id);
+}
+
 export function captureLocalPlayback(item: LocalPlaybackItem, admitted: () => boolean): (watched: boolean) => void {
   const key = scopedKey(HISTORY_KEY);
   const resumeId = item.resumeId ?? item.id;

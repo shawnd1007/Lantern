@@ -4,6 +4,15 @@ The [stable APK](https://github.com/shawnd1007/Lantern/releases/download/android
 
 Each Android version also has its own release and APK. For example, version 0.6.2 uses the tag `android-v0.6.2` and the filename `Lantern-Player-0.6.2-android.apk`. The separate `android-stable` release always uses `Lantern-Player.apk`. **Keep the tag and filename unchanged.** Its notes link to the exact versioned source and APK. The tag's source archive is from the creation of the channel. Use the linked versioned release for the source of the current APK.
 
+## TV remote regression test
+
+Run `GuideDeviceTest` on an empty, disposable Android TV emulator with the debug APK and its instrumentation APK installed. The test uses the first-run screen and writes synthetic history. Serve a seekable H.264 MP4 longer than 30 seconds as `/video.mp4` on a loopback HTTP server with byte ranges on port 18496. The test supplies the catalog and add-on responses in the WebView and uses native Media3 for playback.
+
+```powershell
+adb -s $serial reverse tcp:18496 tcp:18496
+adb -s $serial shell am instrument -w -e class org.lanternplayer.android.GuideDeviceTest org.lanternplayer.android.test/androidx.test.runner.AndroidJUnitRunner
+```
+
 ## Release procedure
 
 1. On `android-public`, increase both the Android version and its integer version code in `android/app/build.gradle`. Record the user-visible changes in `CHANGELOG.md`. Commit and push the source. Build, lint, and test that commit. Sign the release APK using Lantern's existing Android production key. Keep the key, password, credential files, and configured user profiles outside the checkout.

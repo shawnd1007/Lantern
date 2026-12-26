@@ -31,6 +31,8 @@ import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.ResolvingDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.DefaultRenderersFactory;
+import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.analytics.AnalyticsListener;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.source.LoadEventInfo;
@@ -197,8 +199,16 @@ final class MediaPlayback {
                 if ("https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme) || "data".equals(scheme)) return data;
                 throw new IOException("Unsupported media URL scheme");
             });
-            player = new ExoPlayer.Builder(activity)
-                    .setMediaSourceFactory(new DefaultMediaSourceFactory(networkAndSubtitles)).build();
+            ExoPlayer.Builder engine = new ExoPlayer.Builder(activity)
+                    .setMediaSourceFactory(new DefaultMediaSourceFactory(networkAndSubtitles));
+            if (television) {
+                // Some TV firmware advertises a decoder that cannot initialize for this profile.
+                engine.setRenderersFactory(new DefaultRenderersFactory(activity).setEnableDecoderFallback(true));
+                engine.setLoadControl(new DefaultLoadControl.Builder()
+                        .setBufferDurationsMs(15000, 35000, 1500, 3500)
+                        .setTargetBufferBytes(48 * 1024 * 1024).build());
+            }
+            player = engine.build();
             player.setAudioAttributes(AudioAttributes.DEFAULT, true);
             player.setHandleAudioBecomingNoisy(true);
             subtitleSelection = new SubtitleSelection(input.optString("subtitlesMode", "forced"),

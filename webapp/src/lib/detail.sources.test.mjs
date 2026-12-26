@@ -15,7 +15,7 @@ const mocks = {
   "../lib/desktop": `export const isDesktop=()=>false; export const nativePlaybackOwned=()=>false;`,
   "../lib/nativePlayer": `export const playNative=async(stream,title,options)=>{globalThis.detailFixture.played.push({url:stream.url,stream,title,options});};
     export const releaseNative=()=>{};`,
-  "../lib/store": `export const cwPosition=()=>globalThis.detailFixture.position??0; export const cwProgress=()=>0;
+  "../lib/store": `export const correctEpisode=()=>{}; export const cwPosition=()=>globalThis.detailFixture.position??0; export const cwProgress=()=>0;
     export const cwResumeId=()=>globalThis.detailFixture.resumeId??null;
     export const savedPlaybackSource=(type,title,video)=>{
       const fixture=globalThis.detailFixture;
@@ -50,6 +50,10 @@ registerHooks({ resolve(specifier, context, next) {
 } });
 class Element {
   innerHTML = "";
+  style = {};
+  classList = { contains: () => false };
+  appendChild(child) { this.innerHTML = child.innerHTML; }
+  addEventListener() {}
   dataset;
   constructor(dataset = {}) { this.dataset = dataset; }
   closest() { return this; }
@@ -57,7 +61,7 @@ class Element {
 }
 globalThis.HTMLElement = Element;
 const documentClasses = new Set();
-globalThis.document = { title: "", documentElement: { classList: { contains: entry => documentClasses.has(entry) } } };
+globalThis.document = { createElement: () => new Element(), title: "", documentElement: { classList: { contains: entry => documentClasses.has(entry) } } };
 const { openDetail, closeDetail, handleDetailClick } = await import("../views/detail.ts");
 const flush = () => new Promise(resolve => setImmediate(resolve));
 const action = (name, data = {}) => handleDetailClick(new Element({ action: name, ...data }));
@@ -231,8 +235,9 @@ test("Android TV plays the next unwatched episode from the series hero and still
   f.watched = new Set(["series:tt123:1:1"]);
   const host = new Element();
   await openDetail(host, [], "series", series.id);
-  assert.match(host.innerHTML, /data-action="play-episode" data-video-id="tt123:1:2"[^>]*>.*Play S1E2/);
-  await action("play-episode", { videoId: "tt123:1:2" });
+  await flush();
+  assert.match(host.innerHTML, /data-ep="tt123:1:2" data-seat="episodes"/);
+  await action("play-best");
   assert.equal(f.played[0].url, "https://media.invalid/tt123:1:2/0");
   assert.equal(f.played[0].options.item.resumeId, "tt123:1:2");
   assert.deepEqual(f.played[0].options.fallbacks.map(stream => stream.url), [
@@ -241,13 +246,14 @@ test("Android TV plays the next unwatched episode from the series hero and still
   await action("close-episode");
   f.resumeId = "tt123:1:3";
   await openDetail(host, [], "series", series.id);
-  assert.match(host.innerHTML, /data-action="play-episode" data-video-id="tt123:1:3"[^>]*>.*Resume S1E3/);
-  await action("play-episode", { videoId: "tt123:1:3" });
+  await flush();
+  assert.match(host.innerHTML, /data-ep="tt123:1:3" data-seat="episodes"/);
+  await action("play-best");
   assert.equal(f.played[1].options.item.resumeId, "tt123:1:3");
   await action("close-episode");
   await action("open-episode", { videoId: "tt123:1:1" });
   assert.equal(f.played.length, 2);
-  assert.match(host.innerHTML, /data-action="toggle-sources"/);
+  assert.match(host.innerHTML, /data-action="choose-source"/);
 });
 test("TV Watch can be pressed while S6E2 loads and starts that episode just once", async t => {
   documentClasses.add("lantern-android");
@@ -258,15 +264,13 @@ test("TV Watch can be pressed while S6E2 loads and starts that episode just once
   const pending = deferred();
   const f = fixture(() => later, async id => { assert.equal(id, videoId); return pending.promise; });
   const host = new Element();
-  await openDetail(host, [], "series", series.id);
-  await action("select-season", { season: "6" });
-  const loading = action("open-episode", { videoId });
-  assert.match(host.innerHTML, /class="btn-primary" data-action="play-best" aria-busy="true".*Watch/);
+  await openDetail(host, [], "series", series.id, videoId);
+  assert.match(host.innerHTML, /data-seat="0" data-action="play-best" aria-busy="true".*Watch/);
   await action("play-best");
   await action("play-best");
   assert.equal(f.played.length, 0);
   pending.resolve([group(videoId)]);
-  await loading;
+  await flush();
   assert.equal(f.played.length, 1);
   assert.equal(f.played[0].options.item.resumeId, videoId);
   assert.equal(f.played[0].url, "https://media.invalid/tt123:6:2/0");

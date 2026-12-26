@@ -710,3 +710,38 @@ html.lantern-android-tv {
 .lantern-android-tv .search-page .catalog-tv-search {
   margin-block: 0.65rem 1rem;
 }
+
+.fire-guide .fg-layout {
+  position:fixed; top:0; bottom:0; left:0; right:0; color:#fafafa; background:#000 center/cover;
+  display:grid; grid-template-columns:51% 45%; gap:4%; padding:6vh 4.8vw 5vh;
+  font: 500 1.24vw/1.25 sans-serif;
+}
+.fg-layout section { min-width:0; display:flex; flex-direction:column; overflow:hidden; padding:.4vw; }
+.fg-layout strong,.fg-layout h3,.fg-rows [data-seat] b { color:#ff8038 }
+.fg-layout h1,.fg-layout h2 { font:bold 3.35vw/1.08 serif; margin:1.7vh 0; }
+.fg-layout h1,.fg-layout h3,.fg-layout small,.fg-rows span,.fg-layout button {
+  overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+}
+.fg-layout h1,.fg-layout .meta-row,.fg-layout p { flex-shrink:1; overflow:hidden }
+.fg-layout .meta-row { font-size:1.3vw; display:flex; gap:1vw; }
+.fg-layout p { margin:1vh 0; }
+.fg-layout p b { display:inline-block; width:6vw; text-transform:capitalize; color:#bbb }
+.fg-layout .fg-copy { display:-webkit-box; -webkit-line-clamp:3; -webkit-box-orient:vertical; overflow:hidden; }
+.fg-layout p.fg-copy { margin:2.5vh 0; font-size:1.38vw }
+.fg-layout article { margin-top:auto; border-top:1px solid #555; height:18vh; flex:none }
+.fg-layout h3 { margin:2vh 0 1vh; font-size:1.7vw }
+.fg-layout small { display:block; margin-top:2vh; color:#bbb; font-size:1.13vw; flex:none }
+.fg-layout header { display:flex; justify-content:space-between; align-items:center }
+.fg-layout h2 { font-size:2.45vw; margin:0 }
+.fg-buttons,.fg-seasons,.fg-rows { display:grid; gap:.8vw; flex:none }
+.fg-buttons { grid-template-columns:28% 40% 28% }
+.fg-layout button { border:none; border-radius:4vw; background:#181818; color:white; font:bold 1.1vw sans-serif; height:5.6vh; padding:0 .4vw }
+.fg-layout button:disabled { color:#888 }
+.fg-seasons { grid-template-columns:repeat(8,1fr); margin:3.2vh 0 2.8vh }
+.fg-seasons [data-seat] { background:#ff8038; color:black }
+.fg-rows { grid-template-rows:repeat(6,1fr); height:64vh }
+.fg-rows button { display:flex; align-items:center; height:100%; min-height:0; background:rgba(19,19,19,.91); border-radius:1vw; font-size:1.42vw; text-align:left }
+.fg-rows b { flex:none; width:5.5vw; text-align:center; color:#bbb }
+.fg-rows small { margin-top:1vh; font-weight:400 }
+.fg-rows [data-seat] { background:#333 }
+html.tv .fire-guide .fg-layout button:focus { outline:.22vw solid white!important; outline-offset:.07vw!important; transform:none!important; box-shadow:none!important }

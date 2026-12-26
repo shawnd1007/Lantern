@@ -156,6 +156,12 @@ function install(host: AndroidWindow, port: AndroidPort, tv: boolean): void {
       return true;
     }
     if (tv && !document.querySelector("#player:not(.hidden)")) {
+      // Dispatch directly. Old WebViews can also run the document Escape handler
+      // after handling a synthetic key at the document capture phase.
+      const guide = document.querySelector("#detail-host.active [data-guide-back]");
+      if (guide && !guide.dispatchEvent(new CustomEvent("guide-key", {
+        detail: { key: "Escape" }, cancelable: true,
+      }))) return true;
       if (document.querySelector("#detail-host.active") && history.length > 1) return false;
       if (location.hash === "" || location.hash === "#/") return "exit";
     }

@@ -24,7 +24,7 @@ import { play, setSkipSegments, currentPlayToken, close as closePlayer, isPlayer
 import { isDesktop, nativePlaybackOwned } from "../lib/desktop";
 import { playNative, releaseNative } from "../lib/nativePlayer";
 import { externalPlaybackMessage, openInExternalPlayer } from "../lib/androidExternal";
-import { cwPosition, cwProgress, cwResumeId, inLibrary, toggleLibrary, hasNativeAccountProjection, localPlaybackIdentity, localWatchedIds,
+import { correctEpisode, cwPosition, cwProgress, cwResumeId, inLibrary, toggleLibrary, hasNativeAccountProjection, localPlaybackIdentity, localWatchedIds,
   canEditAccountWatchlist, inAccountWatchlist, setAccountWatchlist, savedPlaybackSource, capturePlaybackSource } from "../lib/store";
 import { describeSource, findPreferredSource, sameSourceEdition, sourcePreferenceLabel } from "../lib/sourcePreference";
 import { getSettings } from "../lib/settings";
@@ -53,6 +53,8 @@ interface DetailState {
   pickerOpen: boolean;
   pickerTier: string | null;
   selectedSeason: number | null;
+  guideSeat?: string;
+  guideTimer?: number;
   openEpisode: Video | null;
   ratings: Ratings | null; // MDBList IMDb/RT/TMDB, fetched async when an MDBList key is set
   similar: MetaItem[]; // "More Like This" - keyless Cinemeta genre catalog, fetched async
@@ -76,6 +78,7 @@ let streamReqToken = 0;
 export async function openDetail(host: HTMLElement, installed: Addon[], type: string, id: string, videoId?: string): Promise<void> {
   addons = installed;
   hostEl = host;
+  if (fireTv()) host.style.zIndex = "";
   streamReqToken++; // navigating to a new title invalidates any prior in-flight stream fetch
   state = {
     type,
@@ -109,6 +112,11 @@ export async function openDetail(host: HTMLElement, installed: Addon[], type: st
   // A movie loads its streams immediately; a series waits until an episode is opened.
   if (!isSeries(type, meta)) {
     void loadStreams(type, id);
+  } else if (fireTv()) {
+    const videos = meta.videos!;
+    const initial = (videoId && videos.find(v => localPlaybackIdentity(type, v.id) === localPlaybackIdentity(type, videoId)))
+      || seriesPrimaryEpisode(videos)?.video || sortedVideos(videos)[0];
+    void openEpisode(initial.id);
   } else if (videoId) {
     const resumeKey = localPlaybackIdentity(type, videoId);
     const video = meta.videos?.find((entry) => localPlaybackIdentity(type, entry.id) === resumeKey);
@@ -193,7 +201,7 @@ async function loadStreams(type: string, id: string, playWhenReady = false): Pro
   render();
   // The series and all its episodes can share a route. Start on Watch once, even if
   // Episodes was previously focused. Later redraws respect any deliberate D-pad move.
-  if (hostEl && isAndroidEpisode() && !isPlayerOpen()) {
+  if (hostEl && !fireTv() && isAndroidEpisode() && !isPlayerOpen()) {
     hostEl.scrollTop = 0;
     const watch = hostEl.querySelector<HTMLElement>('[data-action="play-best"]');
     if (document.documentElement.classList.contains("lantern-android-phone")) {
@@ -225,6 +233,7 @@ export function closeDetail(): void {
   trailerAbort = null;
   state = null;
   addons = [];
+  if (hostEl && fireTv()) hostEl.style.zIndex = "";
   hostEl = null;
 }
 
@@ -235,6 +244,25 @@ export async function handleDetailClick(target: EventTarget | null): Promise<boo
   if (!hit) return false;
 
   switch (hit.action) {
+    case "guide-return":
+      state.showAllSources = state.pickerOpen = state.watchWhenReady = false;
+      state.guideSeat = "2";
+      render();
+      return true;
+    case "guide-mark": {
+      const v = state.openEpisode;
+      const m = state.meta;
+      if (m && v) {
+        correctEpisode({ id: m.id, type: m.type, name: m.name, poster: m.poster, resumeId: v.id,
+          episode: `S${v.season ?? 0}E${v.episode ?? 0}` }, !localWatchedIds().has(localPlaybackIdentity(m.type, v.id)));
+        render();
+      }
+      return true;
+    }
+    case "guide-next": {
+      const next = state.openEpisode && nextEpisode(state.openEpisode);
+      return next ? openEpisode(next.id) : true;
+    }
     case "play-best":
       return playBest();
     case "play-external":
@@ -346,6 +374,10 @@ function renderSeries(host: HTMLElement, meta: MetaItem): void {
   const seasons = seasonsOf(videos);
   if (state.selectedSeason === null || !seasons.includes(state.selectedSeason)) {
     state.selectedSeason = defaultSeason(seasons);
+  }
+  if (fireTv() && state.openEpisode) {
+    renderGuide(host, meta, seasons, state.openEpisode);
+    return;
   }
   const open = state.openEpisode;
   const logo = httpUrl(meta.logo);
@@ -1093,6 +1125,13 @@ async function playTrailer(): Promise<boolean> {
   // it straight to the <video> element (no hls.js). No CW item / subtitles: a trailer must not record
   // Continue Watching progress or pull subtitle tracks.
   if (state.trailerUrl) {
+    if (fireTv() && state.openEpisode) {
+      const owner = state;
+      await playNative({url: state.trailerUrl}, state.meta.name + " · Trailer", {
+        onClose: () => { if (state === owner) render(); },
+      });
+      return true;
+    }
     await play(state.trailerUrl, `${state.meta.name} · Trailer`);
     return true;
   }
@@ -1116,6 +1155,8 @@ async function openEpisode(videoId: string | undefined, playWhenReady = false): 
   if (!videoId || !detail?.meta) return true;
   const episode = detail.meta.videos?.find((v) => v.id === videoId);
   if (!episode) return true;
+  if (detail.guideTimer !== undefined) clearTimeout(detail.guideTimer);
+  detail.guideSeat = "0";
   detail.openEpisode = episode;
   detail.selectedSeason = episode.season ?? 0;
   detail.showAllSources = false;
@@ -1148,4 +1189,153 @@ async function closeEpisode(): Promise<boolean> {
     else row?.focus();
   }
   return true;
+}
+function fireTv(): boolean {
+  return document.documentElement.classList.contains("lantern-android-tv");
+}
+
+function renderGuide(host: HTMLElement, meta: MetaItem, seasons: number[], current: Video): void {
+  const owner = state!;
+  const seat = owner.guideSeat ?? "0";
+  const season = current.season ?? 0;
+  const episodes = episodesForSeason(meta.videos!, season);
+  const i = episodes.indexOf(current);
+  const s = seasons.indexOf(season);
+  const watched = localWatchedIds();
+  const seen = (v: Video) => watched.has(localPlaybackIdentity(meta.type, v.id));
+  const title = (v: Video) => escapeHtml(v.title || v.name || "Episode " + (v.episode ?? 0));
+  const bg = httpUrl(meta.background) || httpUrl(current.thumbnail) || httpUrl(meta.poster);
+  const groups = rankedFiltered();
+  const source = sourceForPlayback(groups);
+  const count = groups.reduce((sum,g) => sum + g.streams.length, 0);
+  const panel = owner.showAllSources || owner.pickerOpen;
+  const browsing = seat === "episodes" || seat === "seasons";
+  const start = Math.max(0, Math.min(i - 2, episodes.length - 6));
+  const first = Math.max(0, Math.min(s - 3, seasons.length - 8));
+  const pos = cwPosition(current.id);
+  const watch = owner.watchWhenReady ? "Starting…" : pos ? "Resume " + formatTime(pos) : "Watch";
+  const button = (id: string, action: string, text: string) =>
+    `<button data-seat="${id}" data-action="${action}" ${id === "0" && owner.streamsLoading ? 'aria-busy="true"' : ""} ${action ? "" : "disabled"}>${text}</button>`;
+  const credit = (category: string) => credits(meta, category === "cast" ? ["cast","actors","actor"] : ["writer","writers"])
+    .slice(0,3).map(escapeHtml).join(", ");
+  const facts = ["cast", "writer"].map(k => credit(k) ? `<p><b>${k}</b> ${credit(k)}</p>` : "").join("");
+  const old = (document.activeElement as HTMLElement)?.dataset;
+  const guide = document.createElement("div");
+  guide.className = "fire-guide";
+  if (panel || browsing || owner.watchWhenReady) guide.dataset.guideBack = "";
+  if (panel) {
+    guide.innerHTML = detailShell(bg, "", `<h2>S${season}E${current.episode ?? 0} · ${title(current)}</h2>
+      ${heroActions(groups, source, "")}${externalPlayerStatus()}${streamStatusNote(groups, source)}
+      ${streamPanel(groups, source.saved ? source.stream : undefined)}`);
+    guide.querySelector(".detail-page-back")?.setAttribute("data-action","guide-return");
+  } else {
+    guide.innerHTML = `<div class="fg-layout" style="background-image:linear-gradient(90deg,#000 20%,rgba(0,0,0,.65)),linear-gradient(transparent,#000),${bg ? escapeHtml(cssImageURL(bg)) : "none"}">
+      <section><strong>SERIES　 /　 ${seasons.length} SEASON${seasons.length === 1 ? "" : "S"}</strong>
+      <h1>${escapeHtml(meta.name)}</h1>${metaRow(meta)}
+      <p class="fg-copy">${escapeHtml(meta.description || "")}</p>${facts}
+      <article><h3>S${season}E${current.episode ?? 0}　${title(current)}</h3>
+      <div class="fg-copy">${escapeHtml(current.overview || current.description || "")}</div></article>
+      <div class="fg-buttons">
+      ${button("0", !count && !owner.streamsLoading ? "refresh-sources" : "play-best", !count && !owner.streamsLoading ? "Retry sources" : watch)}
+      ${button("1","toggle-library", inLibrary(meta.id) ? "Remove from Watchlist" : "Add to Watchlist")}
+      ${button("2","choose-source",count ? "Sources (" + count + ")" : "Sources")}
+      ${button("3",owner.trailerUrl ? "play-trailer" : "","Trailer")}
+      ${button("4","guide-mark",seen(current) ? "Mark unwatched" : "Mark watched")}
+      ${button("5",nextEpisode(current) ? "guide-next" : "", "Next Episode")}
+      </div><small>${owner.streamsLoading ? "Finding sources…" : !count ? "No playable sources" : source.stream ? escapeHtml(watchLabel(source.stream)) : "Choose a source"}　 ·　↑ Episodes</small></section>
+      <section><header><h2>${season ? "Season " + season : "Specials"}</h2>${i+1} / ${episodes.length} episodes</header>
+      <div class="fg-seasons">${seasons.slice(first,first+8).map(n =>
+        `<button data-season="${n}" ${season === n ? 'data-seat="seasons"' : ""}>S${n}</button>`).join("")}</div>
+      <div class="fg-rows">${episodes.slice(start,start+6).map(v =>
+        `<button data-ep="${escapeHtml(v.id)}" ${current === v ? 'data-seat="episodes"' : ""}><b>E${v.episode ?? 0}</b><span>${title(v)}
+        <small>${escapeHtml(v.released?.slice(0,10) || "")} ${v.imdbRating ? " · ★ " + escapeHtml(String(v.imdbRating)) : ""}${seen(v) ? " · ✓ Watched" : ""}</small></span></button>`).join("")}</div>
+      <small>${seat === "seasons" ? "← → Change season　 ↓ Episodes" : "← Controls　 ↑ ↓ Episodes　 → Seasons"}</small></section></div>`;
+  }
+  // Above the TV brand and tab bars, below the native player.
+  host.style.zIndex = panel ? "" : "17";
+  host.innerHTML = "";
+  host.appendChild(guide);
+  const focus = (id: string) => {
+    const target = guide.querySelector<HTMLButtonElement>(`[data-seat="${id}"]:not(:disabled)`);
+    if (!target) return;
+    owner.guideSeat = id;
+    if (panel || id === "episodes" || id === "seasons" || owner.watchWhenReady) guide.dataset.guideBack = "";
+    else delete guide.dataset.guideBack;
+    target.focus({preventScroll:true});
+  };
+  if (!isPlayerOpen() && host.classList.contains("active")) {
+    if (!panel) { host.scrollTop = 0; focus(seat); }
+    else {
+      const actions = Array.from(guide.querySelectorAll<HTMLButtonElement>("button:not(:disabled)"));
+      (actions.find(b => b.dataset.action === old?.action && b.dataset.index === old?.index && b.dataset.base === old?.base)
+        ?? guide.querySelector<HTMLButtonElement>('[data-action="play-stream"]') ?? actions[0])?.focus();
+    }
+  }
+
+  // Invalidate immediately, even when delaying network work during held D-pad input.
+  function preview(video: Video | undefined, id: string) {
+    if (!video || video === current) return;
+    window.clearTimeout(owner.guideTimer);
+    const token = ++streamReqToken;
+    owner.openEpisode = video;
+    owner.selectedSeason = video.season ?? 0;
+    owner.guideSeat = id;
+    owner.sourceFilter = owner.pickerTier = null;
+    owner.groups = [];
+    owner.streamsLoading = true;
+    owner.watchWhenReady = false;
+    owner.guideTimer = window.setTimeout(() => {
+      if (state === owner && token === streamReqToken) void loadStreams(owner.type, video.id, owner.watchWhenReady);
+    }, 240);
+    render();
+  }
+  guide.onclick = event => {
+    const hit = (event.target as Element).closest("button")?.dataset;
+    if (hit?.ep) { preview(episodes.find(v => v.id === hit.ep),"0"); if (hit.ep === current.id) focus("0"); }
+    if (hit?.season) preview(episodesForSeason(meta.videos!,Number(hit.season))[0],"seasons");
+  };
+  guide.addEventListener("guide-key", event => {
+    const key = (event as CustomEvent<KeyboardEvent>).detail;
+    const id = owner.guideSeat ?? "0";
+    const back = !key.key.startsWith("Arrow") && key.key !== "Enter";
+    if (panel && !back) return;
+    if (back && !guide.hasAttribute("data-guide-back")) return;
+    event.preventDefault();
+    if (back) {
+      owner.guideSeat = panel ? "2" : "0";
+      owner.showAllSources = owner.pickerOpen = owner.watchWhenReady = false;
+      render();
+      return;
+    }
+    if (owner.watchWhenReady && key.key !== "Enter") {
+      owner.watchWhenReady = false;
+      const watch = guide.querySelector('[data-seat="0"]');
+      if (watch) watch.textContent = "Watch";
+    }
+    const left = key.key === "ArrowLeft", right = key.key === "ArrowRight";
+    const up = key.key === "ArrowUp", down = key.key === "ArrowDown";
+    if (key.key === "Enter" && key.repeat) return;
+    if (id === "seasons") {
+      if (down || key.key === "Enter") focus("episodes");
+      else if (left || right) {
+        const n = seasons[s + (left ? -1 : 1)];
+        if (n !== undefined) preview(episodesForSeason(meta.videos!,n)[0],"seasons");
+      }
+    } else if (id === "episodes") {
+      if (right || (up && !i)) focus("seasons");
+      else if (up || down) preview(episodes[i + (up ? -1 : 1)],id);
+      else focus("0");
+    } else {
+      const n = Number(id);
+      if (key.key === "Enter") guide.querySelector<HTMLButtonElement>(`[data-seat="${id}"]`)?.click();
+      else if ((up && n < 3) || (right && n % 3 === 2)) focus("episodes");
+      else if (left || right) {
+        for (let j=n+(left?-1:1); Math.floor(j/3) === Math.floor(n/3); j+=left?-1:1) {
+          focus(String(j));
+          if (owner.guideSeat !== id) return;
+        }
+        if (right) focus("episodes");
+      } else if (up || down) focus(String(n + (up ? -3 : 3)));
+    }
+  });
 }

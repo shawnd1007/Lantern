@@ -336,13 +336,17 @@ public final class MainActivity extends Activity {
             if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
                 playbackBackPressed = media != null && media.hasActivePlayer();
             }
-            if (playbackBackPressed) {
-                if (event.getAction() == KeyEvent.ACTION_UP) {
-                    playbackBackPressed = false;
-                    if (!event.isCanceled()) dispatchRemote("back");
+            // Older WebViews may deliver a DOM Back key AND navigate history.
+            // After the IME has had first refusal, route one command on release.
+            if (event.getAction() == KeyEvent.ACTION_UP) {
+                boolean playback = playbackBackPressed;
+                playbackBackPressed = false;
+                if (!event.isCanceled()) {
+                    if (playback) dispatchRemote("back");
+                    else onBackPressed();
                 }
-                return true;
             }
+            return true;
         }
         String remoteAction = switch (event.getKeyCode()) {
             case KeyEvent.KEYCODE_MENU -> "menu";

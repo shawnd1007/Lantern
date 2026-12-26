@@ -473,6 +473,16 @@ function onKeydown(e: KeyboardEvent): void {
     return;
   }
 
+  if (androidTv && scopeRoots()[0]?.id === "detail-host" && !editing &&
+      /^(Arrow(Left|Right|Up|Down)|Enter|Escape|Backspace|BrowserBack|GoBack)$/.test(e.key)) {
+    const guide = document.querySelector<HTMLElement>("#detail-host.active .fire-guide");
+    if (guide && !guide.dispatchEvent(new CustomEvent("guide-key", { detail: e, cancelable: true }))) {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      return;
+    }
+  }
+
   // BACK first, on every surface (including over the player).
   if (
     e.keyCode === KEY_BACK_WEBOS ||
@@ -551,6 +561,10 @@ function closeRemoteMenu(): void {
 function onAndroidRemote(event: Event): void {
   const action = (event as CustomEvent<string>).detail;
   if (isPlayerOpen()) return;
+  if ((action === "play" || action === "playpause") && scopeRoots()[0]?.id === "detail-host") {
+    document.querySelector<HTMLButtonElement>('.fg-layout [data-action="play-best"]')?.click();
+    return;
+  }
   if (action !== "menu") return;
   if (document.querySelector(".ctx-menu")) { closeRemoteMenu(); return; }
   const poster = document.activeElement?.closest<HTMLElement>(".poster, a.library-card");

@@ -2,6 +2,13 @@
 
 Record user-visible features and fixes here when pushing them to GitHub. When publishing a build, include the same highlights in its release notes.
 
+## Android and TV 0.6.14 · build 25 · 2026-12-26
+
+- Browse seasons, episodes and the selected episode’s description together on Fire TV and Android TV. The white outline follows the remote. Orange marks the selected season and episode.
+- From Watch, press Up to browse episodes. Press Right for seasons, Left or Right to switch seasons, then Down to browse. Select or Left returns to Watch. Play/Pause starts the selected episode directly.
+- Use Mark watched or Mark unwatched to correct local history. Choose Sources for manual playback, quality and external player options.
+- Rapid browsing discards stale source results before they can change the selected stream. TV playback can try another available decoder if initialization fails and uses a smaller buffering target.
+
 ## Android and TV 0.6.13 · build 24 · 2026-12-22
 
 - Resume seekable video from the paused position with a fresh connection after a pause of 30 seconds or longer. If the stream disconnects while paused, press Play to reconnect without leaving the player.
