@@ -42,6 +42,19 @@ public class GuideDeviceTest {
         return field;
     }
 
+    @Test public void providerErrorUrls() {
+        for (String url : new String[]{
+                "https://slate.elfhosted.com/v1.5.0/master.m3u8?ticket=test",
+                "https://proxy.invalid/path/slate.m3u8?ticket=test",
+                "https://proxy.invalid/video?ref=infringing_file",
+                "https://proxy.invalid/static/infringing_file.mp4",
+                "https://proxy.invalid/static/download_failed.mp4"}) {
+            assertTrue(url, MediaPlayback.isErrorClip(android.net.Uri.parse(url)));
+        }
+        assertFalse(MediaPlayback.isErrorClip(android.net.Uri.parse("https://slate.elfhosted.com.example/movie.mp4")));
+        assertFalse(MediaPlayback.isErrorClip(android.net.Uri.parse("https://example.org/movie?title=infringing_file")));
+    }
+
     @Test public void remoteGuide() throws Exception {
         var context = runner.getTargetContext();
         var activity = (MainActivity) runner.startActivitySync(new Intent(context, MainActivity.class)
@@ -67,7 +80,7 @@ public class GuideDeviceTest {
                   if(url.includes('/stream/')){
                     requests.push(url);
                     if(url.endsWith(':1:1.json'))await new Promise(r=>setTimeout(r,1500));
-                    return {streams:[{name:'720p',url:'http://127.0.0.1:18496/video.mp4?episode='+url.split('/').pop()}]};
+                    return {streams:[{name:'720p',url:'http://127.0.0.1:18496/reject'}, {name:'720p',url:'http://127.0.0.1:18496/video.mp4?episode='+url.split('/').pop()}]};
                   }
                   return {};
                 };
@@ -122,6 +135,7 @@ public class GuideDeviceTest {
             await("document.querySelector('#player:not(.hidden)')");
             assertEquals("true",eval("requests[requests.length-1].endsWith(':9:3.json')"));
             await("window.lantern.status().then(s=>window.sample=s) && (window.sample||{}).positionMs>0");
+            assertEquals("90000",eval("window.sample.durationMs"));
             press(85);
             await("window.lantern.status().then(s=>window.sample=s) && (window.sample||{}).paused");
             press(90);

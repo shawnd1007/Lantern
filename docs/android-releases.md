@@ -6,7 +6,7 @@ Each Android version also has its own release and APK. For example, version 0.6.
 
 ## TV remote regression test
 
-Run `GuideDeviceTest` on an empty, disposable Android TV emulator with the debug APK and its instrumentation APK installed. The test uses the first-run screen and writes synthetic history. Serve a seekable H.264 MP4 longer than 30 seconds as `/video.mp4` on a loopback HTTP server with byte ranges on port 18496. The test supplies the catalog and add-on responses in the WebView and uses native Media3 for playback.
+Run `GuideDeviceTest` on an empty, disposable Android TV emulator with the debug APK and its instrumentation APK installed. The test uses the first-run screen and writes synthetic history. Use a loopback HTTP server with byte ranges on port 18496. Serve a seekable 90-second H.264 MP4 at `/video.mp4`. Redirect `/reject` (HTTP 302) to `/static/infringing_file.mp4` serving a 45-second MP4. Both clips exceed the short-video threshold. The test checks that automatic playback reaches the 90-second clip. The test supplies the catalog and add-on responses in the WebView and uses native Media3 for playback.
 
 ```powershell
 adb -s $serial reverse tcp:18496 tcp:18496

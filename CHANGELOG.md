@@ -2,6 +2,10 @@
 
 Record user-visible features and fixes here when pushing them to GitHub. When publishing a build, include the same highlights in its release notes.
 
+## Android and TV 0.6.15 · build 26 · 2026-12-27
+
+- Automatic playback now skips recognized provider error videos, including ElfHosted “Content unavailable” redirects, and tries the next eligible source. Manual source selection still plays only the source you choose.
+
 ## Android and TV 0.6.14 · build 25 · 2026-12-26
 
 - Browse seasons, episodes and the selected episode’s description together on Fire TV and Android TV. The white outline follows the remote. Orange marks the selected season and episode.

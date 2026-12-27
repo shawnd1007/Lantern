@@ -27,16 +27,16 @@ import androidx.media3.common.TrackSelectionOverride;
 import androidx.media3.common.TrackSelectionParameters;
 import androidx.media3.common.Tracks;
 import androidx.media3.common.util.UnstableApi;
+import androidx.media3.datasource.DataSource;
+import androidx.media3.datasource.DataSpec;
+import androidx.media3.datasource.TransferListener;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.datasource.ResolvingDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.DefaultRenderersFactory;
 import androidx.media3.exoplayer.DefaultLoadControl;
-import androidx.media3.exoplayer.analytics.AnalyticsListener;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
-import androidx.media3.exoplayer.source.LoadEventInfo;
-import androidx.media3.exoplayer.source.MediaLoadData;
 import androidx.media3.ui.AspectRatioFrameLayout;
 import androidx.media3.ui.PlayerView;
 import androidx.media3.ui.SubtitleView;
@@ -130,7 +130,7 @@ final class MediaPlayback {
     private static final long START_TIMEOUT_MS = 20000;
     private static final int SUBTITLE_LOAD_BUDGET_MS = 5000;
     private static final Pattern ERROR_CLIP = Pattern.compile(
-            "/static/(?:401|403|429|500|content_proxy_limit_reached|download_failed|downloading|no_matching_file|" +
+            "/static/(?:401|403|429|500|content_proxy_limit_reached|download_failed|downloading|infringing_file|no_matching_file|" +
                     "payment_required|store_limit_exceeded|unavailable_for_legal_reasons)\\.mp4$", Pattern.CASE_INSENSITIVE);
     private final Activity activity;
     private final FrameLayout root;
@@ -193,7 +193,7 @@ final class MediaPlayback {
             if ("https".equalsIgnoreCase(uri.getScheme())) {
                 http.setDefaultRequestProperties(playbackHeaders(input.optJSONObject("headers")));
             }
-            DefaultDataSource.Factory mediaData = new DefaultDataSource.Factory(activity, http);
+            DefaultDataSource.Factory mediaData = new DefaultDataSource.Factory(activity, () -> new CheckedSource(http.createDataSource()));
             ResolvingDataSource.Factory networkAndSubtitles = new ResolvingDataSource.Factory(mediaData, data -> {
                 String scheme = data.uri.getScheme();
                 if ("https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme) || "data".equals(scheme)) return data;
@@ -228,12 +228,6 @@ final class MediaPlayback {
             }
             boolean live = input.optBoolean("live");
             boolean longForm = input.optBoolean("longForm");
-            player.addAnalyticsListener(new AnalyticsListener() {
-                @Override
-                public void onLoadCompleted(EventTime event, LoadEventInfo load, MediaLoadData data) {
-                    if (player == session && isErrorClip(load.uri)) failed();
-                }
-            });
             player.addListener(new Player.Listener() {
                 private boolean triedHls;
                 private final PauseRecovery recovery = new PauseRecovery();
@@ -336,10 +330,42 @@ final class MediaPlayback {
         player.prepare();
     }
 
-    private static boolean isErrorClip(Uri uri) {
+    static boolean isErrorClip(Uri uri) {
+        if (uri == null) return false;
+        if ("slate.elfhosted.com".equalsIgnoreCase(uri.getHost())) return true;
         String path = uri.getPath();
-        return path != null && ("slate.elfhosted.com".equalsIgnoreCase(uri.getHost()) && "/slate.m3u8".equals(path) ||
-                ERROR_CLIP.matcher(path).find());
+        if (path != null && (ERROR_CLIP.matcher(path).find() || path.endsWith("/slate.m3u8"))) return true;
+        if (!uri.isHierarchical() || uri.getEncodedQuery() == null) return false;
+        for (String key : new String[]{"ref", "error", "code", "error_code"}) {
+            if ("infringing_file".equalsIgnoreCase(uri.getQueryParameter(key))) return true;
+        }
+        return false;
+    }
+
+    // A valid video response can be a provider error. Check the final URL before
+    // Media3 reads the first frame, even for live playlists and long-lived loads.
+    private static final class CheckedSource implements DataSource {
+        private final DataSource source;
+        CheckedSource(DataSource source) { this.source = source; }
+
+        @Override public long open(DataSpec spec) throws IOException {
+            rejectClip(spec.uri);
+            long length = source.open(spec);
+            rejectClip(source.getUri());
+            return length;
+        }
+
+        private static void rejectClip(Uri uri) throws IOException {
+            if (isErrorClip(uri)) throw new java.io.FileNotFoundException("Provider returned an error video");
+        }
+
+        @Override public void addTransferListener(TransferListener listener) { source.addTransferListener(listener); }
+        @Override public int read(byte[] data, int offset, int length) throws IOException {
+            return source.read(data, offset, length);
+        }
+        @Override public Uri getUri() { return source.getUri(); }
+        @Override public Map<String, java.util.List<String>> getResponseHeaders() { return source.getResponseHeaders(); }
+        @Override public void close() throws IOException { source.close(); }
     }
 
     private static Map<String, String> playbackHeaders(JSONObject hints) {
