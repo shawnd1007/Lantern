@@ -134,6 +134,10 @@ export interface MpvStatus {
   sleep?: { option: "off" | "end" | 15 | 30 | 60 | 90 | 120; deadline?: number };
   paused?: boolean;
   volume?: number;
+  streamStats?: {
+    mbps: number; bufferMs: number; stalls: number; dropped: number; underruns: number;
+    lastMbps?: number; video?: string; audio?: string; height?: number; videoMbps?: number;
+  };
   positionMs?: number;
   durationMs?: number;
   seekable?: boolean;

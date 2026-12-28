@@ -749,3 +749,15 @@ html.lantern-android-tv {
 .fg-rows small { margin-top:1vh; font-weight:400 }
 .fg-rows [data-seat] { background:#333 }
 html.tv .fire-guide .fg-layout button:focus { outline:.22vw solid white!important; outline-offset:.07vw!important; transform:none!important; box-shadow:none!important }
+
+.lantern-android-tv [data-stream-stats] {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  white-space: pre-line;
+  text-align: center;
+  font-size: 1.8vh;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  color: #e5efff;
+}
+.lantern-android-tv [data-stream-stats]:empty { display: none; }

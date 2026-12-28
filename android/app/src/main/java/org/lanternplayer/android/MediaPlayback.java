@@ -148,6 +148,9 @@ final class MediaPlayback {
     private final Runnable startTimeout = () -> failed();
     private final ExecutorService subtitleNetwork = Executors.newFixedThreadPool(4);
     private ExoPlayer player;
+    private StreamRate rate;
+    private int stalls, dropped, underruns;
+    private double lastStallRate;
     private MediaItem item;
     private PendingSubtitles pendingSubtitles;
     private SubtitleAttachment subtitleAttachment;
@@ -198,7 +201,10 @@ final class MediaPlayback {
             if ("https".equalsIgnoreCase(uri.getScheme())) {
                 http.setDefaultRequestProperties(playbackHeaders(input.optJSONObject("headers")));
             }
-            DefaultDataSource.Factory mediaData = new DefaultDataSource.Factory(activity, () -> new CheckedSource(http.createDataSource()));
+            StreamRate meter = television ? new StreamRate(SystemClock.elapsedRealtime()) : null;
+            rate = meter;
+            stalls = dropped = underruns = 0;
+            DefaultDataSource.Factory mediaData = new DefaultDataSource.Factory(activity, () -> new CheckedSource(http.createDataSource(), meter));
             ResolvingDataSource.Factory networkAndSubtitles = new ResolvingDataSource.Factory(mediaData, data -> {
                 String scheme = data.uri.getScheme();
                 if ("https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme) || "data".equals(scheme)) return data;
@@ -227,6 +233,14 @@ final class MediaPlayback {
             setSubtitleScale(input.optDouble("subtitleScale", 1));
             startResult = result;
             ExoPlayer session = player;
+            if (television) session.addAnalyticsListener(new androidx.media3.exoplayer.analytics.AnalyticsListener() {
+                @Override public void onDroppedVideoFrames(EventTime time, int count, long elapsedMs) {
+                    if (player == session) dropped += count;
+                }
+                @Override public void onAudioUnderrun(EventTime time, int size, long durationMs, long sinceFeedMs) {
+                    if (player == session) underruns++;
+                }
+            });
             if (tvSession != null) {
                 tvSession.setMetadata(new MediaMetadata.Builder()
                         .putString(MediaMetadata.METADATA_KEY_TITLE, input.optString("title"))
@@ -258,6 +272,10 @@ final class MediaPlayback {
                     if (player != session || failed) return;
                     main.removeCallbacks(stalled);
                     if (state == Player.STATE_BUFFERING && resumedReady && session.getPlayWhenReady()) {
+                        if (meter != null) {
+                            stalls++;
+                            lastStallRate = meter.mbps(SystemClock.elapsedRealtime());
+                        }
                         main.postDelayed(stalled, 8000);
                     }
                     if (state == Player.STATE_READY) {
@@ -375,7 +393,8 @@ final class MediaPlayback {
     // Media3 reads the first frame, even for live playlists and long-lived loads.
     private static final class CheckedSource implements DataSource {
         private final DataSource source;
-        CheckedSource(DataSource source) { this.source = source; }
+        private final StreamRate meter;
+        CheckedSource(DataSource source, StreamRate meter) { this.source = source; this.meter = meter; }
 
         @Override public long open(DataSpec spec) throws IOException {
             rejectClip(spec.uri);
@@ -390,7 +409,9 @@ final class MediaPlayback {
 
         @Override public void addTransferListener(TransferListener listener) { source.addTransferListener(listener); }
         @Override public int read(byte[] data, int offset, int length) throws IOException {
-            return source.read(data, offset, length);
+            int count = source.read(data, offset, length);
+            if (meter != null && count > 0) meter.add(SystemClock.elapsedRealtime(), count);
+            return count;
         }
         @Override public Uri getUri() { return source.getUri(); }
         @Override public Map<String, java.util.List<String>> getResponseHeaders() { return source.getResponseHeaders(); }
@@ -504,6 +525,21 @@ final class MediaPlayback {
         state.put("sleep", sleepStatus());
         state.put("volume", Math.round(volume * 100));
         if (player == null) return state;
+        if (television && rate != null) {
+            JSONObject stats = new JSONObject()
+                    .put("mbps", rate.mbps(SystemClock.elapsedRealtime()))
+                    .put("bufferMs", player.getTotalBufferedDuration())
+                    .put("stalls", stalls).put("dropped", dropped).put("underruns", underruns);
+            if (stalls > 0) stats.put("lastMbps", lastStallRate);
+            Format video = player.getVideoFormat(), audio = player.getAudioFormat();
+            if (video != null) {
+                stats.put("video", video.sampleMimeType);
+                if (video.height > 0) stats.put("height", video.height);
+                if (video.averageBitrate > 0) stats.put("videoMbps", video.averageBitrate / 1000000.0);
+            }
+            if (audio != null) stats.put("audio", audio.sampleMimeType);
+            state.put("streamStats", stats);
+        }
         state.put("paused", !player.getPlayWhenReady());
         state.put("positionMs", Math.max(0, player.getCurrentPosition()));
         state.put("durationMs", Math.max(0, player.getDuration()));

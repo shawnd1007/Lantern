@@ -1,3 +1,4 @@
+import { streamSummary } from "./streamSummary";
 import { escapeHtml } from "./dom";
 import { icon } from "./icons";
 import { getSettings, SUB_MIN, SUB_MAX, updateSettings } from "./settings";
@@ -280,6 +281,10 @@ export class WindowsPlayback {
   };
 
   sync(status: MpvStatus): void {
+    if (this.tv) {
+      const panel = this.host.querySelector<HTMLElement>("[data-stream-stats]");
+      if (panel) panel.textContent = streamSummary(status.streamStats);
+    }
     const wasPlaying = this.playing;
     this.playing = status.state === "playing";
     if (this.tv) {
@@ -385,6 +390,7 @@ function markup(title: string, skip: number, tv: boolean): string {
     <button class="lantern-playback-back" data-native-action="close">${icon("back")} Back</button>
     <span class="lantern-source-counter" data-native-source hidden></span>
     <h1>${escapeHtml(title)}</h1>
+    ${tv ? '<div data-stream-stats></div>' : ""}
   </header>
   <div class="lantern-video" data-native-video aria-label="Video"></div>
   ${tv ? '<p class="lantern-tv-playback-status" role="status" data-native-status></p>' : ""}

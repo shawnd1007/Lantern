@@ -10,8 +10,8 @@ android {
         applicationId 'org.lanternplayer.android'
         minSdk 26
         targetSdk 35
-        versionCode 28
-        versionName '0.6.17-android.28'
+        versionCode 29
+        versionName '0.6.18-android.29'
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
 
