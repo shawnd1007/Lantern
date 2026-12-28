@@ -131,3 +131,25 @@ test("Library collections keep episode links, progress, title counts, and access
   assert.match(css, /\.library-grid\s*\{[^}]*display:\s*grid[^}]*repeat\(2,\s*minmax\(0,\s*1fr\)\)/);
   assert.match(css, /\.tv \.library-grid\s*\{[^}]*repeat\(6,/);
 });
+
+test("Android launch selects Watchlist once and preserves explicit routes", async () => {
+  globalThis.localStorage = new Storage();
+  globalThis.lantern = { platform: "android" };
+  const { saveStartPage, launchWatchlist } = await import("./startPage.ts");
+  assert.equal(launchWatchlist(""), false);
+  saveStartPage("watchlist");
+  assert.equal(launchWatchlist("#/approve"), false);
+  assert.equal(launchWatchlist(""), true);
+  const item = { id: "film", name: "Film", type: "movie" };
+  put("vortx.web.cw.v1", [{ ...item, resumeId: "film", position: 5, duration: 15, updatedAt: Date.now() }]);
+  const lib = await import("../views/library.ts?launch");
+  const host = hostFixture();
+  lib.openWatchlistOnLaunch();
+  lib.renderLibrary(host);
+  assert.match(host.innerHTML, /library-collection-watchlist" aria-pressed="true"/);
+  host.click({ libraryCollection: "watching" });
+  lib.renderLibrary(host);
+  assert.match(host.innerHTML, /library-collection-watching" aria-pressed="true"/);
+  saveStartPage("home");
+  assert.equal(launchWatchlist(""), false);
+});

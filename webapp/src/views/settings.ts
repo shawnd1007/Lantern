@@ -1,3 +1,4 @@
+import { startPage, saveStartPage } from "../lib/startPage";
 import { actionOf, escapeHtml } from "../lib/dom";
 import { enhanceTvCatalogSelect } from "../lib/tvCatalogPicker";
 import { subtitleLanguage, subtitleLanguages } from "../lib/subtitleLanguages";
@@ -340,6 +341,10 @@ function appearanceSection(accentID: string, background: string, textScale: numb
     "perf",
   );
   const body =
+    (globalThis.lantern?.platform === "android" ? row("Start page", segmented([
+      { value: "home", label: "Home", on: startPage() === "home" },
+      { value: "watchlist", label: "Watchlist", on: startPage() === "watchlist" },
+    ], "set-start-page", "page"), "When Lantern starts on this device") : "") +
     row("Accent", `<div class="swatches">${swatches}</div>`) +
     row("Background", bg) +
     row("App text size", stepper("text-size", Math.round(textScale * 100), textScale <= TEXT_MIN + 0.001, textScale >= TEXT_MAX - 0.001, "text")) +
@@ -558,6 +563,11 @@ export function handleSettingsClick(target: EventTarget | null): boolean {
   if (!hit) return false;
   const d = hit.node.dataset;
   switch (hit.action) {
+    case "set-start-page":
+      try { saveStartPage(d.page ?? "home"); }
+      catch { window.alert("Could not save the start page on this device."); }
+      rerender();
+      return true;
     case "set-accent":
       return commit({ accentID: d.accent ?? "vortx" });
     case "set-bg":

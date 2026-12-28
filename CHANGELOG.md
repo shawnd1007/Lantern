@@ -2,6 +2,11 @@
 
 Record user-visible features and fixes here when pushing them to GitHub. When publishing a build, include the same highlights in its release notes.
 
+## Android and TV 0.6.17 · build 28 · 2026-12-28
+
+- Choose Home or Watchlist in Settings → Appearance → Start page. Home remains the default.
+- Android TV and Fire TV can buffer up to 90 seconds, subject to memory and bitrate, and refill longer after a stall.
+
 ## Android and TV 0.6.16 · build 27 · 2026-12-27
 
 - Choose Play from beginning alongside Resume for movies and episodes with saved progress.

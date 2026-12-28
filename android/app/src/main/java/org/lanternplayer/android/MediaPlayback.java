@@ -57,6 +57,11 @@ import org.json.JSONObject;
 
 @UnstableApi
 final class MediaPlayback {
+    static int tvBufferBytes(long heapBytes) {
+        long heapMiB = heapBytes / (1024 * 1024);
+        return (int) Math.min(96, Math.max(48, heapMiB / 3)) * 1024 * 1024;
+    }
+
     private record Track(Tracks.Group group, int index) {}
     private record SubtitleAttachment(MediaItem originalItem, TrackSelectionParameters originalSelection,
                                       Tracks originalTracks) {}
@@ -204,9 +209,10 @@ final class MediaPlayback {
             if (television) {
                 // Some TV firmware advertises a decoder that cannot initialize for this profile.
                 engine.setRenderersFactory(new DefaultRenderersFactory(activity).setEnableDecoderFallback(true));
+                // Keep the byte limit effective on high-bitrate streams and small Fire TV heaps.
                 engine.setLoadControl(new DefaultLoadControl.Builder()
-                        .setBufferDurationsMs(25000, 45000, 1500, 6000)
-                        .setTargetBufferBytes(48 * 1024 * 1024).build());
+                        .setBufferDurationsMs(60000, 90000, 3000, 10000)
+                        .setTargetBufferBytes(tvBufferBytes(Runtime.getRuntime().maxMemory())).build());
             }
             player = engine.build();
             player.setAudioAttributes(AudioAttributes.DEFAULT, true);

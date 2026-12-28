@@ -26,7 +26,8 @@ import { renderSearchShell, restoreSearchFocus } from "./views/search";
 import { enhanceTvSearchForm } from "./lib/tvCatalogPicker";
 import { renderAddons, wireAddons } from "./views/addons";
 import { renderGuidedSetup } from "./views/guided-setup";
-import { renderLibrary, refreshLibraryAfterRemoval } from "./views/library";
+import { launchWatchlist } from "./lib/startPage";
+import { openWatchlistOnLaunch, renderLibrary, refreshLibraryAfterRemoval } from "./views/library";
 import { loadLive, renderLive } from "./views/live";
 import { disposeGenres, renderCatalog, renderGenres } from "./views/genres";
 import { renderStreamingServices } from "./views/streaming-services";
@@ -448,6 +449,10 @@ async function start(): Promise<void> {
   const app = el("app");
   if (!app) return;
   normalizeApproveEntry(); // rescue the legacy /approve?c=..&k=.. path form into the hash route (#153)
+  if (launchWatchlist(location.hash)) {
+    openWatchlistOnLaunch();
+    history.replaceState(null, "", hashFor({ name: "library" }));
+  }
   applySettings(); // theme + text size live before first paint (overrides the default :root tokens)
   dismissSplash();
   app.innerHTML = APP_SHELL;
