@@ -2,6 +2,11 @@
 
 Record user-visible features and fixes here when pushing them to GitHub. When publishing a build, include the same highlights in its release notes.
 
+## Android and TV 0.6.16 · build 27 · 2026-12-27
+
+- Choose Play from beginning alongside Resume for movies and episodes with saved progress.
+- Android TV buffers more video. After a long pause, Lantern can reconnect at your current position if playback stalls. If buffering repeats during automatic playback, Lantern can try the next eligible source.
+
 ## Android and TV 0.6.15 · build 26 · 2026-12-27
 
 - Automatic playback now skips recognized provider error videos, including ElfHosted “Content unavailable” redirects, and tries the next eligible source. Manual source selection still plays only the source you choose.

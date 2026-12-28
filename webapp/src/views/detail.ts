@@ -263,6 +263,8 @@ export async function handleDetailClick(target: EventTarget | null): Promise<boo
       const next = state.openEpisode && nextEpisode(state.openEpisode);
       return next ? openEpisode(next.id) : true;
     }
+    case "play-beginning":
+      return playBest(true);
     case "play-best":
       return playBest();
     case "play-external":
@@ -558,6 +560,7 @@ function heroActions(groups: RankedGroup[], { saved, stream }: ReturnType<typeof
   const sourcesText = state.showAllSources ? "Hide sources" : saved || resumePos > 0 ? "Choose source" : `Sources · ${streamCount}`;
   return `<div class="hero-actions">
     <button class="btn-primary" data-action="${needsChoice ? "choose-source" : "play-best"}">${icon(needsChoice ? "sources" : "play")}<span>${watchText}</span></button>
+    ${globalThis.lantern?.platform === "android" && resumePos > 0 && !needsChoice ? '<button class="chip" data-action="play-beginning">Play from beginning</button>' : ""}
     ${globalThis.lantern?.playExternal && !needsChoice ? '<button class="chip" data-action="play-external">External player</button>' : ""}
     <button class="chip" data-action="toggle-picker" aria-expanded="${state.pickerOpen}">${icon("quality")}<span>Quality</span></button>
     ${needsChoice && !state.showAllSources ? "" : `<button class="chip${state.showAllSources ? " selected" : ""}" data-action="toggle-sources" aria-expanded="${state.showAllSources}">${icon("sources")}<span>${sourcesText}</span></button>`}
@@ -935,7 +938,7 @@ function closeTrailer(): void {
 // ---- Playback wiring ---------------------------------------------------------------------------
 
 /** Play the requested stream. Automatic playback can try ranked alternatives if it fails. */
-async function playStream(stream: Stream, selection: "automatic" | "manual"): Promise<void> {
+async function playStream(stream: Stream, selection: "automatic" | "manual", fromBeginning = false): Promise<void> {
   const detail = state;
   const episode = detail?.openEpisode;
   const meta = detail?.meta;
@@ -973,6 +976,7 @@ async function playStream(stream: Stream, selection: "automatic" | "manual"): Pr
     const subtitleAddons = addons;
     const runtimeMinutes = Number(/^(\d+)\s*min/i.exec(meta?.runtime ?? "")?.[1] ?? 0);
     await playNative(stream, title, {
+      fromBeginning,
       fallbacks: globalThis.lantern ? fallbacks : undefined,
       onSourcePlayback,
       media: {
@@ -990,7 +994,11 @@ async function playStream(stream: Stream, selection: "automatic" | "manual"): Pr
           }
         : undefined,
       onNextEpisode,
-      onClose: () => { if (state === detail) render(); },
+      onClose: () => {
+        if (state !== detail) return;
+        if (detail?.guideSeat === "restart") detail.guideSeat = "0";
+        render();
+      },
       subtitles: globalThis.lantern && meta
         ? (source) => fetchSubtitles(subtitleAddons, meta.type, episode?.id ?? meta.id,
           globalThis.lantern?.platform === "android" ? source : undefined, getSettings().subtitleLang)
@@ -1080,7 +1088,7 @@ function nextEpisode(current: Video): Video | null {
   return i >= 0 && i < ordered.length - 1 ? ordered[i + 1] : null;
 }
 
-async function playBest(): Promise<boolean> {
+async function playBest(fromBeginning = false): Promise<boolean> {
   if (!state) return true;
   if (state.streamsLoading) {
     if (isAndroidEpisode() && !state.watchWhenReady) {
@@ -1091,7 +1099,7 @@ async function playBest(): Promise<boolean> {
   }
   const { saved, stream } = sourceForPlayback(rankedFiltered());
   if (!stream && saved) return showSourcePicker();
-  if (stream) await playStream(stream, "automatic");
+  if (stream) await playStream(stream, "automatic", fromBeginning);
   return true;
 }
 
@@ -1213,6 +1221,7 @@ function renderGuide(host: HTMLElement, meta: MetaItem, seasons: number[], curre
   const start = Math.max(0, Math.min(i - 2, episodes.length - 6));
   const first = Math.max(0, Math.min(s - 3, seasons.length - 8));
   const pos = cwPosition(current.id);
+  const restart = pos > 0 && !!source.stream && !owner.streamsLoading;
   const watch = owner.watchWhenReady ? "Starting…" : pos ? "Resume " + formatTime(pos) : "Watch";
   const button = (id: string, action: string, text: string) =>
     `<button data-seat="${id}" data-action="${action}" ${id === "0" && owner.streamsLoading ? 'aria-busy="true"' : ""} ${action ? "" : "disabled"}>${text}</button>`;
@@ -1235,8 +1244,9 @@ function renderGuide(host: HTMLElement, meta: MetaItem, seasons: number[], curre
       <p class="fg-copy">${escapeHtml(meta.description || "")}</p>${facts}
       <article><h3>S${season}E${current.episode ?? 0}　${title(current)}</h3>
       <div class="fg-copy">${escapeHtml(current.overview || current.description || "")}</div></article>
-      <div class="fg-buttons">
+      <div class="fg-buttons${restart ? " fg-restart" : ""}">
       ${button("0", !count && !owner.streamsLoading ? "refresh-sources" : "play-best", !count && !owner.streamsLoading ? "Retry sources" : watch)}
+      ${restart ? button("restart","play-beginning","Play from beginning") : ""}
       ${button("1","toggle-library", inLibrary(meta.id) ? "Remove from Watchlist" : "Add to Watchlist")}
       ${button("2","choose-source",count ? "Sources (" + count + ")" : "Sources")}
       ${button("3",owner.trailerUrl ? "play-trailer" : "","Trailer")}
@@ -1328,6 +1338,8 @@ function renderGuide(host: HTMLElement, meta: MetaItem, seasons: number[], curre
     } else {
       const n = Number(id);
       if (key.key === "Enter") guide.querySelector<HTMLButtonElement>(`[data-seat="${id}"]`)?.click();
+      else if (id === "restart") focus(up ? "episodes" : down ? "4" : left ? "0" : "1");
+      else if (restart && ((id === "0" && right) || (id === "1" && left))) focus("restart");
       else if ((up && n < 3) || (right && n % 3 === 2)) focus("episodes");
       else if (left || right) {
         for (let j=n+(left?-1:1); Math.floor(j/3) === Math.floor(n/3); j+=left?-1:1) {

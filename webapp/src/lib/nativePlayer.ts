@@ -29,6 +29,7 @@ interface NativeItem {
 }
 
 export interface NativePlayOptions {
+  fromBeginning?: boolean;
   item?: NativeItem;
   onNextEpisode?: () => void;
   onClose?: () => void;
@@ -227,7 +228,7 @@ export async function playNative(stream: Stream, title: string, options: NativeP
     saveHistory(phase === 2);
     historyPhase = phase;
   }
-  let resume = item ? cwPosition(item.resumeId ?? item.id) : 0;
+  let resume = item && !options.fromBeginning ? cwPosition(item.resumeId ?? item.id) : 0;
   let last: NativeProgress | null = null;
   let index = -1;
   let rememberedSourceIndex = -1;
@@ -256,7 +257,11 @@ export async function playNative(stream: Stream, title: string, options: NativeP
           : (titleSubtitles ??= findSubtitles());
         try {
           started = await playTorrent(sources[attempt], resume > 5 ? resume : 0, title,
-            desktop ? { ...options.media, subtitleScale: getSettings().subtitleScale } : options.media);
+            desktop ? {
+              ...options.media,
+              ...(globalThis.lantern?.platform === "android" ? { hasFallback: attempt + 1 < sources.length } : {}),
+              subtitleScale: getSettings().subtitleScale,
+            } : options.media);
         } catch {
           // Invalid, unavailable, or timed-out sources all advance through the same queue.
         }

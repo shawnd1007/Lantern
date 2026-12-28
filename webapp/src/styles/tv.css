@@ -735,6 +735,10 @@ html.lantern-android-tv {
 .fg-layout h2 { font-size:2.45vw; margin:0 }
 .fg-buttons,.fg-seasons,.fg-rows { display:grid; gap:.8vw; flex:none }
 .fg-buttons { grid-template-columns:28% 40% 28% }
+.fg-buttons.fg-restart { grid-template-columns:repeat(12,minmax(0,1fr)); column-gap:.45vw }
+.fg-restart button { grid-column:span 3 }
+.fg-restart button:nth-child(n+5) { grid-column:span 4 }
+.fg-restart button:nth-child(-n+4) { font-size:1vw }
 .fg-layout button { border:none; border-radius:4vw; background:#181818; color:white; font:bold 1.1vw sans-serif; height:5.6vh; padding:0 .4vw }
 .fg-layout button:disabled { color:#888 }
 .fg-seasons { grid-template-columns:repeat(8,1fr); margin:3.2vh 0 2.8vh }

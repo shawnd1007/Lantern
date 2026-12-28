@@ -167,7 +167,7 @@ export function nativePlaybackOwned(): boolean {
 /** Play a desktop source in mpv, optionally resuming at `startSeconds`. Resolves true once mpv owns
  *  playback, false when this request was superseded or the source cannot be played natively. */
 export function playTorrent(
-  stream: Stream, startSeconds = 0, title?: string, media?: { longForm?: boolean; live?: boolean; subtitleScale?: number },
+  stream: Stream, startSeconds = 0, title?: string, media?: { hasFallback?: boolean; longForm?: boolean; live?: boolean; subtitleScale?: number },
 ): Promise<boolean> {
   const generation = ++requestedGeneration;
   pendingGeneration = generation;

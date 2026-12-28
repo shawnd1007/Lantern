@@ -205,7 +205,7 @@ final class MediaPlayback {
                 // Some TV firmware advertises a decoder that cannot initialize for this profile.
                 engine.setRenderersFactory(new DefaultRenderersFactory(activity).setEnableDecoderFallback(true));
                 engine.setLoadControl(new DefaultLoadControl.Builder()
-                        .setBufferDurationsMs(15000, 35000, 1500, 3500)
+                        .setBufferDurationsMs(25000, 45000, 1500, 6000)
                         .setTargetBufferBytes(48 * 1024 * 1024).build());
             }
             player = engine.build();
@@ -231,6 +231,16 @@ final class MediaPlayback {
             player.addListener(new Player.Listener() {
                 private boolean triedHls;
                 private final PauseRecovery recovery = new PauseRecovery();
+                private boolean resumedReady;
+                private final Runnable stalled = () -> {
+                    if (player != session || failed || !session.getPlayWhenReady() ||
+                            session.getPlaybackState() != Player.STATE_BUFFERING) return;
+                    switch (recovery.stalled(SystemClock.elapsedRealtime(), input.optBoolean("hasFallback"))) {
+                        case REOPEN -> setItem(session.getCurrentPosition());
+                        case ADVANCE -> failed();
+                        case WAIT -> { }
+                    }
+                };
 
                 @Override
                 public void onTracksChanged(Tracks tracks) {
@@ -240,7 +250,12 @@ final class MediaPlayback {
                 @Override
                 public void onPlaybackStateChanged(int state) {
                     if (player != session || failed) return;
+                    main.removeCallbacks(stalled);
+                    if (state == Player.STATE_BUFFERING && resumedReady && session.getPlayWhenReady()) {
+                        main.postDelayed(stalled, 8000);
+                    }
                     if (state == Player.STATE_READY) {
+                        resumedReady = true;
                         subtitleAttachment = null;
                         long duration = session.getDuration();
                         if (startResult != null && duration > 0 && duration < 30000 &&
@@ -263,10 +278,12 @@ final class MediaPlayback {
                     if (player != session || failed) return;
                     long now = SystemClock.elapsedRealtime();
                     if (!playWhenReady) {
+                        main.removeCallbacks(stalled);
                         recovery.pause(now);
                     } else if (startResult == null && session.getPlaybackState() != Player.STATE_ENDED &&
                             recovery.resume(now, !live && !session.isCurrentMediaItemLive() &&
                                     session.isCurrentMediaItemSeekable())) {
+                        resumedReady = false;
                         setItem(live || session.isCurrentMediaItemLive() ? C.TIME_UNSET : session.getCurrentPosition());
                     }
                     refreshTvSession();
@@ -274,7 +291,13 @@ final class MediaPlayback {
 
                 @Override
                 public void onPositionDiscontinuity(Player.PositionInfo oldPosition, Player.PositionInfo newPosition, int reason) {
-                    if (player == session) refreshTvSession();
+                    if (player == session) {
+                        if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                            resumedReady = false;
+                            main.removeCallbacks(stalled);
+                        }
+                        refreshTvSession();
+                    }
                 }
 
                 @Override

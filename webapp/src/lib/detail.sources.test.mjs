@@ -120,6 +120,12 @@ test("Android manual source and quality selections play only the requested strea
 
   await action("play-best");
   assert.equal(f.played[2].url, "https://media.invalid/a/0");
+  f.position = 12;
+  await action("play-beginning");
+  assert.equal(f.played[3].options.fromBeginning, true);
+  assert.equal(f.played[3].url, f.played[2].url);
+  await action("play-best");
+  assert.equal(f.played[4].options.fromBeginning, false);
   assert.ok(f.played[2].options.fallbacks.some(stream => stream.url === "https://media.invalid/b/1"));
 });
 
