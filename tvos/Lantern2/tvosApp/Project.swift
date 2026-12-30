@@ -50,7 +50,7 @@ let signingXCConfig: Path = .relativeToManifest("Configurations/Signing.xcconfig
 
 let bundleID = "org.lanternplayer.tvos"
 let marketingVersion = "2.0"
-let projectVersion = "42"
+let projectVersion = "43"
 // LibTrueHD 3.0.0 requires tvOS 18; APAC rendering itself is gated to tvOS 26+.
 let tvOSDeployment = "18.0"
 

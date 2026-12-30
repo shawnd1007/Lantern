@@ -519,6 +519,7 @@ class DetailsViewModel: ObservableObject {
     private let streamDiscoveryMode: DetailsStreamDiscoveryMode
     private var metadataTask: Task<Void, Never>?
     private var streamObserveTask: Task<Void, Never>?
+    private var streamProfileObserver: AnyCancellable?
     private var enrichmentTask: Task<Void, Never>?
     private var deferredLoadTask: Task<Void, Never>?
     /// The pictures a MyAnimeList title's Related row is waiting for (`fillMALRelatedPictures`).
@@ -575,6 +576,37 @@ class DetailsViewModel: ObservableObject {
         self.parentalGuideLoader = parentalGuideLoader
         self.watchlistContext = watchlistContext
         self.remoteWatchlistMutation = remoteWatchlistMutation
+        if streamDiscoveryMode == .shared {
+            streamProfileObserver = NotificationCenter.default
+                .publisher(for: ProfileSettings.activeProfileChangedNotification)
+                .sink { [weak self] _ in
+                    MainActor.assumeIsolated { self?.clearProfileSources() }
+                }
+        }
+    }
+
+    /// A completed search is cached in this view even after polling stops.
+    /// A profile change invalidates it, including a same-title lookup.
+    private func clearProfileSources() {
+        streamObserveTask?.cancel()
+        streamObserveTask = nil
+        observedRequestKey = nil
+        lastAppliedStreamsRequestKey = nil
+        lastAppliedStreamsRevision = nil
+        prefetchedStreamId = nil
+        prefetchedEpisode = nil
+        prefetchStartTime = nil
+        requestedStreamId = nil
+        requestedStreamEpisode = nil
+        requestedStreamIsBackgroundPrefetch = false
+        chosenStreamId = nil
+        var next = uiState
+        next.streamGroups = []
+        next.streams = []
+        next.streamsRevision &+= 1
+        next.isLoadingStreams = false
+        next.streamsEmptyReason = nil
+        uiState = next
     }
 
     @discardableResult

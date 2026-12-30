@@ -26,7 +26,7 @@ struct SetupView: View {
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 if choice != "Real-Debrid" {
-                    TextField("Newshosting username", text: $account.user)
+                    SecureField("Newshosting username", text: $account.user)
                     SecureField("Newshosting password", text: $account.password)
                     SecureField("DrunkenSlug API key", text: $account.apiKey)
                 }
@@ -57,11 +57,11 @@ struct SetupView: View {
             if hasDebrid || hasNews {
                 Section("On this device") {
                     if hasDebrid { Label("Real-Debrid", systemImage: "checkmark.circle.fill") }
-                    if hasNews { Label("Newshosting + DrunkenSlug", systemImage: "checkmark.circle.fill") }
+                    if hasNews { Label("Usenet", systemImage: "checkmark.circle.fill") }
                     Button("Disconnect preset…", role: .destructive) { confirming = true }
                         .confirmationDialog("Remove saved credentials?", isPresented: $confirming) {
                             if hasDebrid { Button("Disconnect Real-Debrid", role: .destructive) { remove(true) } }
-                            if hasNews { Button("Disconnect Usenet", role: .destructive) { remove(false) } }
+                            if hasNews { Button("Remove all indexers and disconnect the preset server", role: .destructive) { remove(false) } }
                         }
                 }
             }
@@ -80,7 +80,7 @@ struct SetupView: View {
         missing = config.map { saved in
             [ManagedSource.torrent, .library].filter { !saved.installed.contains($0.alias) }.map(\.rawValue)
         } ?? []
-        hasNews = (try? NewsAccount.read(profile)) != nil
+        hasNews = (try? NewsAccount.isEnabled(profile)) == true
     }
 
     private func remove(_ debrid: Bool) {
@@ -154,7 +154,10 @@ enum ManagedSource: String, CaseIterable {
 
     static func enabled(for profile: String) -> [Self] {
         let installed = (try? QuickSetup.read(profile))?.installed ?? []
-        let news = (try? NewsAccount.read(profile)) != nil
+        // Keep a failing account visible so the picker can explain a Keychain error.
+        let news: Bool
+        do { news = try NewsAccount.isEnabled(profile) }
+        catch { news = true }
         return allCases.filter { $0 == .news ? news : installed.contains($0.alias) }
     }
 
@@ -168,14 +171,41 @@ enum ManagedSource: String, CaseIterable {
         }
     }
 
-    func streams(type: String, video: String, profile: String) async -> [Object] {
-        if self == .news { return await NewsAccount.search(video, profile: profile).0 }
-        guard let config = try? QuickSetup.read(profile) else { return [] }
+    func discover(type: String, video: String, profile: String) async -> NewsDiscovery {
+        if self == .news { return await NewsAccount.discover(video, profile: profile) }
+        let config: QuickSetup
+        do {
+            guard let saved = try QuickSetup.read(profile), saved.installed.contains(alias) else {
+                return NewsDiscovery(rows: [], rawCount: 0, diagnostic: "Reconnect in Quick Setup.", state: .skipped)
+            }
+            config = saved
+        } catch {
+            return NewsDiscovery(rows: [], rawCount: 0, diagnostic: "Could not read this profile’s connection.", state: .error)
+        }
         #if targetEnvironment(simulator)
-        if config.key == "simulator-fixture" { return [] }
+        if config.key == "simulator-fixture" {
+            return NewsDiscovery(rows: [], rawCount: 0, diagnostic: nil, state: .empty)
+        }
         #endif
-        guard config.installed.contains(alias) else { return [] }
         let addon = Addon(url: alias, manifest: [:], managed: config)
-        return await addon.request("stream", type, video).rows("streams")
+        return Self.debridResult(await addon.request("stream", type, video))
+    }
+
+    static func debridResult(_ response: Object) -> NewsDiscovery {
+        guard let rows = response["streams"] as? [Object] else {
+            let message: String
+            switch response["status"] as? Int ?? 0 {
+            case 401, 403: message = "Authentication failed. Reconnect in Quick Setup."
+            case 429: message = "Request limit reached. Try again later."
+            case 200...299: message = "The provider returned an unsupported response."
+            default: message = "Could not reach the provider. Refresh to retry."
+            }
+            return NewsDiscovery(rows: [], rawCount: 0, diagnostic: message, state: .error)
+        }
+        let count = response["rawCount"] as? Int ?? rows.count
+        if count > 0 && rows.isEmpty {
+            return NewsDiscovery(rows: [], rawCount: count, diagnostic: "No usable links in the response.", state: .error)
+        }
+        return NewsDiscovery(rows: rows, rawCount: count, diagnostic: nil, state: rows.isEmpty ? .empty : .success)
     }
 }

@@ -967,6 +967,9 @@ class PlayerViewModel: ObservableObject {
         _ subtitleLine: String,
         _ startupToken: UUID?
     ) async -> PreparedNextStream?)?
+    private var automaticQueue: AutomaticPlaybackQueue?
+    private var failoverTask: Task<Void, Never>?
+    private var automaticExhausted = false
     private var reloadAttempts = 0
     @Published private(set) var isReloadingStream = false
     private static let maxReloadAttempts = 3
@@ -1436,6 +1439,12 @@ class PlayerViewModel: ObservableObject {
     }
 
     func retryCurrentPlayback() {
+        if automaticExhausted {
+            automaticExhausted = false
+            automaticQueue = nil
+            failedStreamURLs.removeAll()
+            reloadAttempts = 0
+        }
         if playbackStartupError != nil {
             retryPlaybackStartup()
         } else if case .error(let message) = status {
@@ -1450,6 +1459,7 @@ class PlayerViewModel: ObservableObject {
         let coordinator = sessionCoordinator
         let poll = pollTimer
         let hide = controlsHideTimer
+        failoverTask?.cancel()
         trailerResolveTask?.cancel()
         trickplayResolveTask?.cancel()
         subtitleFetchTask?.cancel()
@@ -1515,7 +1525,9 @@ class PlayerViewModel: ObservableObject {
         activePlaybackOrigin = playbackOrigin
         activeBingeGroup = bingeGroup
         activeAddonName = addonName
-        activeProviderName = provider
+        automaticQueue = PlaybackStartupTiming.takeQueue(token: startupBenchmarkToken, sourceID: sourceID)
+        automaticExhausted = false
+        activeProviderName = automaticQueue?.provider ?? provider
         activeFilename = filename
         activeVideoSize = videoSize
         activeVideoHash = videoHash
@@ -3710,6 +3722,10 @@ class PlayerViewModel: ObservableObject {
             if let spec = UsenetStreamSpec(url: ready.url) {
                 if let localURL = try? await UsenetEngineManager.shared.startStream(spec) {
                     ready.url = localURL
+                } else if let queue = ready.automaticQueue {
+                    if let alternate = await ContentView.prepareAutomatic(queue, token: startupToken) {
+                        ready = alternate
+                    }
                 } else if let fresh = await resolver(next, startupToken) {
                     ready = fresh
                 } else {
@@ -3800,6 +3816,14 @@ class PlayerViewModel: ObservableObject {
         self.activeCacheFileIdentity = prepared.cacheFileIdentity
         self.activeTrickplayURL = prepared.trickplayURL
         self.activeSourceID = prepared.sourceID
+        automaticQueue = prepared.automaticQueue
+        automaticExhausted = false
+        // A finite queue replaces the legacy three-reload budget. It never
+        // rewinds, even when a stream starts and then fails during playback.
+        if automaticQueue != nil || episode != nil {
+            reloadAttempts = 0
+            failedStreamURLs.removeAll()
+        }
         didRememberManualSource = false
         didRefreshManualSourceTimestamp = false
         if let bg = prepared.bingeGroup, !bg.isEmpty {
@@ -4096,7 +4120,7 @@ class PlayerViewModel: ObservableObject {
     /// viable source (excluding failed URLs), and switch silently. The error
     /// overlay only appears when every candidate is exhausted.
     private func attemptFailover(reason: String, toast: String?) {
-        guard !isFailingOver, !didShutdown else { return }
+        guard !isFailingOver, !didShutdown, !automaticExhausted else { return }
         if Self.shouldSkipSourceFailoverForRenderedFrame(
             errorMessage: reason,
             hasRenderedFirstFrame: hasRenderedFirstFrame,
@@ -4148,7 +4172,7 @@ class PlayerViewModel: ObservableObject {
         isSwitchingSource = true
         isAdvanceInFlight = false
         isAdvancingEpisode = false
-        switchingSourceMessage = "Starting stream"
+        switchingSourceMessage = "Trying next source…"
         isAwaitingStreamStart = true
         hasProducedMidFilePosition = false
         reloadAttempts += 1
@@ -4173,8 +4197,11 @@ class PlayerViewModel: ObservableObject {
             ?? pendingResumeSeconds
             ?? storedResumePositionForActiveItem
 
-        let excluded = decision.exclusions
-        Task { @MainActor [weak self] in
+        var excluded = decision.exclusions
+        if !isLiveStream, let activeSourceID, !excluded.contains(activeSourceID) {
+            excluded.append(activeSourceID)
+        }
+        failoverTask = Task { @MainActor [weak self] in
             guard let self else {
                 PlaybackStartupTiming.cancel(token: startupToken)
                 return
@@ -4183,8 +4210,17 @@ class PlayerViewModel: ObservableObject {
                 self.isFailingOver = false
                 // isSwitchingSource cleared in replaceStream / error paths
             }
-            let result = await reloadCurrentStream(currentEpisodeVideo, excluded)
-            guard self.startupBenchmarkToken == startupToken,
+            let result: PreparedNextStream?
+            if let queue = self.automaticQueue, !self.isLiveStream {
+                result = await ContentView.prepareAutomatic(queue, token: startupToken) {
+                    self.switchingSourceMessage = $0
+                }
+            } else if self.manualSourceProfileID == ProfileSettings.activeProfileID || self.isLiveStream {
+                result = await reloadCurrentStream(currentEpisodeVideo, excluded)
+            } else {
+                result = nil
+            }
+            guard !self.didShutdown, self.startupBenchmarkToken == startupToken,
                   PlaybackStartupTiming.isActive(token: startupToken) else {
                 self.cancelStartupBenchmark(token: startupToken)
                 return
@@ -4205,7 +4241,8 @@ class PlayerViewModel: ObservableObject {
                 self.isSwitchingSource = false
                 self.isAwaitingStreamStart = false
                 self.reloadAttempts = Self.maxReloadAttempts
-                self.status = .error(reason)
+                self.automaticExhausted = self.automaticQueue != nil && !self.isLiveStream
+                self.status = .error(self.automaticExhausted ? AutomaticPlaybackQueue.exhaustedMessage : reason)
                 return
             }
             guard !Task.isCancelled,
@@ -4215,6 +4252,9 @@ class PlayerViewModel: ObservableObject {
             }
             // Don't mark the new URL failed yet — the watchdog / error path will
             // if this candidate also dies before playback starts.
+            if let queue = prepared.automaticQueue, let provider = queue.provider {
+                self.showPlayerToast("Trying \(provider) · attempt \(queue.attempts)")
+            }
             self.replaceStream(prepared: prepared, episode: nil, resumeFrom: resume)
         }
     }
@@ -4710,7 +4750,7 @@ class PlayerViewModel: ObservableObject {
         )
 
         if let startupError = sessionCoordinator.lastLoadError {
-            guard !isFailingOver, !isReloadingStream, !isSwitchingSource else { return }
+            guard !automaticExhausted, !isFailingOver, !isReloadingStream, !isSwitchingSource else { return }
             let recoveredPlayback = (c.hasFirstFrameReadyForDisplay || c.isTransportPlaying)
                 && c.isPlayerPlaying
                 && !c.isPlayerLoading
@@ -5971,6 +6011,9 @@ class PlayerViewModel: ObservableObject {
         detachWatchPartyPlayerBridge()
         cancelPendingAdvanceResolution()
         didShutdown = true
+        failoverTask?.cancel()
+        failoverTask = nil
+        automaticQueue = nil
         resetOpeningSound()
         resetAudioSync()
         resetGeneratedSubtitles()

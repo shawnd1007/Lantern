@@ -2,8 +2,7 @@ import Foundation
 import Security
 
 /// A Usenet provider saved in Settings. The password lives in Keychain
-/// (`UsenetCredentialStore`), never in UserDefaults or exports; it reaches the
-/// account only when the profile opts in (`UsenetSettingsSync`).
+/// (`UsenetCredentialStore`), never in UserDefaults or exports.
 struct UsenetSavedServer: Codable, Identifiable, Equatable, Hashable {
     var id: String = UUID().uuidString
     var name: String
@@ -17,6 +16,14 @@ struct UsenetSavedServer: Codable, Identifiable, Equatable, Hashable {
     /// only gets what the higher ones lack. nil in servers saved before there was this
     /// (`UsenetSettings.servers(store:)` fills it in).
     var priority: Int? = nil
+    var lastSuccess: Date? = nil
+
+    static func validHost(_ host: String) -> Bool {
+        guard !host.isEmpty, host.utf8.count <= 253,
+              host.range(of: #"^[A-Za-z0-9.-]+$"#, options: .regularExpression) != nil,
+              !host.contains(".."), !host.hasPrefix("."), !host.hasSuffix(".") else { return false }
+        return true
+    }
 
     var displayName: String { name.isEmpty ? host : name }
 
@@ -40,7 +47,7 @@ enum UsenetSettings {
     static let profileKey = "nuvio.tv.settings.integrations.usenetProfile"
     static let preferOwnServersKey = "nuvio.tv.settings.integrations.usenetPreferOwnServers"
     static let speedLimitKey = "nuvio.tv.settings.integrations.usenetSpeedLimit"
-    /// Whether this profile keeps its Usenet settings, passwords included, in
+    /// Whether this profile keeps its Usenet settings, excluding passwords, in
     /// the Nuvio account. Absent until chosen on this device.
     static let syncToAccountKey = "nuvio.tv.settings.integrations.usenetSyncToAccount"
     /// Bumped when a password changes, which the server list alone doesn't show,
@@ -162,32 +169,82 @@ enum UsenetSettings {
 
     static func setServers(_ servers: [UsenetSavedServer], store: UserDefaults = ProfileSettings.current) {
         store.set(try? JSONEncoder().encode(servers), forKey: serversKey)
-        NotificationCenter.default.post(name: .usenetServersChanged, object: nil)
+        DispatchQueue.main.async { NotificationCenter.default.post(name: .usenetServersChanged, object: nil) }
     }
 
-    static func upsert(_ server: UsenetSavedServer, password: String?, store: UserDefaults = ProfileSettings.current) {
+    @discardableResult
+    static func upsert(_ server: UsenetSavedServer, password: String?, store: UserDefaults = ProfileSettings.current) -> Bool {
         var all = servers(store: store)
-        if let index = all.firstIndex(where: { $0.id == server.id }) {
-            all[index] = server
-        } else {
-            all.append(server)
-        }
+        var updated = server
+        let scope = ProfileSettings.credentialScope(for: store)
         if let password {
-            UsenetCredentialStore.save(password, forServerID: server.id)
+            guard UsenetCredentialStore.save(password, forServerID: server.id, profileScope: scope) else { return false }
             store.set(store.integer(forKey: credentialsRevisionKey) &+ 1, forKey: credentialsRevisionKey)
+            updated.lastSuccess = nil
+        }
+        if let index = all.firstIndex(where: { $0.id == server.id }) {
+            if updated.host != all[index].host || updated.port != all[index].port ||
+                updated.useSSL != all[index].useSSL || updated.username != all[index].username {
+                updated.lastSuccess = nil
+            }
+            all[index] = updated
+        } else {
+            all.append(updated)
         }
         setServers(all, store: store)
+        return true
     }
 
-    static func remove(_ id: String, store: UserDefaults = ProfileSettings.current) {
+    @discardableResult
+    static func remove(_ id: String, store: UserDefaults = ProfileSettings.current) -> Bool {
+        guard UsenetCredentialStore.remove(forServerID: id, profileScope: ProfileSettings.credentialScope(for: store)) else {
+            return false
+        }
         setServers(servers(store: store).filter { $0.id != id }, store: store)
-        UsenetCredentialStore.remove(forServerID: id)
+        return true
+    }
+
+    // Quick Setup and Settings share one server record. Remember which record
+    // belongs to the preset so disconnect never deletes unrelated providers.
+    private static let presetIDKey = "lantern.usenet.presetServerID"
+
+    static func savePreset(user: String, password: String, profile: String, replacing: Bool) throws {
+        let store = ProfileSettings.store(for: profile == "default" ? nil : profile)
+        guard ProfileSettings.credentialScope(for: store) == profile else { throw NewsError.storage }
+        let all = servers(store: store)
+        let preset = store.string(forKey: presetIDKey)
+        guard replacing || preset == nil else { return } // Including a previously deleted preset.
+        let host = "news.newshosting.com"
+        let matching = all.first { $0.host.lowercased() == host && $0.username == user }
+        let previous = all.first { $0.id == preset && $0.host.lowercased() == host }
+        var server = matching ?? previous ?? UsenetSavedServer(
+            name: "Newshosting", host: host, port: 563, useSSL: true, username: user,
+            connections: 5, priority: newServerPriority(store: store)
+        )
+        if replacing || matching == nil || UsenetCredentialStore.password(forServerID: server.id, profileScope: profile).isEmpty {
+            server.username = user
+            if replacing {
+                server.isEnabled = true
+                if !server.useSSL { server.port = 563; server.useSSL = true }
+            }
+            guard upsert(server, password: password, store: store) else { throw NewsError.storage }
+        }
+        store.set(server.id, forKey: presetIDKey)
+    }
+
+    static func removePreset(profile: String) throws {
+        let store = ProfileSettings.store(for: profile == "default" ? nil : profile)
+        guard ProfileSettings.credentialScope(for: store) == profile else { throw NewsError.storage }
+        if let id = store.string(forKey: presetIDKey),
+           servers(store: store).contains(where: { $0.id == id && $0.host.lowercased() == "news.newshosting.com" }),
+           !remove(id, store: store) { throw NewsError.storage }
+        store.set("", forKey: presetIDKey)
     }
 
     /// The enabled servers from Settings, by priority (the saved order within one).
     static func configuredServers(store: UserDefaults = ProfileSettings.current) -> [UsenetServerConfig] {
         byPriority(servers(store: store)).filter(\.isEnabled).map {
-            $0.config(password: UsenetCredentialStore.password(forServerID: $0.id))
+            $0.config(password: UsenetCredentialStore.password(forServerID: $0.id, profileScope: ProfileSettings.credentialScope(for: store)))
         }
     }
 
@@ -266,11 +323,7 @@ enum UsenetSettings {
     /// the same one. `UsenetConnectionPool` lets neighbouring servers with the same priority
     /// share the articles.
     static func servers(for spec: UsenetStreamSpec, store: UserDefaults = ProfileSettings.current) -> [UsenetServerConfig] {
-        if spec.nzbURL.scheme == "ember-nzb" {
-            guard let account = try? NewsAccount.read(ProfileSettings.activeProfileScope) else { return [] }
-            return [UsenetServerConfig(host: "news.newshosting.com", port: 563, useSSL: true,
-                                       username: account.user, password: account.password, maxConnections: 5)]
-        }
+        if spec.nzbURL.scheme == "ember-nzb" { return configuredServers(store: store) }
         let own = configuredServers(store: store)
         if prefersOwnServers(store: store), !own.isEmpty { return own }
         return merged(addon: spec.servers, own: own)
@@ -333,5 +386,60 @@ enum UsenetCredentialStore {
             kSecAttrService as String: service,
             kSecAttrAccount as String: "\(id).\(profileScope)",
         ]
+    }
+}
+
+/// Results are deliberately constructed here. Network errors and remote status
+/// text can contain credentials and must never be displayed verbatim.
+enum UsenetServiceCheck: Equatable, Sendable {
+    case idle, testing, success(String), failure(String)
+
+    var succeeded: Bool {
+        if case .success = self { return true }
+        return false
+    }
+
+    var message: String {
+        switch self {
+        case .idle: return ""
+        case .testing: return "Testing…"
+        case .success(let text), .failure(let text): return text
+        }
+    }
+
+    static func provider(_ config: UsenetServerConfig,
+                         connect: (UsenetServerConfig) async throws -> Void = open) async -> Self {
+        do {
+            try await connect(config)
+            return .success(config.username == nil ? "Connected without login" : "Login OK")
+        } catch let error as UsenetNNTPError {
+            switch error {
+            case .authenticationFailed(let code):
+                return .failure("Login rejected (\(code)). Check your username and password.")
+            case .badGreeting(let code):
+                return .failure("Connection refused (\(code)). Check your account and connection limit.")
+            case .timeout:
+                return .failure("Connection timed out. Check the host, port and TLS.")
+            case .protocolError:
+                return .failure("Unexpected NNTP response. Check the host, port and TLS.")
+            default:
+                return .failure("Connection failed. Check the host, network, port and TLS.")
+            }
+        } catch {
+            return .failure("Provider unavailable. Check your network and try again.")
+        }
+    }
+
+    private static func open(_ config: UsenetServerConfig) async throws {
+        let connection = UsenetNNTPConnection(config: config)
+        do { try await connection.open() }
+        catch { await connection.close(); throw error }
+        await connection.close()
+    }
+
+    static func indexer(_ check: () async throws -> String) async -> Self {
+        do { return .success(try await check()) }
+        catch let error as NewsError { return .failure(error.rawValue) }
+        catch { return .failure("Indexer unavailable. Check the endpoint and try again.") }
     }
 }

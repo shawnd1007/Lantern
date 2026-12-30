@@ -126,7 +126,11 @@ struct DetailsScreen: View {
     /// so the picker can keep its spinner up instead of appearing to hang.
     @State private var isResolvingDebrid = false
 
+    @State private var automaticPlaybackTask: Task<Void, Never>?
+    @State private var automaticPlaybackStatus: String?
+
     private var detailsLoadingMessage: String {
+        if let automaticPlaybackStatus { return automaticPlaybackStatus }
         if isSmartPlaybackPending {
             return L10n.string("player_searching_sources", fallback: "Searching sources…")
         } else if isResolvingDebrid {
@@ -794,6 +798,9 @@ struct DetailsScreen: View {
         guard let token = explicitToken ?? startupBenchmarkToken else { return }
         PlaybackStartupTiming.cancel(token: token)
         if startupBenchmarkToken == token {
+            automaticPlaybackTask?.cancel()
+            automaticPlaybackTask = nil
+            automaticPlaybackStatus = nil
             startupBenchmarkToken = nil
         }
     }
@@ -940,68 +947,9 @@ struct DetailsScreen: View {
             return
         }
 
-        // Instant launch if pre-resolved in background!
-        if !forceManualPicker,
-           let preStream = preResolvedStream,
-           let preURL = preResolvedURL,
-           !viewModel.uiState.isLoadingStreams,
-           viewModel.requestedStreamId == targetStreamId,
-           preResolvedStreamId == targetStreamId,
-           preResolvedMatchesPlaybackSelection(preStream, meta: meta),
-           automaticStreamIsCurrentTopResult(preStream, meta: meta) {
-            let discoverySaved = streamDiscoveryDuration ?? 0
-            let debridSaved = preResolvedDuration ?? 0
-            let totalSaved = discoverySaved + debridSaved
-
-            #if DEBUG
-            print("\n============================================================")
-            print("[PreFetch] 🚀 INSTANT PLAYBACK TRIGGERED (ZERO-WAIT LAUNCH):")
-            print("  • Title:              \(meta.name)")
-            let cleanStreamName = (preStream.name ?? preStream.description ?? "").replacingOccurrences(of: "\n", with: " ")
-            print("  • Source:             \(preStream.addonName ?? "Unknown") · \(cleanStreamName)")
-            print("  • Stream Discovery:   Saved \(String(format: "%.3fs", discoverySaved)) (bypassed)")
-            print("  • Debrid Resolution:  Saved \(String(format: "%.3fs", debridSaved)) (bypassed)")
-            print("  ⏱ TOTAL TIME SAVED:   \(String(format: "%.3fs", totalSaved))")
-            print("============================================================\n")
-            #endif
-
-            let startupToken = ensureStartupRequest(title: meta.name)
-            PlaybackStartupTiming.markSourcePicked(stream: preStream, token: startupToken)
-            if debridSaved > 0 {
-                PlaybackStartupTiming.markDebridResolved(token: startupToken)
-            }
-
-            isStreamPickerPresented = false
-            isPreparingPlayback = true
-            isSmartPlaybackPending = false
-
-            let activeProfileId = ProfileSettings.activeProfileID
-            if !preStream.isNotPlayable {
-                LastStreamQualityStore.save(metaId: meta.id, stream: preStream, profileId: activeProfileId)
-                BingeGroupStore.save(seriesId: meta.id, stream: preStream, profileId: activeProfileId)
-            }
-
-            dispatchPlayback(
-                preURL.absoluteString,
-                preStream.httpHeaders ?? [:],
-                meta,
-                pendingEpisodeSubtitle.isEmpty ? preResolvedEpisodeSubtitle : pendingEpisodeSubtitle,
-                preStream.subtitles,
-                pendingEpisode ?? preResolvedEpisode,
-                orderedEpisodes(for: meta),
-                nil,
-                PlaybackCacheFileIdentity(infoHash: preStream.effectiveInfoHash, fileIndex: preStream.effectiveFileIdx),
-                preResolvedFilename ?? preStream.filename,
-                preResolvedVideoSize ?? preStream.videoSize,
-                preStream.videoHash,
-                nil,
-                startupToken,
-                preStream.id,
-                preStream.isNotPlayable
-            )
-            return
-        }
-
+        // Direct links still use the automatic queue. A pre-fetched Usenet
+        // descriptor, in particular, must be prepared before entering the player.
+        automaticPlaybackTask?.cancel()
         startupBenchmarkToken = PlaybackStartupTiming.start(title: meta.name)
         isSmartPlaybackPending = true
         isResolvingDebrid = false
@@ -1035,14 +983,50 @@ struct DetailsScreen: View {
         }()
 
         let episode = activeRequestedEpisode
-        let candidateStream = automaticStreamCandidates(meta: meta, episode: episode).first
-
-        if let stream = candidateStream {
+        let candidates = automaticStreamCandidates(meta: meta, episode: episode)
+        if let first = candidates.first {
+            guard let token = startupBenchmarkToken, PlaybackStartupTiming.isActive(token: token) else { return }
             isSmartPlaybackPending = false
             isPreparingPlayback = true
-            guard let startupToken = startupBenchmarkToken,
-                  PlaybackStartupTiming.isActive(token: startupToken) else { return }
-            playStream(stream, meta: meta, startupToken: startupToken, automated: true)
+            isResolvingDebrid = true
+            let queue = AutomaticPlaybackQueue(candidates, profileID: ProfileSettings.activeProfileID, metaID: meta.id,
+                                               subtitle: pendingEpisodeSubtitle, target: streamEpisodeTarget(for: episode, meta: meta))
+            let prefetch: PreparedNextStream?
+            if first.isDebridResolvable, let url = preResolvedURL, preResolvedMatchesPlaybackSelection(first, meta: meta) {
+                prefetch = PreparedNextStream(
+                    url: url, httpHeaders: first.httpHeaders ?? [:], subtitleLine: pendingEpisodeSubtitle,
+                    subtitles: first.subtitles, filename: preResolvedFilename ?? first.filename,
+                    videoSize: preResolvedVideoSize ?? first.videoSize, videoHash: first.videoHash,
+                    provider: first.playbackSourceKind, sourceID: first.id
+                )
+            } else {
+                prefetch = nil
+            }
+            automaticPlaybackTask = Task { @MainActor in
+                let prepared = await ContentView.prepareAutomatic(queue, token: token, prefetch: prefetch) {
+                    automaticPlaybackStatus = $0
+                }
+                guard !Task.isCancelled, startupBenchmarkToken == token, PlaybackStartupTiming.isActive(token: token)
+                else { return }
+                automaticPlaybackTask = nil
+                automaticPlaybackStatus = nil
+                isResolvingDebrid = false
+                guard let prepared else {
+                    cancelStartupRequest(token: token)
+                    isPreparingPlayback = false
+                    streamPickerAvailabilityMessage = AutomaticPlaybackQueue.exhaustedMessage
+                    isStreamPickerPresented = true
+                    return
+                }
+                isStreamPickerPresented = false
+                armExternalPlayerTimeoutIfNeeded(player: nil)
+                startupBenchmarkToken = nil
+                let resume = pendingStreamPickerResumePosition
+                pendingStreamPickerResumePosition = nil
+                dispatchPlayback(prepared.url.absoluteString, prepared.httpHeaders, meta, prepared.subtitleLine,
+                                 prepared.subtitles, episode, orderedEpisodes(for: meta), nil, prepared.cacheFileIdentity,
+                                 prepared.filename, prepared.videoSize, prepared.videoHash, resume, token, prepared.sourceID, false)
+            }
         } else if viewModel.uiState.streamsEmptyReason != nil
                     || !viewModel.uiState.streamGroups.isEmpty
                     || !viewModel.uiState.streams.isEmpty
@@ -1292,8 +1276,7 @@ struct DetailsScreen: View {
 
         let discDuration = streamDiscoveryDuration ?? (viewModel.prefetchStartTime.map { Date().timeIntervalSince($0) } ?? 0)
         streamDiscoveryDuration = discDuration
-        let cleanName = (candidate.name ?? candidate.description ?? "Direct Source").replacingOccurrences(of: "\n", with: " ")
-        print("[PreFetch] 🔍 Auto-selected candidate source in \(String(format: "%.3fs", discDuration)): \(candidate.addonName ?? "Unknown") · \(cleanName)")
+        print("[PreFetch] Auto-selected \(candidate.playbackSourceKind) source.")
 
         if let direct = candidate.directURL, !direct.isEmpty, let url = URL(string: direct) {
             preResolvedURL = url
@@ -1523,24 +1506,6 @@ struct DetailsScreen: View {
         return true
     }
 
-    private func automaticStreamIsCurrentTopResult(_ stream: NuvioStream, meta: NuvioMeta) -> Bool {
-        guard !viewModel.uiState.isLoadingStreams else { return false }
-        let episode = activeRequestedEpisode
-        let ranked = automaticStreamCandidates(meta: meta, episode: episode)
-        guard let first = ranked.first,
-              first.id == stream.id,
-              first.addonName == stream.addonName else { return false }
-        if let episode, let target = streamEpisodeTarget(for: episode, meta: meta) {
-            if target.match(filename: preResolvedFilename ?? stream.filename ?? "") == .mismatch {
-                return false
-            }
-            if let preResolvedURL, target.match(url: preResolvedURL) == .mismatch {
-                return false
-            }
-        }
-        return true
-    }
-
     private func automaticStreamCandidates(meta: NuvioMeta, episode: NuvioVideo?) -> [NuvioStream] {
         let store = ProfileSettings.current
         let debrid = DebridResolver(store: store)
@@ -1575,8 +1540,7 @@ struct DetailsScreen: View {
         _ stream: NuvioStream,
         meta: NuvioMeta,
         player: ExternalPlayer? = nil,
-        startupToken: UUID,
-        automated: Bool = false
+        startupToken: UUID
     ) {
         guard PlaybackStartupTiming.isActive(token: startupToken) else {
             cancelStartupRequest(token: startupToken)
@@ -1605,15 +1569,13 @@ struct DetailsScreen: View {
             isSmartPlaybackPending = false
             // A broken release falls through to the next Usenet streams of the
             // same title, so one bad upload doesn't end in an error.
-            let alternatePool = automated
-                ? automaticStreamCandidates(meta: meta, episode: activeRequestedEpisode)
-                : viewModel.uiState.streams
+            let alternatePool = viewModel.uiState.streams
             let autoFallbackEnabled = UsenetSettings.autoFallback()
             let fallbackSession = UsenetFallbackSession(
                 selected: stream,
                 orderedStreams: alternatePool,
-                maxAttempts: automated ? 2 : (autoFallbackEnabled ? UsenetFallbackSession.defaultMaxAttempts : 2),
-                isEnabled: { autoFallbackEnabled ? UsenetSettings.autoFallback() : true },
+                maxAttempts: autoFallbackEnabled ? UsenetFallbackSession.defaultMaxAttempts : 1,
+                isEnabled: { UsenetSettings.autoFallback() },
                 isUnplayable: { $0.unavailabilityReason != nil || UsenetAvailabilityChecker.shared.isIncomplete($0) }
             )
             Task { @MainActor in
@@ -1681,19 +1643,11 @@ struct DetailsScreen: View {
                         guard UsenetEngineManager.isReleaseProblem(error),
                               PlaybackStartupTiming.isActive(token: startupToken),
                               let nextCandidate = fallbackSession.next() else { break }
-                        usenetLog.notice("usenet: trying the next source (attempt \(fallbackSession.attempts)) after: \(error.localizedDescription, privacy: .public)")
+                        usenetLog.notice("usenet: trying the next source (attempt \(fallbackSession.attempts))")
                         candidate = nextCandidate
                     }
                 }
                 isResolvingDebrid = false
-                if automated, !(lastError is CancellationError), PlaybackStartupTiming.isActive(token: startupToken),
-                   let alternate = alternatePool.first(where: { candidate in
-                       guard let raw = candidate.directURL, let url = URL(string: raw) else { return false }
-                       return UsenetStreamSpec(url: url) == nil
-                   }) {
-                    playStream(alternate, meta: meta, startupToken: startupToken, automated: true)
-                    return
-                }
                 cancelStartupRequest(token: startupToken)
                 isPreparingPlayback = false
                 isSmartPlaybackPending = false
@@ -1851,28 +1805,19 @@ struct DetailsScreen: View {
             var debridFilename: String? = nil
             var debridVideoSize: Int64? = nil
             var rateLimited = false
-            var episodeMismatch = false
             if debridResolver.isEnabled {
                 let result = await debridResolver
                     .resolvedURL(for: stream, season: season, episode: episode)
                 if case let .success(url, filename, videoSize)? = result {
-                    if automated,
-                       let selectedEpisode,
-                       let target = streamEpisodeTarget(for: selectedEpisode, meta: meta),
-                       target.match(filename: filename ?? "") == .mismatch
-                            || target.match(url: url) == .mismatch {
-                        episodeMismatch = true
-                    } else {
-                        resolvedURL = url
-                        debridFilename = filename
-                        debridVideoSize = videoSize
-                    }
+                    resolvedURL = url
+                    debridFilename = filename
+                    debridVideoSize = videoSize
                 } else if case .rateLimited? = result {
                     rateLimited = true
                 }
             }
 
-            if !episodeMismatch, resolvedURL == nil, TorrentSettings.isEnabled(), let infoHash = stream.effectiveInfoHash, !infoHash.isEmpty {
+            if resolvedURL == nil, TorrentSettings.isEnabled(), let infoHash = stream.effectiveInfoHash, !infoHash.isEmpty {
                 do {
                     resolvedURL = try await TorrentEngineManager.shared.startStream(
                         infoHash: infoHash,
@@ -1887,10 +1832,6 @@ struct DetailsScreen: View {
 
             await MainActor.run {
                 guard PlaybackStartupTiming.isActive(token: startupToken) else { return }
-                if episodeMismatch, let selectedEpisode {
-                    showEpisodeMismatchAndReturnToPicker(selectedEpisode, startupToken: startupToken)
-                    return
-                }
                 isResolvingDebrid = false
                 if let url = resolvedURL {
                     PlaybackStartupTiming.markDebridResolved(token: startupToken)
@@ -4489,6 +4430,15 @@ enum StreamPickerListBuilder {
     static func filterTitle(_ name: String, count: Int, isLoading: Bool = false, showsCount: Bool = true) -> String {
         if isLoading { return "\(name)…" }
         return showsCount ? "\(name) (\(count))" : name
+    }
+
+    static func filterTitle(for group: AddonStreamGroup, showsCount: Bool) -> String {
+        if group.error != nil && group.streams.isEmpty {
+            return group.displayName + (group.managedStatus?.state == .skipped ? " · Skipped" : " · Failed")
+        }
+        let title = filterTitle(group.displayName, count: group.streams.count,
+                                isLoading: group.isLoading, showsCount: showsCount)
+        return group.error == nil ? title : title + " · Partial"
     }
 
     /// Default page batch size for lazy-loading stream lists.
@@ -14385,9 +14335,10 @@ private struct TvStreamPickerOverlay: View {
             // Progressive add-on results, filter chips, sort, and debrid toggle
             // all flow through this cache key. Focus is excluded.
             .onChange(of: listCacheKey) { _, _ in
-                // The last downloaded file was deleted, and its filter went with it.
-                if selectedAddonId == StreamsRepository.downloadsGroupID, !isLoading,
-                   !groups.contains(where: { $0.addonId == selectedAddonId }) { selectedAddonId = nil }
+                // A removed provider or download must not leave an invisible active filter.
+                if let selectedAddonId, !isLoading, !filterGroups.contains(where: { $0.addonId == selectedAddonId }) {
+                    self.selectedAddonId = nil
+                }
                 refreshDisplayedStreamsIfNeeded()
                 seedStreamFocusIfNeeded()
             }
@@ -15174,12 +15125,7 @@ private struct TvStreamPickerOverlay: View {
                         // Preserve configured add-on order from discovery groups.
                         ForEach(filterGroups) { group in
                             TvStreamFilterButton(
-                                title: StreamPickerListBuilder.filterTitle(
-                                    group.displayName,
-                                    count: group.streams.count,
-                                    isLoading: group.isLoading,
-                                    showsCount: streamListFilterCounts
-                                ),
+                                title: StreamPickerListBuilder.filterTitle(for: group, showsCount: streamListFilterCounts),
                                 isSelected: selectedAddonId == group.addonId,
                                 focusBinding: $focusedItem,
                                 focusValue: filterKey(group.addonId),
@@ -15358,6 +15304,17 @@ private struct TvStreamPickerOverlay: View {
                                 .multilineTextAlignment(.center)
                         }
 
+                        if !isLoading && onRefresh != nil && (selectedGroupError != nil || (selectedGroup == nil && emptyReason == .providerFailure)) {
+                            TvStreamFilterButton(
+                                title: L10n.string("action_retry", fallback: "Retry"),
+                                isSelected: false,
+                                focusBinding: $focusedItem,
+                                focusValue: "empty::retry",
+                                action: { performRefresh() }
+                            )
+                            .padding(.top, 8)
+                        }
+
                         if cachedOnlyHidAllStreams && selectedGroupError == nil {
                             TvStreamFilterButton(
                                 title: L10n.string("details_all_cache", fallback: "All cache"),
@@ -15375,6 +15332,13 @@ private struct TvStreamPickerOverlay: View {
                 ScrollViewReader { proxy in
                     ScrollView(.vertical, showsIndicators: false) {
                         LazyVStack(spacing: style.metrics.cardSpacing) {
+                            if let diagnostic = managedDiagnostic {
+                                Text(verbatim: diagnostic)
+                                    .font(.system(size: 22, weight: .medium))
+                                    .foregroundColor(.yellow)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
                             if pickerSortOption == .recommended,
                                let lastPlayedStream = lastPlayedSourceStream,
                                let lastPlayedAt = lastPlayedSourceMatch?.updatedAt,
@@ -15641,13 +15605,28 @@ private struct TvStreamPickerOverlay: View {
         selectedGroup?.displayName ?? L10n.string("details_addon_fallback", fallback: "add-on")
     }
 
+    // Managed errors come from local messages. Never echo raw plug-in
+    // exceptions, which may contain request URLs, tokens or server text.
+    private var managedDiagnostic: String? {
+        let messages = groups.compactMap { group -> String? in
+            guard selectedAddonId == nil || selectedAddonId == group.addonId,
+                  group.managedStatus != nil, let message = group.error else { return nil }
+            return group.displayName + " · " + message
+        }
+        return messages.isEmpty ? nil : messages.joined(separator: "\n")
+    }
+
     private var selectedGroupError: String? {
-        selectedGroup?.error
+        guard let selectedGroup, selectedGroup.streams.isEmpty, let error = selectedGroup.error else { return nil }
+        return selectedGroup.managedStatus == nil ? "Could not complete this search. Refresh to retry." : error
     }
 
     private var emptyPanelTitle: String {
         if let selectedGroup {
-            if selectedGroup.error != nil {
+            if selectedGroup.managedStatus?.state == .skipped {
+                return selectedGroup.displayName + " search skipped"
+            }
+            if selectedGroupError != nil {
                 return L10n.format("details_addon_failed", fallback: "%@ failed", selectedGroup.displayName)
             }
             if !selectedGroupIsLoading && cachedOnlyHidAllStreams {
@@ -15663,6 +15642,8 @@ private struct TvStreamPickerOverlay: View {
             return L10n.string("details_no_stream_addons_configured", fallback: "No stream add-ons configured")
         case .noCompatibleAddons:
             return L10n.string("details_no_compatible_addons", fallback: "No compatible add-ons")
+        case .providerFailure:
+            return "Some providers could not complete the search"
         case .noStreamsFound, .none:
             return isLoading
                 ? L10n.string("details_finding_streams", fallback: "Finding streams")
@@ -15682,6 +15663,9 @@ private struct TvStreamPickerOverlay: View {
             return L10n.string("details_enable_stream_addon_settings", fallback: "Enable a stream add-on in Settings.")
         case .noCompatibleAddons:
             return L10n.string("details_addons_do_not_support_title", fallback: "Installed add-ons do not support this title.")
+        case .providerFailure:
+            guard selectedGroup == nil else { return nil }
+            return managedDiagnostic ?? "Refresh to retry the search."
         case .noStreamsFound:
             return isLoading ? nil : L10n.string("details_try_another_addon_later", fallback: "Try another add-on or check back later.")
         case .none:

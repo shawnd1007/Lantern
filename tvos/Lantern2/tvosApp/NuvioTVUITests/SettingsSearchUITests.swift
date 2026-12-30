@@ -13,6 +13,30 @@ import XCTest
 /// sidebar. It skips rather than choose a profile or change a setting.
 @MainActor
 final class SettingsSearchUITests: XCTestCase {
+    func testUsenetConfigurationEditors() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-nuvio.auth.skippedLogin", "YES"]
+        app.launch()
+        try openSettings(in: app)
+        let category = app.buttons["Integrations"]
+        XCTAssertTrue(category.waitForExistence(timeout: 10))
+        selectTVElement(category, in: app)
+        func action(_ title: String) -> XCUIElement {
+            app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+        }
+        XCTAssertTrue(action("Test All").waitForExistence(timeout: 10))
+        for (title, field) in [("Add Server", "Host"), ("Add Indexer", "API Endpoint")] {
+            let row = action(title)
+            XCTAssertTrue(row.waitForExistence(timeout: 10))
+            selectTVElement(row, in: app)
+            XCTAssertTrue(app.staticTexts[field].waitForExistence(timeout: 10))
+            XCUIRemote.shared.press(.menu)
+            XCTAssertTrue(row.waitForExistence(timeout: 10))
+            XCTAssertTrue(waitForFocus(within: row, timeout: 5))
+        }
+    }
+
     func testClickOnlySearchReturnsToKeyboardAndSidebar() throws {
         try exerciseClickOnlySearch(style: "Netflix", resultPrefix: "netflix-search-result-grid:")
     }

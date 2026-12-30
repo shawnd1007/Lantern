@@ -85,6 +85,8 @@ final class StreamsRepository: ObservableObject {
         activeRequestKey = nil
         activeAddonManifestURLs = nil
         activeProfileID = nil
+        activeVideoID = nil
+        LocalPlaybackLink.clear()
         activeRequestTimedOut = false
         runExternalSubtitles = nil
         discoveryRun &+= 1
@@ -415,6 +417,29 @@ final class StreamsRepository: ObservableObject {
         activeRequestTimedOut = false
     }
 
+    // Quick Setup and private provisioning can populate the Keychain before
+    // the user has visited Add-ons. An explicit opt-out still takes priority.
+    nonisolated static func includingManagedSources(
+        _ urls: [URL], preferences: [StreamAddonPreference], enabled: [ManagedSource]
+    ) -> [URL] {
+        let disabled = Set(preferences.filter { !$0.enabled }.map(\.url))
+        var result = urls.filter { !disabled.contains($0.absoluteString) }
+        for source in enabled {
+            guard !disabled.contains(source.alias),
+                  let url = URL(string: source.alias), !result.contains(url) else { continue }
+            result.append(url)
+        }
+        return result
+    }
+
+    private static var discoveryURLs: [URL] {
+        includingManagedSources(
+            CinemetaCatalogRepository.configuredStreamAddonManifestURLs,
+            preferences: CinemetaCatalogRepository.configuredStreamAddonPreferences,
+            enabled: ManagedSource.enabled(for: ProfileSettings.activeProfileScope)
+        )
+    }
+
     func load(
         type: String,
         videoId: String,
@@ -429,7 +454,7 @@ final class StreamsRepository: ObservableObject {
             ? Self.seasonEpisode(fromVideoId: videoId)
             : (season, episode)
         let key = Self.requestKey(type: type, videoId: videoId, season: se.0, episode: se.1)
-        let addonManifestURLs = CinemetaCatalogRepository.configuredStreamAddonManifestURLs
+        let addonManifestURLs = Self.discoveryURLs
         let currentProfileID = ProfileSettings.activeProfileID ?? "default"
         let current = state
 
@@ -461,6 +486,7 @@ final class StreamsRepository: ObservableObject {
         activeJob?.cancel()
         activeJob = Task { [weak self] in
             await self?.runDiscovery(
+                profile: currentProfileID,
                 requestKey: key,
                 type: type,
                 videoId: videoId,
@@ -509,7 +535,9 @@ final class StreamsRepository: ObservableObject {
     /// countdown. The IPTV Portal copy is resolved locally right away and sits after
     /// add-ons as a fallback, so it must not cut off slower add-ons after 2.5 s.
     nonisolated static func hasGraceTriggeringStream(in groups: [AddonStreamGroup]) -> Bool {
-        groups.contains { group in
+        // A fast answer cannot start the countdown while a competing
+        // provider is still searching. Subtitle decoration may continue.
+        !groups.contains(where: \.isLoading) && groups.contains { group in
             group.addonId != iptvVODGroupID && hasPlayableStream(in: group.streams)
         }
     }
@@ -530,9 +558,11 @@ final class StreamsRepository: ObservableObject {
             ? Self.seasonEpisode(fromVideoId: videoId)
             : (season, episode)
         let key = Self.requestKey(type: type, videoId: videoId, season: se.0, episode: se.1)
+        guard !Task.isCancelled else { return [] }
+        let profile = ProfileSettings.activeProfileScope
         let existingSnapshot = state
         let staleAction = Self.staleRequestAction(
-            requestMatchesKey: existingSnapshot.requestKey == key && activeRequestKey == key,
+            requestMatchesKey: existingSnapshot.requestKey == key && activeRequestKey == key && activeProfileID == profile,
             isAnyLoading: existingSnapshot.isAnyLoading,
             hasTimedOut: activeRequestTimedOut,
             hasPlayableStream: Self.hasPlayableStream(in: existingSnapshot.allStreams),
@@ -552,11 +582,13 @@ final class StreamsRepository: ObservableObject {
         var firstPlayableTime: Date?
         var matchedRevision: UInt64?
         let playableGracePeriod: TimeInterval = 2.5
-        let maxWaitTimeout: TimeInterval = 12.0
+        // Leave room for manifest loading and the bounded managed requests.
+        let maxWaitTimeout: TimeInterval = activeAddonManifestURLs?.contains(where: { ManagedSource.matching($0) != nil }) == true ? 32 : 12
         let startTime = Date()
 
         // Wait until this key is no longer loading (or a newer key took over).
         while !Task.isCancelled {
+            guard activeProfileID == profile, ProfileSettings.activeProfileScope == profile else { return [] }
             let snapshot = state
             if snapshot.requestKey == key, snapshot.hasResolvedTargets {
                 if !snapshot.isAnyLoading {
@@ -596,7 +628,7 @@ final class StreamsRepository: ObservableObject {
             }
             try? await Task.sleep(nanoseconds: 50_000_000)
         }
-        return state.requestKey == key ? state.allStreams : []
+        return !Task.isCancelled && state.requestKey == key && activeProfileID == profile ? state.allStreams : []
     }
 
     /// Whether anything has a stream for this title or episode: the viewer's
@@ -675,10 +707,11 @@ final class StreamsRepository: ObservableObject {
 
     /// Whether any enabled add-on has a stream for this title or episode.
     static func hasAnyAddonStream(type: String, videoId: String) async -> Bool {
-        let manifestURLs = CinemetaCatalogRepository.configuredStreamAddonManifestURLs
+        let manifestURLs = Self.discoveryURLs
         guard !manifestURLs.isEmpty else { return false }
-        let manifests = await loadManifestsConcurrently(urls: manifestURLs)
         let profile = ProfileSettings.activeProfileScope
+        let manifests = await loadManifestsConcurrently(urls: manifestURLs)
+        guard profile == ProfileSettings.activeProfileScope, !Task.isCancelled else { return false }
         let sources = manifestURLs.compactMap(ManagedSource.matching)
         let streamURLs: [URL] = manifestURLs.compactMap { manifestURL in
             guard ManagedSource.matching(manifestURL) == nil else { return nil }
@@ -691,7 +724,10 @@ final class StreamsRepository: ObservableObject {
         guard !streamURLs.isEmpty || !sources.isEmpty else { return false }
         return await withTaskGroup(of: Bool.self) { group in
             for source in sources {
-                group.addTask { await !source.streams(type: type, video: videoId, profile: profile).isEmpty }
+                group.addTask {
+                    let result = await source.discover(type: type, video: videoId, profile: profile)
+                    return !result.rows.isEmpty
+                }
             }
             for url in streamURLs {
                 group.addTask { await Self.hasPlayableStream(at: url) }
@@ -761,7 +797,7 @@ final class StreamsRepository: ObservableObject {
         )
     }
 
-    private func runDiscovery(requestKey: String, type: String, videoId: String,
+    private func runDiscovery(profile: String, requestKey: String, type: String, videoId: String,
                               addonManifestURLs: [URL],
                               titleHint: String? = nil,
                               yearHint: Int? = nil,
@@ -856,7 +892,12 @@ final class StreamsRepository: ObservableObject {
         for url in enabledURLs {
             guard let manifest = manifestsByURL[url] else { continue }
             let requestIds: [String]
-            if AIOStreamsHost.isAIOAddon(url) {
+            if ManagedSource.matching(url) == .news,
+               manifest.supportsResource("stream", type: type, id: videoId) {
+                // Prefer the converted IMDb id when available, retaining the
+                // season and episode. Otherwise surface the unsupported id.
+                requestIds = [NewsAccount.parameters(pluginVideoId) != nil ? pluginVideoId : videoId]
+            } else if AIOStreamsHost.isAIOAddon(url) {
                 // The AIOStreams addon may be asked by two ids (an AniList title).
                 requestIds = AIOStreamsHost.requestIDs(videoId: videoId, alternatives: aioAlternatives) {
                     manifest.supportsResource("stream", type: type, id: $0)
@@ -935,15 +976,15 @@ final class StreamsRepository: ObservableObject {
         await withTaskGroup(of: GroupUpdate.self) { group in
             for target in targets {
                 group.addTask { [weak self] in
-                    await Self.fetchAddonGroup(target: target, type: type, videoId: videoId) { [weak self] partial in
-                        await self?.applyPartial(partial, requestKey: requestKey)
+                    await Self.fetchAddonGroup(target: target, type: type, videoId: videoId, profile: profile) { [weak self] partial in
+                        await self?.applyPartial(partial, requestKey: requestKey, run: run)
                     }
                 }
             }
             if startingAIO {
                 group.addTask { [weak self] in
                     await Self.fetchStartingAIOGroup(type: type, videoId: videoId) { [weak self] partial in
-                        await self?.applyPartial(partial, requestKey: requestKey)
+                        await self?.applyPartial(partial, requestKey: requestKey, run: run)
                     }
                 }
             }
@@ -954,7 +995,7 @@ final class StreamsRepository: ObservableObject {
                         type: type,
                         videoID: pluginVideoId,
                         onPartial: { [weak self] partial in
-                            await self?.applyPartial(partial, requestKey: requestKey)
+                            await self?.applyPartial(partial, requestKey: requestKey, run: run)
                         }
                     )
                     return GroupUpdate(addonId: target.groupID, group: result)
@@ -1023,8 +1064,8 @@ final class StreamsRepository: ObservableObject {
     /// Streams a group got while it still searches — a plugin's, or the first
     /// of the AIOStreams addon's two answers; ignored once the
     /// group has finished (the final list wins).
-    private func applyPartial(_ partial: AddonStreamGroup, requestKey: String) {
-        guard activeRequestKey == requestKey,
+    private func applyPartial(_ partial: AddonStreamGroup, requestKey: String, run: Int) {
+        guard discoveryRun == run, !Task.isCancelled, activeRequestKey == requestKey,
               state.requestKey == requestKey,
               let index = state.groups.firstIndex(where: { $0.addonId == partial.addonId }),
               state.groups[index].isLoading else { return }
@@ -1040,18 +1081,20 @@ final class StreamsRepository: ObservableObject {
         publish(groups: groups, requestKey: requestKey, forceLoading: forceLoading)
     }
 
+    nonisolated static func emptyReason(for groups: [AddonStreamGroup], loading: Bool) -> StreamsEmptyStateReason? {
+        if loading || groups.contains(where: { !$0.streams.isEmpty }) { return nil }
+        if groups.isEmpty { return .noCompatibleAddons }
+        if groups.contains(where: { $0.error != nil }) { return .providerFailure }
+        return .noStreamsFound
+    }
+
     private func publish(groups: [AddonStreamGroup], requestKey: String, forceLoading: Bool) {
         let groupLoading = groups.contains(where: \.isLoading)
         let anyLoading = forceLoading || groupLoading
         if !anyLoading && activeRequestKey == requestKey {
             activeRequestTimedOut = false
         }
-        let emptyReason: StreamsEmptyStateReason? = {
-            if anyLoading { return nil }
-            if groups.contains(where: { !$0.streams.isEmpty }) { return nil }
-            if groups.isEmpty { return .noCompatibleAddons }
-            return .noStreamsFound
-        }()
+        let emptyReason = Self.emptyReason(for: groups, loading: anyLoading)
         state = StreamsDiscoveryState(
             requestKey: requestKey,
             revision: state.revision &+ 1,
@@ -1205,7 +1248,8 @@ final class StreamsRepository: ObservableObject {
                 await handler(AddonStreamGroup(addonId: waitingID, displayName: group.displayName, streams: group.streams, isLoading: true, error: nil))
             }
         }
-        let update = await fetchAddonGroup(target: target, type: type, videoId: videoId, onPartial: partial)
+        let update = await fetchAddonGroup(target: target, type: type, videoId: videoId,
+                                           profile: ProfileSettings.activeProfileScope, onPartial: partial)
         return GroupUpdate(addonId: startingAIOGroupID, group: update.group)
     }
 
@@ -1229,13 +1273,12 @@ final class StreamsRepository: ObservableObject {
         target: StreamAddonTarget,
         type: String,
         videoId: String,
+        profile: String,
         onPartial: PartialGroupHandler? = nil
     ) async -> GroupUpdate {
         if let preset = ManagedSource.matching(target.manifestURL) {
-            let profile = ProfileSettings.activeProfileScope
-            let streams = await preset.tvStreams(type: type, video: target.requestIds.first ?? videoId, profile: profile)
-            let result = AddonStreamGroup(addonId: target.addonId, displayName: target.displayName,
-                                          streams: streams, isLoading: false)
+            let response = await preset.discover(type: type, video: target.requestIds.first ?? videoId, profile: profile)
+            let result = preset.tvGroup(response, addonID: target.addonId, profile: profile)
             return GroupUpdate(addonId: target.addonId, group: result)
         }
         // AIOStreams listening again after the Home screen.
@@ -1278,7 +1321,7 @@ final class StreamsRepository: ObservableObject {
         } catch {
             let message = (error as? URLError)?.code == .timedOut
                 ? "Timed out"
-                : error.localizedDescription
+                : "Provider request failed"
             print("[StreamsRepo] failed \(AddonTransportUrls.diagnosticDescription(for: target.manifestURL, error: error))")
             return GroupUpdate(
                 addonId: target.addonId,
@@ -1352,7 +1395,7 @@ final class StreamsRepository: ObservableObject {
             let took = String(format: "%.1f s", seconds[index] ?? 0)
             switch results[index] {
             case .success(let streams): return "\(id) \(streams.count) in \(took)"
-            case .failure(let error): return "\(id) failed (\((error as? URLError)?.code == .timedOut ? "timed out" : error.localizedDescription)) after \(took)"
+            case .failure(let error): return "\(id) failed (\((error as? URLError)?.code == .timedOut ? "timed out" : "provider unavailable")) after \(took)"
             case .none: return "\(id) -"
             }
         }
@@ -1365,7 +1408,7 @@ final class StreamsRepository: ObservableObject {
         guard !lists.isEmpty else {
             var message = "No answer"
             if case .failure(let error) = results[0] {
-                message = (error as? URLError)?.code == .timedOut ? "Timed out" : error.localizedDescription
+                message = (error as? URLError)?.code == .timedOut ? "Timed out" : "Provider request failed"
             }
             return GroupUpdate(
                 addonId: target.addonId,

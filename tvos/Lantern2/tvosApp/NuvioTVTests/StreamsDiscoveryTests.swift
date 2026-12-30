@@ -7,6 +7,7 @@
 //
 
 import Network
+import Security
 import XCTest
 @testable import NuvioTV
 
@@ -1958,6 +1959,9 @@ final class StreamsDiscoveryTests: XCTestCase {
         let previousProfileID = ProfileSettings.activeProfileID
         let previousProfileIsPrimary = ProfileSettings.isPrimaryProfileStore(ProfileSettings.current)
         let testProfileID = "jellyfin-play-\(UUID().uuidString)"
+        // This fixture asserts an exact set of synthetic providers, even in a family build.
+        try NewsAccount.saveIndexers([], profile: testProfileID)
+        defer { SecItemDelete(NewsAccount.query(testProfileID) as CFDictionary) }
         ProfileSettings.setActiveProfile(testProfileID, isPrimary: false)
         let credentialProfileScope = ProfileSettings.activeProfileScope
         defer {
@@ -2069,6 +2073,9 @@ final class StreamsDiscoveryTests: XCTestCase {
         let previousProfileID = ProfileSettings.activeProfileID
         let previousProfileIsPrimary = ProfileSettings.isPrimaryProfileStore(ProfileSettings.current)
         let testProfileID = "jellyfin-series-\(UUID().uuidString)"
+        // This fixture asserts an exact set of synthetic providers, even in a family build.
+        try NewsAccount.saveIndexers([], profile: testProfileID)
+        defer { SecItemDelete(NewsAccount.query(testProfileID) as CFDictionary) }
         ProfileSettings.setActiveProfile(testProfileID, isPrimary: false)
         defer {
             if let previousProfileID {
@@ -2169,6 +2176,9 @@ final class StreamsDiscoveryTests: XCTestCase {
         let previousProfileID = ProfileSettings.activeProfileID
         let previousProfileIsPrimary = ProfileSettings.isPrimaryProfileStore(ProfileSettings.current)
         let testProfileID = "emby-play-\(UUID().uuidString)"
+        // This fixture asserts an exact set of synthetic providers, even in a family build.
+        try NewsAccount.saveIndexers([], profile: testProfileID)
+        defer { SecItemDelete(NewsAccount.query(testProfileID) as CFDictionary) }
         ProfileSettings.setActiveProfile(testProfileID, isPrimary: false)
         defer {
             if let previousProfileID {
@@ -2797,6 +2807,9 @@ final class StreamsDiscoveryTests: XCTestCase {
         let previousProfileID = ProfileSettings.activeProfileID
         let previousProfileIsPrimary = ProfileSettings.isPrimaryProfileStore(ProfileSettings.current)
         let testProfileID = "iptv-order-\(UUID().uuidString)"
+        // This fixture asserts an exact set of synthetic providers, even in a family build.
+        try NewsAccount.saveIndexers([], profile: testProfileID)
+        defer { SecItemDelete(NewsAccount.query(testProfileID) as CFDictionary) }
         ProfileSettings.setActiveProfile(testProfileID, isPrimary: false)
         defer {
             IPTVVODLibraryIndex.shared.removeProfile(testProfileID)
@@ -2893,6 +2906,9 @@ final class StreamsDiscoveryTests: XCTestCase {
         let previousProfileID = ProfileSettings.activeProfileID
         let previousProfileIsPrimary = ProfileSettings.isPrimaryProfileStore(ProfileSettings.current)
         let testProfileID = "iptv-fallback-\(UUID().uuidString)"
+        // This fixture asserts an exact set of synthetic providers, even in a family build.
+        try NewsAccount.saveIndexers([], profile: testProfileID)
+        defer { SecItemDelete(NewsAccount.query(testProfileID) as CFDictionary) }
         ProfileSettings.setActiveProfile(testProfileID, isPrimary: false)
         defer {
             IPTVVODLibraryIndex.shared.removeProfile(testProfileID)

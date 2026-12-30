@@ -353,10 +353,10 @@ enum SettingsLeaf: String, Hashable, Identifiable {
     var children: [SettingsLeaf] {
         switch self {
         case .lay: return [.home, .cw, .poster, .hover, .detail, .topshelf]
-        case .cd: return [.servers, .usenet]
+        case .cd: return [.servers]
         case .pb: return [.pbPlayer, .pbStream, .pbUpnext, .pbSkip, .pbIface, .pbAudio, .pbSubs, .pbVideo, .pbBuffer, .pbP2p]
         case .pbSubs: return [.pbSubStyle]
-        case .int: return [.cs]
+        case .int: return [.cs, .usenet]
         default: return []
         }
     }
@@ -10160,7 +10160,7 @@ private struct IntegrationSettingsView: View {
     }
 
     var body: some View {
-        // Lazy, but whole when a search goes to a row far down (Usenet, Simkl, …).
+        // Lazy, but whole when a search goes to a row far down.
         SettingsSearchStack(category: .integrations, spacing: 22) {
             SettingsFeatureSummaryCard(
                 featureName: L10n.string("tvos_settings_add_ons", fallback: "Add-ons"),
@@ -10174,6 +10174,9 @@ private struct IntegrationSettingsView: View {
                 showingAddonsSettings = true
             }
             .settingsLeaf(.cd, section: "SOURCES")
+
+            UsenetSettingsSection(accentColor: accentColor)
+            .settingsLeaf(.usenet, section: nil)
 
             if !essentialModeEnabled {
                 SettingsFeatureSummaryCard(
@@ -10690,9 +10693,6 @@ private struct IntegrationSettingsView: View {
                 }
             }
             .settingsPlaces([SettingsPlace(.pbP2p, "P2P STREAMING")])
-
-            UsenetSettingsSection(accentColor: accentColor)
-            .settingsLeaf(.usenet, section: nil)
 
             SMBSettingsSection(accentColor: accentColor)
             .settingsLeaf(.servers, section: nil)
@@ -32526,41 +32526,129 @@ struct SettingsView_Previews: PreviewProvider {
 /// profile's settings, passwords in Keychain (`UsenetCredentialStore`).
 @MainActor
 private final class UsenetSettingsModel: ObservableObject {
-    enum TestState: Equatable {
-        case idle
-        case testing
-        case ok
-        case failed(String)
+    @Published var servers: [UsenetSavedServer] = []
+    @Published var indexers: [NewsIndexer] = []
+    @Published var tests: [String: UsenetServiceCheck] = [:]
+    @Published var issue: String?
+    private var revision = ProfileSettings.current.integer(forKey: UsenetSettings.credentialsRevisionKey)
+    private var profile = ProfileSettings.activeProfileScope
+
+    func reload() {
+        if profile != ProfileSettings.activeProfileScope {
+            profile = ProfileSettings.activeProfileScope
+            tests.removeAll()
+            issue = nil
+            revision = ProfileSettings.current.integer(forKey: UsenetSettings.credentialsRevisionKey)
+        }
+        do { indexers = try NewsAccount.indexers(profile) }
+        catch { indexers = []; issue = NewsError.storage.rawValue }
+        let current = UsenetSettings.byPriority(UsenetSettings.servers())
+        for server in servers where !current.contains(server) { tests[server.id] = nil }
+        servers = current
     }
 
-    /// By priority, the saved order within one.
-    @Published var servers: [UsenetSavedServer] = UsenetSettings.byPriority(UsenetSettings.servers())
-    @Published var tests: [String: TestState] = [:]
+    private func resetSources() {
+        var rows = CinemetaCatalogRepository.configuredStreamAddonPreferences
+        let before = rows
+        if indexers.contains(where: \.enabled) {
+            if !rows.contains(where: { $0.url == NewsAccount.alias }) {
+                rows.append(StreamAddonPreference(url: NewsAccount.alias, name: ManagedSource.news.rawValue))
+            }
+        } else {
+            rows.removeAll { $0.url == NewsAccount.alias }
+        }
+        if rows != before {
+            CinemetaCatalogRepository.setConfiguredStreamAddonPreferences(rows)
+            NotificationCenter.default.post(name: NuvioSyncManager.addonOrderChangedNotification, object: rows,
+                userInfo: [NuvioSyncManager.addonEditedProfileIdUserInfoKey: ProfileSettings.activeProfileID ?? ""])
+        }
+        LocalPlaybackLink.clear()
+        StreamsRepository.shared.resetForProfileChange()
+    }
 
-    func reload() { servers = UsenetSettings.byPriority(UsenetSettings.servers()) }
+    func serversChanged() {
+        let before = servers
+        reload()
+        let current = ProfileSettings.current.integer(forKey: UsenetSettings.credentialsRevisionKey)
+        if current != revision {
+            tests = tests.filter { key, _ in indexers.contains { $0.id.uuidString == key } }
+        }
+        if before != servers || current != revision { resetSources() }
+        revision = current
+    }
 
     func remove(_ server: UsenetSavedServer) {
-        UsenetSettings.remove(server.id)
-        tests[server.id] = nil
-        reload()
+        guard profile == ProfileSettings.activeProfileScope, servers.contains(server) else { return }
+        guard UsenetSettings.remove(server.id) else { issue = "Couldn’t remove the provider password. Try again."; return }
+        serversChanged()
+    }
+
+    func save(_ entry: NewsIndexer, remove: Bool = false) throws {
+        guard profile == ProfileSettings.activeProfileScope else { throw NewsError.storage }
+        var entries = try NewsAccount.indexers(profile)
+        if remove {
+            entries.removeAll { $0.id == entry.id }
+        } else {
+            try entry.validate()
+            if let index = entries.firstIndex(where: { $0.id == entry.id }) {
+                entries[index] = entry
+            } else {
+                entries.append(entry)
+            }
+        }
+        try NewsAccount.saveIndexers(entries, profile: profile)
+        indexers = entries
+        tests[entry.id.uuidString] = nil
+        resetSources()
+    }
+
+    func remove(_ entry: NewsIndexer) {
+        do { try save(entry, remove: true) }
+        catch { issue = NewsError.storage.rawValue }
+    }
+
+    func testAll() {
+        for server in servers where server.isEnabled { test(server) }
+        for indexer in indexers where indexer.enabled { test(indexer) }
     }
 
     func test(_ server: UsenetSavedServer) {
+        let scope = profile
+        guard scope == ProfileSettings.activeProfileScope, tests[server.id] != .testing else { return }
         tests[server.id] = .testing
-        let config = server.config(password: UsenetCredentialStore.password(forServerID: server.id))
+        let password = UsenetCredentialStore.password(forServerID: server.id, profileScope: scope)
         Task {
-            let connection = UsenetNNTPConnection(config: config)
-            do {
-                try await connection.open()
-                await connection.close()
-                tests[server.id] = .ok
-            } catch let error as UsenetNNTPError {
-                await connection.close()
-                tests[server.id] = .failed(UsenetConnectionPool.describe(error))
-            } catch {
-                await connection.close()
-                tests[server.id] = .failed(error.localizedDescription)
+            let result = await UsenetServiceCheck.provider(server.config(password: password))
+            guard scope == ProfileSettings.activeProfileScope, scope == profile,
+                  UsenetSettings.servers().contains(server), tests[server.id] == .testing,
+                  password == UsenetCredentialStore.password(forServerID: server.id, profileScope: scope) else { return }
+            if result.succeeded {
+                var updated = server
+                updated.lastSuccess = Date()
+                UsenetSettings.upsert(updated, password: nil)
+                reload()
             }
+            tests[server.id] = result
+        }
+    }
+
+    func test(_ entry: NewsIndexer) {
+        let scope = profile, id = entry.id.uuidString
+        guard scope == ProfileSettings.activeProfileScope, tests[id] != .testing else { return }
+        tests[id] = .testing
+        Task {
+            let result = await UsenetServiceCheck.indexer { try await entry.check() }
+            guard scope == ProfileSettings.activeProfileScope, scope == profile, tests[id] == .testing else { return }
+            if result.succeeded {
+                do {
+                    var entries = try NewsAccount.indexers(scope)
+                    guard let index = entries.firstIndex(of: entry) else { tests[id] = nil; return }
+                    entries[index].lastSuccess = Date()
+                    try NewsAccount.saveIndexers(entries, profile: scope)
+                    indexers = entries
+                } catch { issue = "The search succeeded, but its timestamp could not be saved." }
+            }
+            tests[id] = result
         }
     }
 }
@@ -32641,7 +32729,7 @@ private final class UsenetTuneModel: ObservableObject {
 
     static func describe(_ failure: UsenetTuneFailure) -> String {
         switch failure {
-        case .connect(let message): return message
+        case .connect: return "Check the provider login, network and connection limit."
         case .testData: return L10n.string("usenet_tune_test_data", fallback: "The test file's NZB couldn't be downloaded.")
         case .missingArticles: return L10n.string("usenet_tune_missing", fallback: "Your server doesn't have the test file.")
         case .tooSlow: return L10n.string("usenet_tune_too_slow", fallback: "Too little arrived to measure a speed.")
@@ -32896,49 +32984,31 @@ private struct UsenetSettingsSection: View {
     @State private var tuningServer: UsenetSavedServer?
     @State private var isAddingServer = false
     @State private var showingUsenetSettings = false
-    @State private var syncToAccount = UsenetSettings.syncChoice() ?? false
+    @State private var editingIndexer: NewsIndexer?
+    @State private var removingIndexer: NewsIndexer?
+    @State private var removingServer: UsenetSavedServer?
 
-    private var enabledServers: [UsenetSavedServer] {
-        model.servers.filter(\.isEnabled)
-    }
-
-    private var statusTitle: String {
-        switch enabledServers.count {
-        case 0:
-            return model.servers.isEmpty
-                ? L10n.string("usenet_status_no_servers_title", fallback: "No Server Added")
-                : L10n.string("usenet_status_disabled_title", fallback: "Servers Disabled")
-        case 1:
-            return L10n.format("usenet_status_ready_one", fallback: "Ready: %@", enabledServers[0].displayName)
-        default:
-            return L10n.format("usenet_status_ready_count", fallback: "Ready: %d servers", enabledServers.count)
-        }
-    }
-
-    private var statusSubtitle: String {
-        if !enabledServers.isEmpty {
-            return L10n.string(
-                "usenet_status_ready_subtitle",
-                fallback: "This profile can stream NZB sources using these Usenet providers."
-            )
-        }
-        return model.servers.isEmpty
-            ? L10n.string(
-                "usenet_status_no_servers_subtitle",
-                fallback: "Add a server below, or stream with Usenet servers sent by add-ons."
-            )
-            : L10n.string(
-                "usenet_status_disabled_subtitle",
-                fallback: "Enable a saved server below, or stream with Usenet servers sent by add-ons."
-            )
+    private var enabledCount: Int {
+        model.servers.filter(\.isEnabled).count + model.indexers.filter(\.enabled).count
     }
 
     var body: some View {
         SettingsGroup(
             title: L10n.string("usenet_group_title", fallback: "Usenet"),
-            subtitle: L10n.string("usenet_group_subtitle", fallback: "Stream NZB sources on this Apple TV with your own Usenet provider")
+            subtitle: "Test provider logins and Newznab searches separately for this profile."
         ) {
-            IntegrationStatusRow(logo: .usenet, title: statusTitle, subtitle: statusSubtitle)
+            IntegrationStatusRow(logo: .usenet,
+                title: "Enabled providers · \(model.servers.filter(\.isEnabled).count)     Enabled indexers · \(model.indexers.filter(\.enabled).count)",
+                subtitle: "Providers download articles. Indexers search for releases.")
+
+            SettingsActionRow(
+                title: "Test All",
+                subtitle: "Tests each enabled provider and runs one search per enabled indexer. Searches count toward API limits.",
+                value: model.tests.values.contains(.testing) ? "Testing…" : "",
+                accentColor: accentColor,
+                action: model.testAll
+            )
+            .disabled(enabledCount == 0 || model.tests.values.contains(.testing))
 
             SettingsActionRow(
                 title: L10n.string("usenet_add_server", fallback: "Add Server"),
@@ -32957,7 +33027,22 @@ private struct UsenetSettingsSection: View {
                     onEdit: { editingServer = server },
                     onTest: { model.test(server) },
                     onTune: { tuningServer = server },
-                    onDelete: { model.remove(server) }
+                    onDelete: { removingServer = server }
+                )
+            }
+
+            SettingsActionRow(
+                title: "Add Indexer", subtitle: "Newznab HTTPS endpoint and API key",
+                value: "", accentColor: accentColor
+            ) { editingIndexer = NewsIndexer() }
+
+            ForEach(model.indexers) { entry in
+                UsenetIndexerRow(
+                    entry: entry, accentColor: accentColor,
+                    testState: model.tests[entry.id.uuidString] ?? .idle,
+                    onEdit: { editingIndexer = entry },
+                    onTest: { model.test(entry) },
+                    onDelete: { removingIndexer = entry }
                 )
             }
 
@@ -32973,10 +33058,34 @@ private struct UsenetSettingsSection: View {
             )
 
         }
+        .onAppear { model.reload() }
         .onReceive(NotificationCenter.default.publisher(for: .usenetServersChanged)) { _ in
+            model.serversChanged()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: ProfileSettings.activeProfileChangedNotification)) { _ in
+            editingServer = nil
+            tuningServer = nil
+            editingIndexer = nil
+            removingIndexer = nil
+            removingServer = nil
+            isAddingServer = false
             model.reload()
-            // An account pull may have brought servers and settings in.
-            syncToAccount = UsenetSettings.syncChoice() ?? false
+        }
+        .alert("Usenet settings", isPresented: Binding(get: { model.issue != nil }, set: { if !$0 { model.issue = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: { Text(model.issue ?? "") }
+        .confirmationDialog("Remove this provider and its saved password?", isPresented:
+            Binding(get: { removingServer != nil }, set: { if !$0 { removingServer = nil } }), presenting: removingServer) { server in
+                Button("Remove Provider", role: .destructive) { model.remove(server) }
+        }
+        .confirmationDialog("Remove this indexer and its saved API key?", isPresented:
+            Binding(get: { removingIndexer != nil }, set: { if !$0 { removingIndexer = nil } }), presenting: removingIndexer) { entry in
+                Button("Remove Indexer", role: .destructive) { model.remove(entry) }
+        }
+        .sheet(item: $editingIndexer) { entry in
+            UsenetIndexerEditSheet(entry: entry, existing: model.indexers.contains { $0.id == entry.id },
+                                   accentColor: accentColor) { try model.save($0) }
+                .modifier(ClearPresentationBackgroundIfAvailable())
         }
         .sheet(isPresented: $isAddingServer) {
             UsenetServerEditSheet(server: nil, accentColor: accentColor)
@@ -33151,7 +33260,7 @@ private struct UsenetMoreSettingsSection: View {
 private struct UsenetServerRow: View {
     let server: UsenetSavedServer
     let accentColor: Color
-    let testState: UsenetSettingsModel.TestState
+    let testState: UsenetServiceCheck
     let onEdit: () -> Void
     let onTest: () -> Void
     let onTune: () -> Void
@@ -33163,11 +33272,11 @@ private struct UsenetServerRow: View {
         VStack(alignment: .leading, spacing: 14) {
             Button(action: onEdit) {
                 SettingsRowShell(isFocused: isFocused, accentColor: accentColor) {
-                    SettingsRowText(title: server.displayName, subtitle: subtitleText)
+                    SettingsRowText(title: server.displayName, subtitle: subtitleText, subtitleLineLimit: 4)
                     Spacer(minLength: 24)
                     HStack(spacing: 8) {
                         Circle()
-                            .fill(testState == .ok ? Color.green : Color.white.opacity(0.3))
+                            .fill(testState.succeeded ? Color.green : Color.white.opacity(0.3))
                             .frame(width: 10, height: 10)
                         Text(statusText)
                             .font(.system(size: 17, weight: .semibold))
@@ -33199,21 +33308,119 @@ private struct UsenetServerRow: View {
     }
 
     private var subtitleText: String {
-        var parts = ["\(server.host):\(server.port)" + (server.useSSL ? " · SSL" : ""),
+        var parts = ["\(server.host):\(server.port)" + (server.useSSL ? " · TLS" : ""),
                      L10n.format("usenet_connections_count", fallback: "%d connections", server.connections),
                      L10n.format("usenet_priority_value", fallback: "Priority %d", server.priority ?? 1)]
         if !server.isEnabled { parts.append(L10n.string("tvos_settings_disabled", fallback: "Disabled")) }
-        if case .failed(let message) = testState { parts.append(message) }
+        if case .failure(let message) = testState { parts.append(message) }
+        if let date = server.lastSuccess { parts.append(usenetLastSuccess(date)) }
         return parts.joined(separator: " · ")
     }
 
     private var statusText: String {
-        switch testState {
-        case .idle: return ""
-        case .testing: return L10n.string("smb_connecting", fallback: "Connecting…")
-        case .ok: return L10n.string("usenet_test_ok", fallback: "Login OK")
-        case .failed: return L10n.string("smb_failed", fallback: "Failed")
+        if case .failure = testState { return "Failed" }
+        return testState.message
+    }
+}
+
+private func usenetLastSuccess(_ date: Date) -> String {
+    "Last success " + date.formatted(date: .abbreviated, time: .shortened)
+}
+
+private struct UsenetIndexerRow: View {
+    let entry: NewsIndexer
+    let accentColor: Color
+    let testState: UsenetServiceCheck
+    let onEdit: () -> Void
+    let onTest: () -> Void
+    let onDelete: () -> Void
+
+    private var detail: String {
+        var parts = [URLComponents(string: entry.endpoint)?.host ?? "Newznab"]
+        if !entry.enabled { parts.append("Disabled") }
+        if !testState.message.isEmpty { parts.append(testState.message) }
+        if let date = entry.lastSuccess { parts.append(usenetLastSuccess(date)) }
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SettingsActionRow(title: entry.name, subtitle: detail, value: "Edit",
+                              accentColor: accentColor, action: onEdit)
+            HStack(spacing: 12) {
+                SMBRowButton(title: "Test Search", accentColor: accentColor,
+                             isLoading: testState == .testing, action: onTest)
+                Spacer()
+                SMBDeleteButton(action: onDelete)
+                    .accessibilityLabel("Remove Indexer")
+            }
         }
+        .padding(.bottom, 4)
+    }
+}
+
+private struct UsenetIndexerEditSheet: View {
+    let entry: NewsIndexer
+    let existing: Bool
+    let accentColor: Color
+    let save: (NewsIndexer) throws -> Void
+    @Environment(\.dismiss) private var dismiss
+    @State private var draft: NewsIndexer
+    @State private var message = ""
+    @State private var confirmedEndpoint: String?
+    @State private var scope = ProfileSettings.activeProfileScope
+
+    init(entry: NewsIndexer, existing: Bool, accentColor: Color, save: @escaping (NewsIndexer) throws -> Void) {
+        self.entry = entry
+        self.existing = existing
+        self.accentColor = accentColor
+        self.save = save
+        _draft = State(initialValue: entry)
+    }
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 24) {
+                Text(existing ? "Edit Indexer" : "Add Indexer")
+                    .font(.system(size: 36, weight: .bold))
+                SettingsGroup(title: "Newznab", subtitle: "Find your endpoint and API key in the indexer’s account settings.") {
+                    SettingsNativeTextFieldRow(title: "Name", subtitle: "", placeholder: "My indexer", text: $draft.name)
+                    SettingsNativeTextFieldRow(title: "API Endpoint", subtitle: "Use HTTPS. Leave out the API key and query parameters.",
+                        placeholder: "https://example.com/api", text: $draft.endpoint, fieldWidth: 480)
+                    SettingsNativeTextFieldRow(title: "API Key", subtitle: "Stored in Keychain for this profile.",
+                        placeholder: "Required", text: $draft.apiKey, isSecure: true)
+                    SettingsToggleRow(title: "Use This Indexer", subtitle: "Include in source searches.",
+                        isOn: $draft.enabled, accentColor: accentColor)
+                }
+                if !message.isEmpty { Text(message).foregroundColor(.orange) }
+                HStack {
+                    SMBDialogButton(title: "Cancel", isPrimary: false) { dismiss() }
+                    Spacer()
+                    SMBDialogButton(title: "Save", isPrimary: true) { submit() }
+                }.focusSection()
+            }
+            .padding(40)
+        }
+    }
+
+    private func submit() {
+        guard scope == ProfileSettings.activeProfileScope else { dismiss(); return }
+        draft.name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft.endpoint = draft.endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        draft.apiKey = draft.apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        if existing, entry.endpoint != draft.endpoint, confirmedEndpoint != draft.endpoint, draft.apiKey == entry.apiKey {
+            confirmedEndpoint = draft.endpoint
+            draft.apiKey = ""
+            message = "Enter the API key again for the new endpoint."
+            return
+        }
+        if entry.endpoint != draft.endpoint || draft.apiKey != entry.apiKey { draft.lastSuccess = nil }
+        do {
+            try save(draft)
+            dismiss()
+        } catch let error as NewsError {
+            message = error.rawValue
+        } catch { message = "Couldn’t save the indexer. Check the endpoint and API key." }
     }
 }
 
@@ -33278,6 +33485,9 @@ private struct UsenetServerEditSheet: View {
     @State private var connections: Int
     @State private var priority: Int
     @State private var isEnabled: Bool
+    @State private var message = ""
+    @State private var confirmedHost: String?
+    @State private var scope = ProfileSettings.activeProfileScope
 
     init(server: UsenetSavedServer?, accentColor: Color) {
         self.server = server
@@ -33374,7 +33584,7 @@ private struct UsenetServerEditSheet: View {
                             title: L10n.string("smb_username", fallback: "Username"),
                             subtitle: "",
                             placeholder: L10n.string("debrid_not_set", fallback: "Not set"),
-                            text: $username
+                            text: $username, isSecure: true
                         )
                         SettingsNativeTextFieldRow(
                             title: L10n.string("smb_password", fallback: "Password"),
@@ -33385,12 +33595,12 @@ private struct UsenetServerEditSheet: View {
                         )
                     }
 
+                    if !message.isEmpty { Text(message).foregroundColor(.orange) }
                     HStack {
                         SMBDialogButton(title: L10n.string("action_cancel", fallback: "Cancel"), isPrimary: false) { dismiss() }
                         Spacer()
                         SMBDialogButton(title: L10n.string("action_save", fallback: "Save"), isPrimary: true, enabled: canSave) {
                             save()
-                            dismiss()
                         }
                     }
                     .focusSection()
@@ -33405,7 +33615,19 @@ private struct UsenetServerEditSheet: View {
     private var canSave: Bool { !trimmedHost.isEmpty }
 
     private func save() {
-        let port = Int(portText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? (useSSL ? 563 : 119)
+        guard scope == ProfileSettings.activeProfileScope else { dismiss(); return }
+        let cleanPort = portText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard UsenetSavedServer.validHost(trimmedHost),
+              let port = Int(cleanPort.isEmpty ? (useSSL ? "563" : "119") : cleanPort),
+              (1...65535).contains(port) else {
+            message = "Enter a hostname without a URL and a port from 1 to 65535."
+            return
+        }
+        guard [username, password].allSatisfy({ $0.rangeOfCharacter(from: .controlCharacters) == nil }),
+              password.isEmpty || !username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            message = "Check your username and password."
+            return
+        }
         let saved = UsenetSavedServer(
             id: server?.id ?? UUID().uuidString,
             name: name.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -33417,7 +33639,24 @@ private struct UsenetServerEditSheet: View {
             isEnabled: isEnabled,
             priority: priority
         )
-        UsenetSettings.upsert(saved, password: password)
+        let previous = server.map { UsenetCredentialStore.password(forServerID: $0.id, profileScope: scope) }
+        if let server, (server.host != saved.host || (server.useSSL && !useSSL)),
+           confirmedHost != saved.host, !password.isEmpty, password == previous {
+            confirmedHost = saved.host
+            password = ""
+            message = "Enter your password again for the new connection."
+            return
+        }
+        guard !UsenetSettings.servers().contains(where: {
+            $0.id != saved.id && $0.host.lowercased() == saved.host.lowercased() && $0.port == saved.port && $0.username == saved.username
+        }) else { message = "This account is already saved. Edit the existing provider."; return }
+        var updated = saved
+        updated.lastSuccess = server?.lastSuccess
+        guard UsenetSettings.upsert(updated, password: previous == password ? nil : password) else {
+            message = "Couldn’t save the password in Keychain. Try again."
+            return
+        }
+        dismiss()
     }
 }
 

@@ -299,3 +299,109 @@ final class RecommendedStreamSortTests: XCTestCase {
         XCTAssertEqual(smartOn3rdGen?.id, hevcRemux4K.id)
     }
 }
+
+@MainActor
+final class AutomaticPlaybackQueueTests: XCTestCase {
+    private func source(_ kind: String, _ quality: Int, _ id: String) -> NuvioStream {
+        let link = URL(string: "https://fixture.invalid/\(id)")!
+        let news = kind == "Usenet"
+        return NuvioStream(
+            url: news ? UsenetStreamSpec(nzbURL: link).url.absoluteString : link.absoluteString,
+            name: "Sample S01E02 \(quality)p", description: nil,
+            addonName: news ? ManagedSource.news.rawValue : ManagedSource.library.rawValue
+        )
+    }
+
+    private func queue(_ streams: [NuvioStream], excluded: Set<String> = []) -> AutomaticPlaybackQueue {
+        let target = StreamEpisodeTarget(season: 1, episode: 2)
+        let ranked = StreamPickerListBuilder.automaticStreams(
+            streams: streams, sortOption: .quality, includeDebrid: true, cachedOnly: false,
+            preserveAddonStreams: false, episodeTarget: target
+        )
+        return AutomaticPlaybackQueue(ranked, profileID: ProfileSettings.activeProfileID,
+                                      metaID: "fixture", subtitle: "S1 · E2", target: target, excluded: excluded)
+    }
+
+    private func success(_ stream: NuvioStream) -> AutomaticPlaybackQueue.Result {
+        .ready(PreparedNextStream(url: URL(string: stream.id)!, subtitleLine: "S1 · E2",
+                                  subtitles: [], sourceID: stream.id))
+    }
+
+    func testEitherProviderCanRankFirstAndFailPreparation() async {
+        for (best, backup) in [("Usenet", "Debrid"), ("Debrid", "Usenet")] {
+            let first = source(best, 2160, "first")
+            let second = source(backup, 1080, "second")
+            let plan = queue([second, first, first])
+            var attempts = [String]()
+            let result = await plan.next(token: nil) { stream in
+                attempts.append(stream.playbackSourceKind)
+                return stream.id == first.id ? .failed : self.success(stream)
+            }
+            XCTAssertEqual(attempts, [best, backup])
+            XCTAssertEqual(result?.sourceID, second.id)
+            XCTAssertEqual(result?.subtitleLine, "S1 · E2")
+            XCTAssertEqual(plan.attempts, 2)
+        }
+    }
+
+    func testStartupFailureUsesRemainingSnapshotAndNeverRestarts() async {
+        for (best, backup) in [("Usenet", "Debrid"), ("Debrid", "Usenet")] {
+            let first = source(best, 2160, "first")
+            let second = source(backup, 1080, "second")
+            let plan = queue([second, first, first])
+            let initial = await plan.next(token: nil) { self.success($0) }
+            XCTAssertEqual(initial?.sourceID, first.id)
+            XCTAssertEqual(plan.attempts, 1, "A successful prepare must not start the backup")
+            let fallback = await initial?.automaticQueue?.next(token: nil) { self.success($0) }
+            XCTAssertEqual(fallback?.sourceID, second.id)
+            let exhausted = await plan.next(token: nil) { self.success($0) }
+            XCTAssertNil(exhausted)
+            XCTAssertEqual(plan.attempts, 2)
+        }
+    }
+
+    func testTimeoutExclusionsAndExhaustionAreBounded() async {
+        let excluded = source("Debrid", 2160, "excluded")
+        let slow = source("Debrid", 1080, "slow")
+        let news = (1...3).map { source("Usenet", 720, "news-\($0)") }
+        let plan = queue([excluded, slow] + news, excluded: [excluded.id])
+        let result = await plan.next(token: nil, timeout: .milliseconds(50)) { stream in
+            XCTAssertNotEqual(stream.id, excluded.id)
+            if stream.id == slow.id { try? await Task.sleep(for: .seconds(10)) }
+            return .failed
+        }
+        XCTAssertNil(result)
+        XCTAssertEqual(plan.attempts, 3, "One slow request and at most two indexer grabs")
+    }
+
+    func testCancellationAndProfileMismatchDoNotStartAnyProvider() async {
+        let stream = source("Debrid", 1080, "sample")
+        let plan = queue([stream])
+        let task = Task { @MainActor in
+            await plan.next(token: nil) { self.success($0) }
+        }
+        task.cancel()
+        let result = await task.value
+        XCTAssertNil(result)
+        XCTAssertEqual(plan.attempts, 0)
+        let other = AutomaticPlaybackQueue([stream], profileID: UUID().uuidString,
+                                           metaID: "fixture", subtitle: "", target: nil)
+        let mismatched = await other.next(token: nil) { self.success($0) }
+        XCTAssertNil(mismatched)
+        XCTAssertEqual(other.attempts, 0)
+    }
+
+    func testRateLimitedResolverDoesNotBlockIndependentUsenet() async {
+        let torrents = (1...2).map { index in
+            NuvioStream(url: nil, name: "Sample S01E02 2160p", description: nil, addonName: "Fixture",
+                        infoHash: String(repeating: String(index), count: 40))
+        }
+        let backup = source("Usenet", 1080, "backup")
+        let plan = queue(torrents + [backup])
+        let result = await plan.next(token: nil) { stream in
+            stream.isDebridResolvable ? .rateLimited : self.success(stream)
+        }
+        XCTAssertEqual(result?.sourceID, backup.id)
+        XCTAssertEqual(plan.attempts, 2)
+    }
+}

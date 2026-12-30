@@ -14,16 +14,16 @@ extension ManagedSource {
         ] as Object)
     }
 
-    func tvStreams(type: String, video: String, profile: String) async -> [NuvioStream] {
-        let rows = await streams(type: type, video: video, profile: profile)
-        return rows.compactMap { row in
+    func tvGroup(_ result: NewsDiscovery, addonID: String, profile: String) -> AddonStreamGroup {
+        let streams: [NuvioStream] = result.rows.compactMap { row in
             let hints = row["behaviorHints"] as? Object
             let target: String
             if let release = row["release"] as? NewsRelease,
-               let reference = URL(string: "ember-nzb://release/" + release.id) {
+               !release.id.isEmpty, let reference = URL(string: "ember-nzb://release/" + release.id) {
                 target = UsenetStreamSpec(nzbURL: reference).url.absoluteString
             } else {
-                guard let url = URL(string: row.string("url")), url.scheme == "https" else { return nil }
+                guard self != .news, let url = URL(string: row.string("url")), url.scheme == "https",
+                      url.host != nil, url.user == nil, url.password == nil else { return nil }
                 target = row["localPlayerOnly"] as? Bool == true
                     ? LocalPlaybackLink.store(url, profile: profile)
                     : url.absoluteString
@@ -33,7 +33,23 @@ extension ManagedSource {
                                videoSize: (hints?["videoSize"] as? NSNumber)?.int64Value,
                                httpHeaders: (hints?["proxyHeaders"] as? Object)?["request"] as? [String: String])
         }
+        let lostRows = streams.isEmpty && (result.rawCount > 0 || !result.rows.isEmpty)
+        let state: NewsDiscovery.State = lostRows && result.state == .success ? .error : result.state
+        let message = result.diagnostic ?? (lostRows ? "No usable links in the response." : nil)
+        var group = AddonStreamGroup(addonId: addonID, displayName: rawValue, streams: streams,
+                                     isLoading: false, error: message)
+        group.managedStatus = ManagedDiscoveryStatus(state: state, rawCount: result.rawCount,
+                                                     parsedCount: result.rows.count, modelCount: streams.count)
+        return group
     }
+}
+
+/// Local metadata only. The source rows and all request details stop at the adapter.
+struct ManagedDiscoveryStatus: Sendable {
+    let state: NewsDiscovery.State
+    let rawCount: Int
+    let parsedCount: Int
+    let modelCount: Int
 }
 
 // Keep credential-bearing URLs out of saved streams and handoff payloads.

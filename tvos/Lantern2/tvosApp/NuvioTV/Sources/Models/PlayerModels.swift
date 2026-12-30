@@ -1222,6 +1222,7 @@ struct PreparedNextStream {
     var trickplayURL: URL? = nil
     /// Original source-row identity, independent of its resolved playback URL.
     var sourceID: String? = nil
+    var automaticQueue: AutomaticPlaybackQueue? = nil
 }
 
 struct PlayerTime: Equatable {
@@ -1310,3 +1311,134 @@ final class ExternalPlayerInstallCache {
     }
 }
 #endif
+
+extension NuvioStream {
+    /// Only fixed labels belong in status and diagnostics. Add-on titles may contain URLs.
+    var playbackSourceKind: String {
+        if UsenetStreamSpec.isUsenetURL(directURL) { return "Usenet" }
+        if isDebridResolvable || addonName == ManagedSource.torrent.rawValue
+            || addonName == ManagedSource.library.rawValue { return "Debrid" }
+        return "Direct"
+    }
+}
+
+/// A single discovery snapshot belongs to one play request. Both preparation and
+/// player errors advance the same cursor, including when a service issues a new URL.
+@MainActor
+final class AutomaticPlaybackQueue {
+    enum Result {
+        case ready(PreparedNextStream)
+        case failed
+        case rateLimited
+    }
+
+    let profileID: String?
+    let metaID: String
+    let subtitle: String
+    let target: StreamEpisodeTarget?
+    private let candidates: [NuvioStream]
+    private var cursor = 0
+    private var grabs: Int
+    private var resolverLimited = false
+    private(set) var excluded: Set<String>
+    private(set) var attempts = 0
+    private(set) var provider: String?
+    private(set) var currentStream: NuvioStream?
+    private var preparing = false
+    static let exhaustedMessage = "No eligible source could play. Choose another source or check your providers."
+
+    init(_ streams: [NuvioStream], profileID: String?, metaID: String, subtitle: String,
+         target: StreamEpisodeTarget?, excluded: Set<String> = []) {
+        self.profileID = profileID
+        self.metaID = metaID
+        self.subtitle = subtitle
+        self.target = target
+        self.excluded = excluded
+        self.grabs = excluded.filter { UsenetEngineManager.includesUsenet([$0]) }.count
+        var seen = Set<String>()
+        self.candidates = streams.filter { stream in
+            guard stream.unavailabilityReason == nil, !stream.isNotPlayable,
+                  target?.match(for: stream) != .mismatch else { return false }
+            let key = UsenetAvailabilityChecker.spec(for: stream)?.nzbURL.absoluteString ?? stream.id
+            return seen.insert(key).inserted
+        }
+    }
+
+    func next(token: UUID?, timeout: Duration = .seconds(45),
+              progress: (String) -> Void = { _ in },
+              prepare: @escaping @MainActor (NuvioStream) async -> Result) async -> PreparedNextStream? {
+        guard !preparing else { return nil }
+        preparing = true
+        defer { preparing = false }
+        func active() -> Bool {
+            !Task.isCancelled && profileID == ProfileSettings.activeProfileID
+                && (token == nil || PlaybackStartupTiming.isActive(token: token))
+        }
+        while cursor < candidates.count, active() {
+            let stream = candidates[cursor]
+            cursor += 1
+            guard !excluded.contains(stream.id),
+                  !UsenetEngineManager.isExcluded(sourceURL: stream.id, excludedPlaybackURLs: excluded),
+                  !(resolverLimited && stream.isDebridResolvable) else { continue }
+            if UsenetStreamSpec.isUsenetURL(stream.directURL) {
+                // A grab can count against the indexer quota even when playback fails.
+                guard grabs < 2, !UsenetAvailabilityChecker.shared.isIncomplete(stream) else { continue }
+                grabs += 1
+            }
+            attempts += 1
+            let kind = stream.playbackSourceKind
+            progress(attempts == 1 ? "Preparing \(kind)…" : "Trying \(kind) · attempt \(attempts)…")
+            PlaybackStartupTiming.markSourcePicked(stream: stream, token: token)
+            let outcome = await Self.bounded(timeout) { await prepare(stream) }
+            guard active() else {
+                if case .ready(let prepared) = outcome { await Self.discard(prepared.url) }
+                return nil
+            }
+            switch outcome {
+            case .rateLimited:
+                // Only the rate-limited resolver is suspended. Pre-resolved links and
+                // other providers are independent.
+                resolverLimited = true
+            case .failed:
+                continue
+            case .ready(var prepared):
+                guard !excluded.contains(prepared.url.absoluteString) else { continue }
+                excluded.insert(prepared.url.absoluteString)
+                provider = prepared.provider ?? kind
+                currentStream = stream
+                prepared.automaticQueue = self
+                return prepared
+            }
+        }
+        return nil
+    }
+
+    /// AsyncStream lets Back or a timeout end the wait even if a provider is
+    /// slow to acknowledge cancellation. A late result never reaches the player.
+    private static func bounded(_ timeout: Duration, operation: @escaping @MainActor () async -> Result) async -> Result {
+        let (events, continuation) = AsyncStream<Result>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        let job = Task { @MainActor in
+            guard !Task.isCancelled else { return }
+            let outcome = await operation()
+            if case .terminated = continuation.yield(outcome), case .ready(let stream) = outcome {
+                await discard(stream.url)
+            }
+        }
+        let timer = Task {
+            do { try await Task.sleep(for: timeout) } catch { return }
+            continuation.finish()
+        }
+        defer {
+            continuation.finish()
+            timer.cancel()
+            job.cancel()
+        }
+        var iterator = events.makeAsyncIterator()
+        return await iterator.next() ?? .failed
+    }
+
+    private static func discard(_ url: URL) async {
+        await UsenetEngineManager.shared.stopActiveStream(for: url)
+        await TorrentEngineManager.shared.stopActiveStream(for: url)
+    }
+}

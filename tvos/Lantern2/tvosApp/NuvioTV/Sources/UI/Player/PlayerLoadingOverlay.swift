@@ -73,8 +73,7 @@ final class PlaybackStartupBenchmark {
         self.streamName = stream.name ?? stream.description ?? "Direct URL"
         self.addonName = stream.addonName ?? "Unknown"
         let pickDuration = now.timeIntervalSince(t0)
-        let cleanName = streamName.replacingOccurrences(of: "\n", with: " ")
-        startupBenchmarkLog("[StartupBenchmark] 🔍 [1/3] Source picked in \(String(format: "%.3fs", pickDuration)) (\(addonName) · \(cleanName))")
+        startupBenchmarkLog("[StartupBenchmark] 🔍 [1/3] Source picked in \(String(format: "%.3fs", pickDuration)) (\(stream.playbackSourceKind))")
     }
 
     func markDebridResolved(token: UUID?) {
@@ -155,10 +154,7 @@ final class PlaybackStartupBenchmark {
         if !title.isEmpty {
             lines.append("  • Title:              \(title)")
         }
-        if !addonName.isEmpty || !streamName.isEmpty {
-            let cleanName = streamName.replacingOccurrences(of: "\n", with: " ")
-            lines.append("  • Selected Source:    \(addonName) · \(cleanName)")
-        }
+
         lines.append("  ----------------------------------------------------------")
         if let pickDuration {
             lines.append("  1. Pick Source:       \(String(format: "%.3fs", pickDuration))  (stream discovery & selection)")
@@ -230,6 +226,22 @@ final class PlaybackStartupBenchmark {
 
 @MainActor
 enum PlaybackStartupTiming {
+    // Carry the remaining candidates through the existing one-shot startup token.
+    // No links or identifiers are written to defaults, history, or logs.
+    private static var stagedQueue: AutomaticPlaybackQueue?
+
+    static func stage(_ queue: AutomaticPlaybackQueue, token: UUID?) {
+        if isActive(token: token) { stagedQueue = queue }
+    }
+
+    static func takeQueue(token: UUID?, sourceID: String?) -> AutomaticPlaybackQueue? {
+        guard isActive(token: token), let queue = stagedQueue,
+              queue.profileID == ProfileSettings.activeProfileID,
+              queue.currentStream?.id == sourceID else { return nil }
+        stagedQueue = nil
+        return queue
+    }
+
     static var activeToken: UUID? {
         PlaybackStartupBenchmark.shared.activeToken
     }
@@ -252,7 +264,8 @@ enum PlaybackStartupTiming {
 
     @discardableResult
     static func start(title: String = "") -> UUID {
-        PlaybackStartupBenchmark.shared.start(title: title)
+        stagedQueue = nil
+        return PlaybackStartupBenchmark.shared.start(title: title)
     }
 
     static func markSourcePicked(stream: NuvioStream, token: UUID?) {
@@ -265,10 +278,12 @@ enum PlaybackStartupTiming {
 
     @discardableResult
     static func complete(token: UUID?) -> TimeInterval? {
-        PlaybackStartupBenchmark.shared.markPlaybackStarted(token: token)
+        if isActive(token: token) { stagedQueue = nil }
+        return PlaybackStartupBenchmark.shared.markPlaybackStarted(token: token)
     }
 
     static func cancel(token: UUID?) {
+        if isActive(token: token) { stagedQueue = nil }
         PlaybackStartupBenchmark.shared.cancel(token: token)
     }
 }

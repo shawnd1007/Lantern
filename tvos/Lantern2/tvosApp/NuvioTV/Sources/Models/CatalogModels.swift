@@ -2622,6 +2622,7 @@ struct AddonStreamGroup: Identifiable, Sendable {
     var streams: [NuvioStream]
     var isLoading: Bool
     var error: String?
+    var managedStatus: ManagedDiscoveryStatus?
 
     init(
         addonId: String,
@@ -2641,6 +2642,7 @@ struct AddonStreamGroup: Identifiable, Sendable {
 enum StreamsEmptyStateReason: Equatable {
     case noAddonsConfigured
     case noCompatibleAddons
+    case providerFailure
     case noStreamsFound
 }
 

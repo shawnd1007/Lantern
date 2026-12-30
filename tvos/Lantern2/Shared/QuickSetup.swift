@@ -126,7 +126,7 @@ struct QuickSetup: Codable {
 
   func fetch(_ alias: String, path: String) async -> Object {
     guard let base = base(alias) else { return [:] }
-    let (_, data) = await Self.send(base + path, nil, nil)
+    let (status, data) = await Self.send(base + path, nil, nil)
     if path == "manifest.json" {
       guard Self.valid(data, alias) else { return [:] }
       // Never use provider-supplied display text or catalogs containing credentials.
@@ -136,8 +136,13 @@ struct QuickSetup: Codable {
       ]
     }
     guard path.hasPrefix("stream/") else { return [:] }
+    // Pass only local status and sanitized rows. Never forward a server error body.
+    guard (200..<300).contains(status), let rows = data["streams"] as? [Object] else {
+      return ["status": status]
+    }
     return [
-      "streams": data.rows("streams").compactMap { stream -> Object? in
+      "rawCount": rows.count,
+      "streams": rows.compactMap { stream -> Object? in
         var s = stream
         guard let url = s.removeValue(forKey: "url") as? String else { return nil }
         func sensitive(_ text: String) -> Bool {

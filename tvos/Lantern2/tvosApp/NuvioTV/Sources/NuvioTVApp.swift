@@ -4874,31 +4874,13 @@ struct ContentView: View {
             ? LastStreamQualityStore.load(metaId: metaIdForTags, profileId: profileId)
                 ?? LastStreamQualityStore.load(metaId: contentId, profileId: profileId)
             : nil
-        let preferredBingeGroup = preferredTags?.bingeGroup?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let earlyMatch: (([NuvioStream]) -> Bool)? = preferredBingeGroup
-            .flatMap { $0.isEmpty ? nil : $0 }
-            .map { targetGroup in
-                { streams in
-                    streams.contains { stream in
-                        Self.streamMatchesPreferredBingeGroup(
-                            stream,
-                            preferredBingeGroup: targetGroup,
-                            episodeTarget: resolvedEpisodeTarget,
-                            includeDebridOrTorrent: includeDebridOrTorrent,
-                            cachedOnly: cachedOnly,
-                            excludingURLs: excludingURLs
-                        )
-                    }
-                }
-            }
-
+        guard profileId == ProfileSettings.activeProfileID, !Task.isCancelled else { return nil }
         let streams = await StreamsRepository.shared.collectStreams(
             type: type,
             videoId: contentId,
             season: resolvedEpisodeTarget?.season,
             episode: resolvedEpisodeTarget?.episode,
-            forceRefresh: forceRefresh || !excludingURLs.isEmpty,
-            earlyMatch: StreamSortOption.configured(in: store) == .quality ? nil : earlyMatch
+            forceRefresh: forceRefresh || !excludingURLs.isEmpty
         )
         guard !streams.isEmpty else { return nil }
         let subtitleLanguages = matchSubtitles && !useTopResult && !preserveAddonOrder ? languages : []
@@ -4913,135 +4895,91 @@ struct ContentView: View {
             subtitleLanguages: subtitleLanguages,
             preferAV1Sources: preferAV1Sources
         )
-        guard !ranked.isEmpty else { return nil }
-        // Each grab may count against an indexer quota. Preserve quality order across providers.
-        var newsAttempts = excludingURLs.filter { UsenetEngineManager.includesUsenet([$0]) }.count
-        for candidate in ranked {
-            // Direct URL already known-bad this session.
-            if let urlString = candidate.directURL?.trimmingCharacters(in: .whitespacesAndNewlines),
-               !urlString.isEmpty,
-               excludingURLs.contains(urlString)
-                || UsenetEngineManager.isExcluded(sourceURL: urlString, excludedPlaybackURLs: excludingURLs) {
-                continue
-            }
+        let queue = AutomaticPlaybackQueue(ranked, profileID: profileId, metaID: metaIdForTags,
+                                           subtitle: subtitleLine, target: resolvedEpisodeTarget, excluded: excludingURLs)
+        return await prepareAutomatic(queue, token: startupToken)
+    }
 
-            if UsenetStreamSpec.isUsenetURL(candidate.directURL) {
-                guard newsAttempts < 2 else { continue }
-                newsAttempts += 1
+    static func prepareAutomatic(_ queue: AutomaticPlaybackQueue, token: UUID?,
+                                 prefetch: PreparedNextStream? = nil,
+                                 progress: (String) -> Void = { _ in }) async -> PreparedNextStream? {
+        let debrid = DebridResolver(store: ProfileSettings.store(for: queue.profileID))
+        let target = queue.target
+        let prepared = await queue.next(token: token, progress: progress) { candidate in
+            if let prefetch, candidate.id == prefetch.sourceID {
+                PlaybackStartupTiming.markDebridResolved(token: token)
+                return .ready(prefetch)
             }
-
+            var filename = candidate.filename
+            var size = candidate.videoSize
+            var provider = candidate.playbackSourceKind
+            var headers = candidate.httpHeaders ?? [:]
+            var resolved: URL?
             if candidate.isDebridResolvable {
-                PlaybackStartupTiming.markSourcePicked(stream: candidate, token: startupToken)
-                var resolvedURL: URL? = nil
-                var resolvedFilename = candidate.filename
-                var resolvedVideoSize = candidate.videoSize
-                var providerName = debrid.selectedKind.rawValue
                 if debrid.isEnabled {
-                    let result = await debrid.resolvedURL(
-                        for: candidate,
-                        season: resolvedEpisodeTarget?.season,
-                        episode: resolvedEpisodeTarget?.episode
-                    )
-                    if case let .success(url, filename, videoSize)? = result {
-                        resolvedURL = url
-                        resolvedFilename = filename ?? candidate.filename
-                        resolvedVideoSize = videoSize ?? candidate.videoSize
+                    let result = await debrid.resolvedURL(for: candidate, season: target?.season, episode: target?.episode)
+                    guard !Task.isCancelled, queue.profileID == ProfileSettings.activeProfileID else { return .failed }
+                    if case let .success(url, file, bytes)? = result {
+                        resolved = url
+                        filename = file ?? filename
+                        size = bytes ?? size
+                        provider = debrid.selectedKind.rawValue
                     } else if case .rateLimited? = result {
-                        print("[NuvioTVApp] Debrid provider \(providerName) rate-limited (HTTP 429); halting candidate sweep.")
-                        break
+                        return .rateLimited
                     }
                 }
-                if resolvedURL == nil,
-                   TorrentSettings.isEnabled(),
-                   let infoHash = candidate.effectiveInfoHash,
-                   !infoHash.isEmpty,
-                   !TorrentEngineManager.isExcluded(
-                       infoHash: infoHash,
-                       fileIdx: candidate.effectiveFileIdx,
-                       filename: candidate.filename,
-                       excludedPlaybackURLs: excludingURLs
-                   ) {
-                    do {
-                        resolvedURL = try await TorrentEngineManager.shared.startStream(
-                            infoHash: infoHash,
-                            fileIdx: candidate.effectiveFileIdx,
-                            trackers: candidate.sources,
-                            filename: candidate.filename
-                        )
-                        providerName = "P2P Torrent"
-                    } catch {
-                        print("[NuvioTVApp] Next episode torrent stream error: \(error)")
-                    }
+                if resolved == nil, TorrentSettings.isEnabled(),
+                   let hash = candidate.effectiveInfoHash, !hash.isEmpty,
+                   !TorrentEngineManager.isExcluded(infoHash: hash, fileIdx: candidate.effectiveFileIdx,
+                                                     filename: candidate.filename, excludedPlaybackURLs: queue.excluded) {
+                    resolved = try? await TorrentEngineManager.shared.startStream(
+                        infoHash: hash, fileIdx: candidate.effectiveFileIdx,
+                        trackers: candidate.sources, filename: candidate.filename
+                    )
+                    provider = "P2P Torrent"
                 }
-                guard let url = resolvedURL else { continue }
-                if let resolvedEpisodeTarget,
-                   resolvedEpisodeTarget.match(filename: resolvedFilename ?? "") == .mismatch
-                    || resolvedEpisodeTarget.match(url: url) == .mismatch {
-                    continue
+                guard let url = resolved, target?.match(filename: filename ?? "") != .mismatch,
+                      target?.match(url: url) != .mismatch else { return .failed }
+                PlaybackStartupTiming.markDebridResolved(token: token)
+            } else if let direct = candidate.directURL, let url = URL(string: direct),
+                      target?.match(url: url) != .mismatch {
+                if IPTVVODLibraryIndex.parseStalkerDeferredURL(url) != nil {
+                    guard let playback = try? await IPTVVODLibraryIndex.shared.resolveStalkerPlayback(from: url)
+                    else { return .failed }
+                    resolved = playback.url
+                    headers.merge(playback.headers) { _, new in new }
+                } else if url.host == LocalPlaybackLink.domain,
+                          LocalPlaybackLink.resolve(url, profile: ProfileSettings.activeProfileScope) == nil {
+                    return .failed
+                } else {
+                    resolved = await Self.playableURL(for: url, automatic: true)
                 }
-                if excludingURLs.contains(url.absoluteString) { continue }
-                PlaybackStartupTiming.markDebridResolved(token: startupToken)
-                LastStreamQualityStore.save(
-                    metaId: metaIdForTags,
-                    stream: candidate,
-                    profileId: profileId
-                )
-                BingeGroupStore.save(
-                    seriesId: metaIdForTags,
-                    stream: candidate,
-                    profileId: profileId
-                )
-                return PreparedNextStream(
-                    url: url,
-                    httpHeaders: candidate.httpHeaders ?? [:],
-                    subtitleLine: subtitleLine,
-                    subtitles: candidate.subtitles,
-                    streamName: candidate.name,
-                    streamDescription: candidate.description,
-                    filename: resolvedFilename,
-                    addonName: candidate.addonName,
-                    videoSize: resolvedVideoSize,
-                    videoHash: candidate.videoHash,
-                    provider: providerName,
-                    bingeGroup: candidate.bingeGroup ?? StreamQualityTags.syntheticBingeGroup(for: candidate),
-                    trickplayURL: candidate.trickplayURL,
-                    sourceID: candidate.id
-                )
             }
-
-            guard let urlString = candidate.directURL, let rawURL = URL(string: urlString),
-                  resolvedEpisodeTarget?.match(url: rawURL) != .mismatch,
-                  let url = await Self.playableURL(for: rawURL, automatic: true) else { continue }
-            PlaybackStartupTiming.markSourcePicked(stream: candidate, token: startupToken)
-            LastStreamQualityStore.save(
-                metaId: metaIdForTags,
-                stream: candidate,
-                profileId: profileId
-            )
-            BingeGroupStore.save(
-                seriesId: metaIdForTags,
-                stream: candidate,
-                profileId: profileId
-            )
-            return PreparedNextStream(
+            guard let url = resolved else { return .failed }
+            return .ready(PreparedNextStream(
                 url: url,
-                cacheFileIdentity: PlaybackCacheFileIdentity(infoHash: candidate.effectiveInfoHash, fileIndex: candidate.effectiveFileIdx),
-                httpHeaders: candidate.httpHeaders ?? [:],
-                subtitleLine: subtitleLine,
+                cacheFileIdentity: candidate.isDebridResolvable ? nil :
+                    PlaybackCacheFileIdentity(infoHash: candidate.effectiveInfoHash, fileIndex: candidate.effectiveFileIdx),
+                httpHeaders: headers,
+                subtitleLine: queue.subtitle,
                 subtitles: candidate.subtitles,
                 streamName: candidate.name,
                 streamDescription: candidate.description,
-                filename: candidate.filename,
+                filename: filename,
                 addonName: candidate.addonName,
-                videoSize: candidate.videoSize,
+                videoSize: size,
                 videoHash: candidate.videoHash,
-                provider: "Direct",
+                provider: provider,
                 bingeGroup: candidate.bingeGroup ?? StreamQualityTags.syntheticBingeGroup(for: candidate),
                 trickplayURL: candidate.trickplayURL,
                 sourceID: candidate.id
-            )
+            ))
         }
-        return nil
+        guard let prepared, let stream = queue.currentStream else { return nil }
+        LastStreamQualityStore.save(metaId: queue.metaID, stream: stream, profileId: queue.profileID)
+        BingeGroupStore.save(seriesId: queue.metaID, stream: stream, profileId: queue.profileID)
+        PlaybackStartupTiming.stage(queue, token: token)
+        return prepared
     }
 
     /// Filters and orders sources exactly like the Details stream picker. This
@@ -5129,7 +5067,7 @@ struct ContentView: View {
         do {
             return try await UsenetEngineManager.shared.startStream(spec, skippingFailedUploads: automatic)
         } catch {
-            usenetLog.error("usenet: source not started: \(error.localizedDescription, privacy: .public)")
+            usenetLog.error("usenet: source did not start")
             return nil
         }
     }
