@@ -1,0 +1,221 @@
+import Foundation
+
+/// What the remote gestures do. Each action says what it did in a short
+/// bubble at the top, as the gestures have no other feedback.
+extension PlayerViewModel {
+    func performGestureAction(_ action: PlayerGestureAction) {
+        switch action {
+        case .nextChapter:
+            jumpChapter(forward: true)
+        case .previousChapter:
+            jumpChapter(forward: false)
+        case .openChapters:
+            if isSceneEnabled {
+                openScene()
+            } else {
+                showPlayerToast("InSight is off")
+            }
+        case .skipIntro:
+            skipSegmentByGesture()
+        case .forward30:
+            jumpBy(30)
+        case .back30:
+            jumpBy(-30)
+        case .playPause:
+            togglePlayPause()
+        case .nextEpisode:
+            if nextEpisode != nil {
+                showPlayerToast("Next episode")
+                playNextEpisode()
+            } else {
+                showPlayerToast("No next episode")
+            }
+        case .toggleSubtitles:
+            toggleSubtitlesByGesture()
+        case .cycleAudio:
+            cycleAudioByGesture()
+        case .faster:
+            let speeds = PlaybackSpeed.allCases
+            let index = speeds.firstIndex(of: playbackSpeed) ?? 0
+            let next = speeds[(index + 1) % speeds.count]
+            setSpeed(next)
+            showPlayerToast("Speed \(next.label)")
+        case .toggleDebugOverlay:
+            // The same switch as Playback Debug Overlay in the player's panel and in Settings.
+            togglePlaybackDebugHUD()
+            showPlayerToast(isPlaybackDebugEnabled ? "Debug overlay on" : "Debug overlay off")
+        }
+    }
+
+    /// Next: the chapter after the playhead. Previous: the start of this chapter, or the one before
+    /// when the playhead is within its first 3 seconds.
+    private func jumpChapter(forward: Bool) {
+        let chapters = self.chapters
+        guard !chapters.isEmpty else {
+            showPlayerToast("No chapters in this file")
+            return
+        }
+        let position = time.current
+        let current = PlaybackChapters.index(at: position, in: chapters) ?? 0
+        let target: Int
+        if forward {
+            guard current + 1 < chapters.count else {
+                showPlayerToast("Last chapter")
+                return
+            }
+            target = current + 1
+        } else {
+            target = position - chapters[current].startSeconds > 3 ? current : max(current - 1, 0)
+        }
+        seek(to: chapters[target].startSeconds)
+        showPlayerToast("Chapter \(target + 1) · \(PlaybackChapters.displayName(chapters[target], index: target))")
+    }
+
+    /// What was said about the video on screen.
+    func performVoice(_ action: VoicePlayerAction) {
+        switch action {
+        case .pause: if engine.isTransportPlaying { togglePlayPause() }
+        case .play: if !engine.isTransportPlaying { togglePlayPause() }
+        case .stop, .close: break
+        case .nextEpisode: if nextEpisode != nil { playNextEpisode() } else { showPlayerToast("No next episode") }
+        case .previousEpisode:
+            if let previousEpisode { selectEpisode(previousEpisode) } else { showPlayerToast("No previous episode") }
+        case .open(let panel):
+            switch panel {
+            case .episodes where previousEpisode != nil || nextEpisode != nil: openSidePanel(.episodes)
+            case .episodes: showPlayerToast("No other episodes")
+            case .sources: openSidePanel(.sources)
+            case .subtitles, .audio, .speed:
+                if sidePanel != nil { closeSidePanel() }
+                spokenPanel = panel
+                showSettingsPanel = true
+            }
+        case .faster: changeSpeedByVoice(1)
+        case .slower: changeSpeedByVoice(-1)
+        case .normalSpeed: setSpeedByVoice(.normal)
+        case .speed(let wanted):
+            setSpeedByVoice(PlaybackSpeed.allCases.min { abs(Double($0.rawValue) - wanted) < abs(Double($1.rawValue) - wanted) } ?? .normal)
+        case .unknown: showPlayerToast("Nuvio can't do that")
+        case .skipIntro: skipSegmentByGesture()
+        case .watch(let kind): watchByVoice(kind)
+        case .restart: seek(to: 0)
+        case .nextChapter: jumpChapter(forward: true)
+        case .previousChapter: jumpChapter(forward: false)
+        case .subtitles(let on):
+            if subtitles.contains(where: { $0.isSelected && $0.id != "off" }) != on { toggleSubtitlesByGesture() }
+        case .skip(let seconds, let forward):
+            if let seconds { jumpByVoice(forward ? seconds : -seconds) } else if forward { skipForward() } else { skipBackward() }
+        case .seek(let seconds): jumpByVoice(seconds - time.current, toast: Duration.seconds(seconds).formatted(.time(pattern: seconds < 3600 ? .minuteSecond : .hourMinuteSecond)))
+        }
+    }
+
+    private func watchByVoice(_ kind: PlaybackChapters.Kind) {
+        guard let segment = skipSegments.first(where: { kind == .opening ? $0.isIntro : $0.isEnding || $0.isMovieCredits }) else {
+            showPlayerToast(kind == .opening ? "No opening is known here" : "No ending is known here")
+            return
+        }
+        watchInterval(segment)
+        showPlayerToast(kind == .opening ? "Opening" : "Ending")
+    }
+
+    /// Not past the end, which would start the next episode: a misheard number.
+    private func jumpByVoice(_ seconds: Double, toast: String? = nil) {
+        if time.duration > 0, time.current + seconds > time.duration - 1 {
+            showPlayerToast("The video is not that long")
+        } else {
+            jumpBy(seconds)
+            if let toast { showPlayerToast(toast) }
+        }
+    }
+
+    private func changeSpeedByVoice(_ steps: Int) {
+        let speeds = PlaybackSpeed.allCases
+        let index = (speeds.firstIndex(of: playbackSpeed) ?? 0) + steps
+        setSpeedByVoice(speeds[min(max(index, 0), speeds.count - 1)])
+    }
+
+    private func setSpeedByVoice(_ speed: PlaybackSpeed) {
+        setSpeed(speed)
+        showPlayerToast("Speed \(speed.label)")
+    }
+
+    private func jumpBy(_ seconds: Double) {
+        let duration = time.duration
+        let target = max(0, min(time.current + seconds, duration > 0 ? duration - 1 : time.current + seconds))
+        seek(to: target)
+        showPlayerToast(seconds > 0 ? "+\(Int(seconds)) s" : "−\(Int(-seconds)) s")
+    }
+
+    /// The opening or ending the playhead is in (the Skip card's, or one from IntroDB / the chapters).
+    private func skipSegmentByGesture() {
+        if activeSkipInterval != nil {
+            skipActiveInterval()
+            showPlayerToast("Skipped")
+            return
+        }
+        let position = time.current
+        if let segment = skipSegments.first(where: { $0.startTime <= position && position < $0.endTime - 1 }) {
+            skipInterval(segment)
+            showPlayerToast("Skipped")
+        } else {
+            showPlayerToast("Nothing to skip here")
+        }
+    }
+
+    /// Off, and back on to the subtitle that was on (or the first one).
+    private func toggleSubtitlesByGesture() {
+        if let selected = subtitles.first(where: { $0.isSelected && $0.id != "off" }) {
+            gestureLastSubtitleID = selected.id
+            if let off = subtitles.first(where: { $0.id == "off" }) {
+                selectSubtitle(off)
+            }
+            showPlayerToast("Subtitles off")
+            return
+        }
+        let candidates = subtitles.filter { $0.id != "off" }
+        guard let track = candidates.first(where: { $0.id == gestureLastSubtitleID }) ?? candidates.first else {
+            showPlayerToast("No subtitles")
+            return
+        }
+        selectSubtitle(track)
+        showPlayerToast("Subtitles: \(track.name.isEmpty ? track.language : track.name)")
+    }
+
+    private func cycleAudioByGesture() {
+        let tracks = audioTracks
+        guard tracks.count > 1 else {
+            showPlayerToast(tracks.isEmpty ? "No audio tracks" : "Only one audio track")
+            return
+        }
+        let index = tracks.firstIndex(where: \.isSelected) ?? -1
+        let next = tracks[(index + 1) % tracks.count]
+        selectAudio(next)
+        let name = next.languageName.isEmpty ? next.name : next.languageName
+        showPlayerToast("Audio: \(name)")
+    }
+}
+
+extension PlayerViewModel {
+    func setGesturesEnabled(_ enabled: Bool) {
+        PlayerGestureSettings.setEnabled(enabled)
+        areGesturesEnabled = enabled
+    }
+
+    func setCustomGestureShapes(_ shapes: [CustomGestureShape]) {
+        CustomGestureStore.save(shapes)
+        customGestureShapes = shapes
+    }
+
+    func setGestureSensitivity(_ sensitivity: PlayerGestureSensitivity) {
+        PlayerGestureSettings.save(sensitivity)
+        gestureTuning = sensitivity.tuning
+    }
+
+    /// Switches between the ready-made gestures and one's own.
+    func setGestureExpert(_ expert: Bool) {
+        PlayerGestureSettings.setExpert(expert)
+        isGestureExpert = expert
+        gestureTuning = PlayerGestureSettings.activeSensitivity().tuning
+        customGestureShapes = PlayerGestureSettings.activeShapes()
+    }
+}
