@@ -18,3 +18,5 @@
 *.sqlite*
 *.db
 *backup*.json
+
+/nuvio-engine/platform/apple/NuvioEngine.xcframework/

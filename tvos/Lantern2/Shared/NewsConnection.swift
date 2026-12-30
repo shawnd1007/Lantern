@@ -15,15 +15,29 @@ final class NewsConnection {
     #endif
     socket = NWConnection(host: "news.newshosting.com", port: 563, using: .tls)
   }
+  #if os(iOS)
+  init(server: PhoneNewsServer) {
+    socket = NWConnection(host: NWEndpoint.Host(server.host), port: NWEndpoint.Port(rawValue: server.port)!, using: .tls)
+  }
+  #endif
+  private func authenticate(user: String, password: String) throws {
+    socket.start(queue: queue)
+    guard [200,201].contains(try response()) else { throw NewsError.server }
+    var code = try response("AUTHINFO USER " + user)
+    if code == 381 { code = try response("AUTHINFO PASS " + password) }
+    guard code == 281 else { throw code == 481 || code == 502 ? NewsError.login : NewsError.server }
+  }
+  #if os(iOS)
+  func login(server: PhoneNewsServer) throws {
+    try server.validate()
+    try authenticate(user: server.user, password: server.password)
+  }
+  #endif
   func close() { socket.cancel() }
   deinit { close() }
   func login(_ account: NewsAccount) throws {
     try account.validate()
-    socket.start(queue: queue)
-    guard [200,201].contains(try response()) else { throw NewsError.server }
-    var code = try response("AUTHINFO USER " + account.user)
-    if code == 381 { code = try response("AUTHINFO PASS " + account.password) }
-    guard code == 281 else { throw code == 481 || code == 502 ? NewsError.login : NewsError.server }
+    try authenticate(user: account.user, password: account.password)
   }
   private func response(_ command: String? = nil) throws -> Int {
     if let command {

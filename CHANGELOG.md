@@ -2,12 +2,19 @@
 
 User-visible changes by platform. See the [downloads table](README.md#downloads) for the current builds.
 
+## [Lantern 2.0 for iPhone · Build 44](Mobile)
+
+- Build and install directly from Xcode on iOS 17 or newer. This version starts from Emberdeck Mobile and uses the Lantern Apple TV catalogs and guide.
+- Open Live TV, search your lineup and see live or upcoming sports. Connect your own playlist in Browse.
+- Find Continue Watching and Next Up in Library. View recent activity and choose a sort order for each profile.
+- Configure servers and indexers from Quick Setup, see provider errors in the source list and try another eligible source when startup fails.
+
 ## [Lantern 2.0 for Apple TV · Source preview](tvos/Lantern2)
 
 - Open **Library → Continue Watching** for a grid ordered by your last viewing. Each show gets one card for the episode to resume or watch next. Home keeps its original row.
 - See when you last watched a title, progress and remaining time where available. Select a card to use the same playback or details preference as Home.
 - The 2.0 redesign includes a new Home screen, per-profile library sorting and grouping, click-only remote navigation and automatic buffering for compatible streams.
-- Apple TV requires tvOS 18 or later. [Read the upgrade notes](tvos/Lantern2/README.md#get-started) before moving from 1.0. Android and other platforms are coming soon.
+- Apple TV requires tvOS 18 or later. [Read the upgrade notes](tvos/Lantern2/README.md#get-started) before moving from 1.0.
 
 ## [Android and TV 0.6.11](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.11) · 2026-12-17
 

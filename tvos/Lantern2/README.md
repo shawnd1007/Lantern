@@ -1,6 +1,6 @@
 # Lantern 2.0 for Apple TV
 
-[Back to Lantern](../../README.md) · [Home](../../docs/screenshots/lantern-2-home.jpg) · [Continue Watching](../../docs/screenshots/lantern-2-library.jpg)
+[Back to Lantern](../../README.md) · [Home](../../docs/screenshots/lantern-2-tv-home.jpg) · [Continue Watching](../../docs/screenshots/lantern-2-library.jpg)
 
 ## Pick up a series
 

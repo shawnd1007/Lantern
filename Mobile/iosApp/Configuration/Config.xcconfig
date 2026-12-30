@@ -1,0 +1,6 @@
+#include? "Version.xcconfig"
+
+TEAM_ID=
+
+PRODUCT_NAME=Lantern
+PRODUCT_BUNDLE_IDENTIFIER=com.shawndelegal.lantern2.ios

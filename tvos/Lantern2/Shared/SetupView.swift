@@ -54,6 +54,13 @@ struct SetupView: View {
             } footer: {
                 Text("Setup creates a separate AIOMetadata configuration without your service keys. Keys stay in this device’s Keychain. You can disconnect a source here at any time.")
             }
+            #if os(iOS)
+            Section {
+                NavigationLink("Usenet servers and indexers") {
+                    PhoneNewsSettings(profile: profile, onChange: onChange)
+                }
+            }
+            #endif
             if hasDebrid || hasNews {
                 Section("On this device") {
                     if hasDebrid { Label("Real-Debrid", systemImage: "checkmark.circle.fill") }
