@@ -14,15 +14,18 @@ import UIKit
 /// unusable-focus Back never exits the app.
 struct RemoteBackGuard: UIViewRepresentable {
     var allowsAppExit: Bool = true
+    var playerActive: Bool = false
 
     func makeUIView(context: Context) -> BackGuardHostView {
         let view = BackGuardHostView()
         view.allowsAppExit = allowsAppExit
+        view.playerActive = playerActive
         return view
     }
 
     func updateUIView(_ uiView: BackGuardHostView, context: Context) {
         uiView.allowsAppExit = allowsAppExit
+        uiView.playerActive = playerActive
     }
 
     static func dismantleUIView(_ uiView: BackGuardHostView, coordinator: ()) {
@@ -54,6 +57,7 @@ final class BackGuardHostView: UIView, UIGestureRecognizerDelegate {
     }
 
     var allowsAppExit: Bool = true
+    var playerActive: Bool = false
     private var recognizers: [Guarded] = []
     private var windowObserver: NSObjectProtocol?
     private var lastBack: CFTimeInterval = -.infinity
@@ -66,12 +70,16 @@ final class BackGuardHostView: UIView, UIGestureRecognizerDelegate {
         nothingFocused: Bool,
         sincePreviousBack: CFTimeInterval,
         sinceLastSwallow: CFTimeInterval,
-        allowsAppExit: Bool = true
+        allowsAppExit: Bool = true,
+        playerActive: Bool = false
     ) -> Bool {
         if nothingFocused {
             return !allowsAppExit || sinceLastSwallow >= passAfterSwallowWithin
         }
-        return sincePreviousBack < closingWithin && sinceLastSwallow >= passAfterSwallowWithin
+        // Once a player panel has handed focus back, a second physical press
+        // should exit immediately. Still reject duplicated delivery of one tap.
+        let interval = playerActive ? 0.10 : closingWithin
+        return sincePreviousBack < interval && sinceLastSwallow >= passAfterSwallowWithin
     }
 
     /// True when no focus item exists, or when the focused item sits inside a disabled, hidden,
@@ -151,7 +159,8 @@ final class BackGuardHostView: UIView, UIGestureRecognizerDelegate {
             nothingFocused: Self.isFocusUnavailable(focused),
             sincePreviousBack: sincePrevious,
             sinceLastSwallow: now - lastSwallow,
-            allowsAppExit: allowsAppExit
+            allowsAppExit: allowsAppExit,
+            playerActive: playerActive
         )
         if swallow { lastSwallow = now }
         return swallow

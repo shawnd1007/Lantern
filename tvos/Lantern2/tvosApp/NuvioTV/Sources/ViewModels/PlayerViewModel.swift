@@ -6062,13 +6062,9 @@ class PlayerViewModel: ObservableObject {
             aetherController?.destroyPlayer()
             PictureInPictureManager.shared.invalidateSession()
             sessionCoordinator.stopAll()
-        } else if preservingPictureInPicture {
-            // Preserve the existing non-Party teardown path.
-            playerController.destroyPlayer()
-            aetherController?.destroyPlayer()
-            PictureInPictureManager.shared.invalidateSession()
         } else if PictureInPictureManager.shared.activeCoordinator === sessionCoordinator {
-            // Progress was saved above, before invalidation stops the owned coordinator.
+            // Invalidation stops the owned coordinator, including both playback
+            // engines. A second destroy here used to stall the return transition.
             PictureInPictureManager.shared.invalidateSession()
         } else {
             // Never invalidate another playback's PiP. Also releases this coordinator's cache/wake lock.

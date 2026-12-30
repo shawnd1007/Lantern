@@ -1136,7 +1136,7 @@ struct ContentView: View {
             AtvloadlyNoticeCountdownDriver(release: atvloadlyNoticeRelease)
 
             // A quick Back during a transition (nothing focused) stays in the app.
-            RemoteBackGuard(allowsAppExit: !isOverlayPresented)
+            RemoteBackGuard(allowsAppExit: !isOverlayPresented, playerActive: activeScreen.isPlayer)
                 .allowsHitTesting(false)
                 .frame(width: 0, height: 0)
         }
@@ -5596,7 +5596,7 @@ struct ContentView: View {
             activeScreen = .main
             return
         }
-        withAnimation(.easeInOut(duration: 0.24)) {
+        withAnimation(.easeOut(duration: 0.12)) {
             switch playbackOrigin {
             case .details:
                 // A stream that never reached playback should return to the

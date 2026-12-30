@@ -134,12 +134,12 @@ struct LanternChannelGrid: View {
                 proxy.scrollTo(target)
                 // The persistent tab is transparent under the player. Allow the
                 // focus engine to finish dismissing it before requesting focus.
-                try? await Task.sleep(for: .milliseconds(320))
+                try? await Task.sleep(for: .milliseconds(150))
                 guard !Task.isCancelled, returnID == target else { return }
                 focusedStation = target
                 // Allow the requested card to receive focus before unblocking
                 // neighbouring buttons, even if the player failed to open.
-                try? await Task.sleep(for: .milliseconds(80))
+                try? await Task.sleep(for: .milliseconds(32))
                 guard !Task.isCancelled, returnID == target else { return }
                 returnID = nil
             }

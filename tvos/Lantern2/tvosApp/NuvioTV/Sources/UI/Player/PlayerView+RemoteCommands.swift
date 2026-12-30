@@ -45,7 +45,7 @@ extension PlayerView {
     /// Back / Menu during playback (also from the remote-gesture layer, which takes the remote).
     func handleRemoteBack() {
         let now = CACurrentMediaTime()
-        guard now - viewModel.lastRemoteBackHandledAt > 0.35 else { return }
+        guard now - viewModel.lastRemoteBackHandledAt > 0.10 else { return }
         viewModel.lastRemoteBackHandledAt = now
 
         PlaybackTimelineRecorder.record(.backPressed, engine: viewModel.activeEngineKind)
@@ -86,11 +86,6 @@ extension PlayerView {
             viewModel.pendingSeekDelta = 0
             return
         }
-        if viewModel.showPauseOverlay {
-            viewModel.dismissPauseOverlay()
-            viewModel.revealControls()
-            return
-        }
         if viewModel.postPlayState.isVisible {
             if viewModel.postPlayState.isTrailerPlaying {
                 viewModel.stopPostPlayTrailer()
@@ -126,10 +121,8 @@ extension PlayerView {
            !cancelAutoPlayFocused {
             return
         }
-        if viewModel.showControls {
-            viewModel.hideControls()
-            return
-        }
+        // Passive transport chrome and the pause overlay aren't modal.
+        // Real menus and unfinished seek operations have already handled Back.
         viewModel.handBackLivePreviewIfEligible()
         onRemoteBack()
     }

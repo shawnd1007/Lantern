@@ -2,6 +2,20 @@ import XCTest
 @testable import NuvioTV
 
 final class LanternLineupTests: XCTestCase {
+    @MainActor
+    func testBackAfterClosingPlayerMenuStillProtectsUnfocusedTransitions() {
+        func swallowed(_ interval: TimeInterval, noFocus: Bool = false, player: Bool = true) -> Bool {
+            BackGuardHostView.shouldSwallow(nothingFocused: noFocus, sincePreviousBack: interval,
+                                            sinceLastSwallow: .infinity, allowsAppExit: false,
+                                            playerActive: player)
+        }
+        XCTAssertTrue(swallowed(0.02))
+        XCTAssertFalse(swallowed(0.18))
+        XCTAssertFalse(swallowed(0.40))
+        XCTAssertTrue(swallowed(0.40, noFocus: true))
+        XCTAssertTrue(swallowed(0.40, player: false))
+    }
+
     func testPrivateLineup() throws {
         guard LanternLineup.installed else { throw XCTSkip("Preset supplied only in the private build") }
         let lineup = try XCTUnwrap(LanternLineup.bundled)
