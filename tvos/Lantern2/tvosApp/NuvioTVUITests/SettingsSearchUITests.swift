@@ -64,6 +64,63 @@ final class SettingsSearchUITests: XCTestCase {
         XCTAssertTrue(waitForFocus(within: app.collectionViews["Sidebar"], timeout: 10), "Back from the keyboard should reach navigation.")
     }
 
+    /// Private preset, English tvOS simulator. Select only tabs and category filters.
+    func testLanternLiveGrid() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-nuvio.auth.skippedLogin", "YES"]
+        app.launch()
+        try openTab("Home", in: app)
+        let live = app.collectionViews["Sidebar"].cells.containing(NSPredicate(format: "label == %@", "Live TV")).firstMatch
+        if !live.waitForExistence(timeout: 3) { throw XCTSkip("Requires the private preset.") }
+        try openTab("Live TV", in: app)
+
+        let count = app.staticTexts["lantern.live.count"]
+        let all = app.buttons["lantern.live.group.0"]
+        let entertainment = app.buttons["lantern.live.group.1"]
+        let first = app.buttons["lantern.live.channel.0"]
+        let focusedCard = app.buttons.matching(NSPredicate(
+            format: "identifier BEGINSWITH %@ AND hasFocus == true", "lantern.live.channel."
+        )).firstMatch
+
+        XCTAssertTrue(count.waitForExistence(timeout: 20))
+        XCTAssertEqual(count.label, "275 channels")
+        XCTAssertTrue(first.waitForExistence(timeout: 10))
+        XCTAssertFalse(first.label.isEmpty)
+        XCTAssertTrue(all.exists)
+        XCTAssertEqual(all.label, "All")
+        XCTAssertTrue(entertainment.exists)
+        XCTAssertTrue(entertainment.label.contains("Entertainment"))
+        attachScreenshot(named: "lantern-live-275")
+
+        selectTVElement(entertainment, in: app)
+        XCTAssertTrue(count.wait(for: \.label, toEqual: "119 channels", timeout: 5))
+        XCUIRemote.shared.press(.down)
+        XCTAssertTrue(focusedCard.waitForExistence(timeout: 5))
+        let start = focusedCard.identifier
+        XCUIRemote.shared.press(.right)
+        XCTAssertTrue(focusedCard.waitForExistence(timeout: 5))
+        XCTAssertNotEqual(focusedCard.identifier, start)
+        let next = focusedCard.identifier
+        XCUIRemote.shared.press(.down)
+        XCTAssertTrue(focusedCard.waitForExistence(timeout: 5))
+        XCTAssertNotEqual(focusedCard.identifier, next)
+        attachScreenshot(named: "lantern-live-entertainment")
+
+        XCUIRemote.shared.press(.up)
+        XCUIRemote.shared.press(.up)
+        selectTVElement(all, in: app)
+        XCTAssertTrue(count.wait(for: \.label, toEqual: "275 channels", timeout: 5))
+        XCUIRemote.shared.press(.down)
+        XCTAssertTrue(focusedCard.waitForExistence(timeout: 5))
+        let firstRowID = focusedCard.identifier
+        for _ in 0..<7 { XCUIRemote.shared.press(.down) }
+        XCTAssertTrue(focusedCard.waitForExistence(timeout: 5))
+        XCTAssertNotEqual(focusedCard.identifier, firstRowID)
+        XCTAssertTrue(app.frame.contains(CGPoint(x: focusedCard.frame.midX, y: focusedCard.frame.midY)))
+        attachScreenshot(named: "lantern-live-scrolled")
+    }
+
     func testLibrarySortSurvivesRelaunch() throws {
         continueAfterFailure = false
         let app = XCUIApplication()

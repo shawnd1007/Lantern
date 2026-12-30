@@ -8,6 +8,9 @@ struct IPTVProgramme: Equatable, Codable, Sendable {
     let title: String
     let start: Date
     let end: Date
+    var subtitle: String? = nil
+    var isLive: Bool? = nil
+    var isRepeat: Bool? = nil
 }
 
 enum IPTVXMLTVError: Error, Equatable { case invalidDocument, tooLarge }
@@ -127,6 +130,10 @@ enum IPTVXMLTV {
         var readingDisplayName = false
         var title = ""
         var readingTitle = false
+        var subtitle = ""
+        var readingSubtitle = false
+        var isLive: Bool?
+        var isRepeat: Bool?
         let formatter: DateFormatter = {
             let result = DateFormatter()
             result.locale = Locale(identifier: "en_US_POSIX")
@@ -165,6 +172,9 @@ enum IPTVXMLTV {
             } else if elementName == "programme", depth == 2 {
                 current = nil
                 title = ""
+                subtitle = ""
+                isLive = nil
+                isRepeat = nil
                 guard let rawID = attributes["channel"] else { return }
                 let targets = matchedChannelIDs(rawID)
                 guard !targets.isEmpty,
@@ -174,14 +184,29 @@ enum IPTVXMLTV {
                 let end = timeOffsetSeconds != 0 ? parsedEnd.addingTimeInterval(timeOffsetSeconds) : parsedEnd
                 guard start < end, start < window.upperBound, end > window.lowerBound else { return }
                 current = (targets, start, end)
-            } else if elementName == "title", depth == 3, current != nil, title.isEmpty {
-                readingTitle = true
+            } else if depth == 3, current != nil {
+                switch elementName {
+                case "title" where title.isEmpty: readingTitle = true
+                case "sub-title" where subtitle.isEmpty: readingSubtitle = true
+                case "live": isLive = true
+                case "previously-shown": isRepeat = true
+                default: break
+                }
             }
         }
 
         func parser(_ parser: XMLParser, foundCharacters string: String) {
             if readingTitle { title.append(string) }
             if readingDisplayName { displayName.append(string) }
+            if readingSubtitle, subtitle.count < 180 {
+                let chunk = subtitle.isEmpty ? string.drop(while: \.isWhitespace) : string[...]
+                subtitle.append(contentsOf: chunk.prefix(180 - subtitle.count))
+            }
+        }
+
+        func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
+            guard readingTitle || readingSubtitle || readingDisplayName else { return }
+            self.parser(parser, foundCharacters: String(decoding: CDATABlock, as: UTF8.self))
         }
 
         func parser(_ parser: XMLParser, didEndElement elementName: String, namespaceURI: String?, qualifiedName qName: String?) {
@@ -203,6 +228,10 @@ enum IPTVXMLTV {
                 readingDisplayName = false
             }
             if elementName == "title", depth == 3 { readingTitle = false }
+            if elementName == "sub-title", depth == 3 {
+                readingSubtitle = false
+                subtitle = subtitle.trimmingCharacters(in: .whitespacesAndNewlines)
+            }
             if elementName == "programme", depth == 2, let entry = current {
                 let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty {
@@ -212,7 +241,10 @@ enum IPTVXMLTV {
                             parser.abortParsing()
                             return
                         }
-                        programmes.append(IPTVProgramme(channelID: targetChannelID, title: trimmed, start: entry.start, end: entry.end))
+                        programmes.append(IPTVProgramme(
+                            channelID: targetChannelID, title: trimmed, start: entry.start, end: entry.end,
+                            subtitle: subtitle.isEmpty ? nil : subtitle, isLive: isLive, isRepeat: isRepeat
+                        ))
                     }
                 }
                 current = nil

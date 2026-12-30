@@ -39,7 +39,7 @@ struct PlayerLiveChannelsPanel: View {
     }
 
     private var availableTabs: [FilterTab] {
-        var tabs: [FilterTab] = [.all, .favorites, .recent]
+        var tabs: [FilterTab] = LanternLineup.installed ? [.all, .recent] : [.all, .favorites, .recent]
         if let current = currentChannel, !current.backups.isEmpty {
             tabs.append(.backups)
         }

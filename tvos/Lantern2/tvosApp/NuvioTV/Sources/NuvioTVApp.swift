@@ -444,7 +444,7 @@ enum TVTab: Hashable, Identifiable, CaseIterable {
         if isDiscoverTabEnabled { tabs.append(.discover) }
         tabs.append(contentsOf: [.genres, .services, .library, .addons])
         if isDownloadsShown { tabs.append(.downloads) }
-        if ProfileSettings.current.bool(forKey: SettingsKey.nativeIPTVEnabled) { tabs.append(.liveTV) }
+        if LanternLineup.installed || ProfileSettings.current.bool(forKey: SettingsKey.nativeIPTVEnabled) { tabs.append(.liveTV) }
         if isCalendarEnabled { tabs.append(.calendar) }
         if ProfileSettings.current.bool(forKey: SettingsKey.showSurpriseMeTab) { tabs.append(.surprise) }
         tabs.append(.settings)
@@ -4480,6 +4480,13 @@ struct ContentView: View {
             onPlayLiveChannel: { url, meta, headers, liveProgrammes in
                 playbackEpisodes = []
                 playbackCurrentEpisode = nil
+                if LanternLineup.installed {
+                    playbackIsActionPlaybackSession = false
+                    presentBuiltInPlayer(url: url, meta: meta, subtitle: "", httpHeaders: headers,
+                                         externalSubtitles: [], resumeFrom: nil, origin: .liveTV,
+                                         filename: meta.name, liveProgrammes: liveProgrammes)
+                    return
+                }
                 presentPlayback(
                     url: url,
                     meta: meta,
@@ -5603,7 +5610,9 @@ struct ContentView: View {
                 activeScreen = .cloudLibrary
             case .liveTV:
                 detailsLibraryWatchedContext = nil
-                selectedTab = ProfileSettings.current.bool(forKey: SettingsKey.nativeIPTVEnabled) ? .liveTV : .home
+                if !LanternLineup.installed || selectedTab != .home {
+                    selectedTab = (LanternLineup.installed || ProfileSettings.current.bool(forKey: SettingsKey.nativeIPTVEnabled)) ? .liveTV : .home
+                }
                 activeScreen = .main
             case .downloads:
                 detailsLibraryWatchedContext = nil
@@ -5704,7 +5713,7 @@ struct ContentView: View {
         }
         IPTVLivePlaybackBridge.shared.clear()
         activeMultiviewContext = nil
-        selectedTab = ProfileSettings.current.bool(forKey: SettingsKey.nativeIPTVEnabled) ? .liveTV : .home
+        selectedTab = (LanternLineup.installed || ProfileSettings.current.bool(forKey: SettingsKey.nativeIPTVEnabled)) ? .liveTV : .home
         withAnimation(.easeInOut(duration: 0.24)) {
             activeScreen = .main
         }
@@ -6864,6 +6873,7 @@ private struct TVMainTabView: View {
     var onPlayVODItem: ((URL, NuvioMeta, [String: String], String, NuvioVideo?, [NuvioVideo]) -> Void)? = nil
     var onOpenLiveMultiview: ((IPTVMultiviewLaunchContext) -> Void)? = nil
     var onOpenCalendarEntry: ((CalendarEntry) -> Void)? = nil
+    @State private var selectedSportEvent: LanternSportEvent?
     @State private var observedTabSettings: TVMainTabSettings?
     @State private var tabSettingsReadThrough = TVMainTabSettingsReadThrough()
     @FocusState private var railFocus: TVTab?
@@ -6908,7 +6918,7 @@ private struct TVMainTabView: View {
     private var useNuvioRail: Bool { tabSettings.useNuvioRail }
     private var doubleBackToExit: Bool { tabSettings.doubleBackToExit }
     private var showWatchPartyTab: Bool { tabSettings.showWatchPartyTab }
-    private var nativeIPTVEnabled: Bool { tabSettings.nativeIPTVEnabled }
+    private var nativeIPTVEnabled: Bool { LanternLineup.installed || tabSettings.nativeIPTVEnabled }
     private var searchStyle: String { tabSettings.searchStyle }
     private var detectedKeyboardMode: TVOSKeyboardLayoutMode { tabSettings.detectedKeyboardMode }
     private var settingsProfileName: String { tabSettings.profileName }
@@ -6966,6 +6976,24 @@ private struct TVMainTabView: View {
         }
         .onChange(of: showSurpriseMeTab) { _, isShown in
             if !isShown, selectedTab == .surprise { selectedTab = .home }
+        }
+        .task(id: profileID) {
+            if LanternLineup.installed { await LanternLiveTV.shared.start(profile: profileID ?? "") }
+        }
+        .alert(selectedSportEvent?.title ?? "Sports", isPresented: Binding(
+            get: { selectedSportEvent != nil },
+            set: { if !$0 { selectedSportEvent = nil } }
+        ), presenting: selectedSportEvent) { event in
+            if event.isLive {
+                ForEach(event.broadcasts, id: \.id) { channel in
+                    Button(channel.name) {
+                        LanternLiveTV.shared.playBroadcast(channel.id, for: event.id, using: onPlayLiveChannel)
+                    }
+                }
+            }
+            Button("Close", role: .cancel) {}
+        } message: { event in
+            Text(event.summary)
         }
         .onChange(of: nativeIPTVEnabled) { _, enabled in
             if !enabled, selectedTab == .liveTV { selectedTab = .home }
@@ -7208,19 +7236,35 @@ private struct TVMainTabView: View {
             .id(activeProfile?.id ?? "none")
     }
 
+    @ViewBuilder
     private var liveTVTabContent: some View {
-        IPTVLiveView(
-            profileID: activeProfile?.id ?? "",
-            isActive: selectedTab == .liveTV && !isFullScreenOverlayPresented,
-            loadedCache: liveTVLoadedCache,
-            onPlay: onPlayLiveChannel,
-            onPlayVOD: onPlayVODItem,
-            onOpenMultiview: onOpenLiveMultiview
-        )
-            .id(activeProfile?.id ?? "none")
+        if LanternLineup.installed {
+            LanternLiveScreen(active: selectedTab == .liveTV && !isFullScreenOverlayPresented,
+                              onPlay: onPlayLiveChannel)
+                .id(activeProfile?.id ?? "none")
+        } else {
+            IPTVLiveView(
+                profileID: activeProfile?.id ?? "",
+                isActive: selectedTab == .liveTV && !isFullScreenOverlayPresented,
+                loadedCache: liveTVLoadedCache,
+                onPlay: onPlayLiveChannel,
+                onPlayVOD: onPlayVODItem,
+                onOpenMultiview: onOpenLiveMultiview
+            )
+                .id(activeProfile?.id ?? "none")
+        }
     }
 
     private func openLiveTVChannelFromHome(_ channelID: String) {
+        if LanternLineup.installed {
+            guard let event = LanternLiveTV.shared.guide.event(channelID) else { return }
+            if event.isLive, event.broadcasts.count == 1, let choice = event.broadcasts.first {
+                LanternLiveTV.shared.playBroadcast(choice.id, for: event.id, using: onPlayLiveChannel)
+            } else {
+                selectedSportEvent = event
+            }
+            return
+        }
         let profileId = activeProfile?.id ?? ""
         guard let item = IPTVHomeLiveSnapshotStore.shared.item(for: profileId, channelID: channelID) else {
             selectedTab = .liveTV
@@ -9481,7 +9525,7 @@ struct TVHomeView: View {
     private var smbLocalRowEnabled: Bool { homeSettings.smbLocalRowEnabled }
     private var jellyfinLocalRowEnabled: Bool { homeSettings.jellyfinLocalRowEnabled }
     private var plexLocalRowEnabled: Bool { homeSettings.plexLocalRowEnabled }
-    private var nativeIPTVEnabled: Bool { homeSettings.nativeIPTVEnabled }
+    private var nativeIPTVEnabled: Bool { LanternLineup.installed || homeSettings.nativeIPTVEnabled }
     private var showLiveTVHomeRow: Bool { homeSettings.showLiveTVHomeRow }
     private var catalogAutoRefreshInterval: String { homeSettings.catalogAutoRefreshInterval }
 
@@ -9667,7 +9711,6 @@ struct TVHomeView: View {
     private var tmdbHomeSettingsKey: String {
         "\(tmdbEnabled)|\(tmdbLanguage)|\(tmdbFollowAppLanguage)|\(TmdbDetailsService.preferredLanguage)|\(tmdbUseArtwork)|\(tmdbUseBasicInfo)|\(tmdbApplyToHome)"
     }
-    @FocusState private var isLoadingFocusActive: Bool
     @FocusState private var focusedCardID: String?
     /// Home asking a row to put focus on one of its cards.
     @State private var rowFocusRequest = TVHomeRowFocusRequest()
@@ -9772,6 +9815,13 @@ struct TVHomeView: View {
             if TVAppHome.isActive(homeLayout) && !showsLoading {
                 Color.nuvioBackground(amoled: amoled, body: bodyColor)
                     .ignoresSafeArea()
+            } else if let meta = visibleFocusedMeta, meta.type == "sport",
+                      meta.id.hasPrefix(IPTVHomeLiveSnapshotStore.homeMetaIDPrefix),
+                      let event = LanternLiveTV.shared.guide.event(String(meta.id.dropFirst(IPTVHomeLiveSnapshotStore.homeMetaIDPrefix.count))) {
+                LanternSportBackdrop(event: event)
+                    .ignoresSafeArea()
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
             } else {
                 HomeHeroBackdropView(
                     url: showsLoading
@@ -9789,23 +9839,10 @@ struct TVHomeView: View {
             // 3. Scrollable catalog rows overlay, with pinned Hero at the top
             VStack(alignment: .leading, spacing: 0) {
                 if showsLoading {
+                    // A loading indicator must never be the focused item.
+                    // tvOS can still be assigning focus when the first real
+                    // shelf replaces it. Let the existing card handoff run.
                     TVLoadingView()
-                        .overlay {
-                            Color.clear
-                                .frame(width: 1, height: 1)
-                                .focusable(true)
-                                .focused($isLoadingFocusActive)
-                        }
-                        // Match Settings: make the content a focus section with
-                        // an explicit default target during the initial focus
-                        // pass. The async write below remains a fallback.
-                        .focusSection()
-                        .defaultFocusIfAvailable($isLoadingFocusActive, enabled: !useTopNavigation, priority: .userInitiated)
-                        .onAppear {
-                            if !useTopNavigation {
-                                requestLoadingFocus()
-                            }
-                        }
                 } else if let errorMessage, profileGateStartupFocusTarget == nil {
                     TVErrorView(message: errorMessage) {
                         homeReloadTask?.cancel()
@@ -10182,6 +10219,9 @@ struct TVHomeView: View {
         }
         .task(id: "\(contentIdentity.profileId):\(nativeIPTVEnabled):\(showLiveTVHomeRow):iptvLiveHome") {
             loadIPTVLiveHomeSection()
+        }
+        .onChange(of: isActive && !isFullScreenOverlayPresented) { _, visible in
+            if visible && LanternLineup.installed { loadIPTVLiveHomeSection() }
         }
         .onReceive(NotificationCenter.default.publisher(for: IPTVHomeLiveSnapshotStore.changedNotification).receive(on: RunLoop.main)) { _ in
             guard isActive && !isFullScreenOverlayPresented else { return }
@@ -10632,14 +10672,6 @@ struct TVHomeView: View {
 
     @ViewBuilder private var bodyWithModifiersFirstHalf: some View {
         homeBodySecondHalf
-        .onChange(of: isLoading) { _, loading in
-            TVHomeDebugTrace.log("home.onChange(isLoading) loading=\(loading) showsLoading=\(showsLoading)")
-            if loading && showsLoading && !useTopNavigation {
-                requestLoadingFocus()
-            } else if !loading || !showsLoading {
-                isLoadingFocusActive = false
-            }
-        }
         .onChange(of: store.mainCatalogIsLoading) { _, loading in
             guard collectionHome == nil else { return }
             isLoading = loading
@@ -14447,17 +14479,6 @@ struct TVHomeView: View {
         return isNextUpAllowed && isMetaVisible && isAiredAllowed && notDismissed
     }
 
-    private func requestLoadingFocus() {
-        guard !useTopNavigation else { return }
-        TVHomeDebugTrace.log("home.requestLoadingFocus showsLoading=\(showsLoading)")
-        guard showsLoading else { return }
-        DispatchQueue.main.async {
-            guard self.showsLoading, !self.useTopNavigation else { return }
-            self.isLoadingFocusActive = true
-            TVHomeDebugTrace.log("home.isLoadingFocusActive set to true")
-        }
-    }
-
     @MainActor
     private func loadWithAutomaticRetry(
         for identity: TVHomeContentIdentity,
@@ -16863,13 +16884,16 @@ extension TVHomeView {
             }
             return
         }
-        let nextSection = IPTVHomeLiveSnapshotStore.shared.homeSection(for: profileId)
+        let nextSection = LanternLineup.installed
+            ? LanternLiveTV.shared.homeSection()
+            : IPTVHomeLiveSnapshotStore.shared.homeSection(for: profileId)
         focusWork.cachedVisibleSections = nil
         iptvLiveHomeSection = nextSection
     }
 
     @MainActor
     fileprivate func loadIPTVVODSections(triggerSync: Bool) async {
+        guard !LanternLineup.installed else { return }
         focusWork.iptvVODSectionsGeneration &+= 1
         let generation = focusWork.iptvVODSectionsGeneration
         focusWork.iptvVODSectionsTask?.cancel()
@@ -20850,7 +20874,9 @@ struct TVHeroView: View {
                     .foregroundColor(.white)
             }
 
-            TVHeroMetaLine(meta: meta, episodeLine: episodeLine, continueItem: continueItem)
+            if meta.type != "sport" || !meta.id.hasPrefix(IPTVHomeLiveSnapshotStore.homeMetaIDPrefix) {
+                TVHeroMetaLine(meta: meta, episodeLine: episodeLine, continueItem: continueItem)
+            }
 
             if let continueItem {
                 Text(continueItem.isUpNextEntry ? continueItem.upNextBadgeText : continueItem.remainingText.uppercased())
@@ -22856,7 +22882,7 @@ private struct TVLoadingView: View {
             .tint(SettingsAccent.color(for: theme))
             .scaleEffect(1.8)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .focusable(true)
+            .accessibilityLabel("Loading")
     }
 }
 

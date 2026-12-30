@@ -491,31 +491,38 @@ struct PosterCard: View {
     /// the focused card.
     private var posterContent: some View {
         VStack(alignment: .leading, spacing: 9) {
-            CachedPosterArtwork(
-                urlString: imageUrl,
-                preloadURLString: landscapePreloadURL,
-                fallbackURLString: effectiveLandscape ? landscapeArtworkFallbackURL : portraitArtworkFallbackURL,
-                preloadFallbackURLString: landscapePreloadURL == nil ? nil : landscapeArtworkFallbackURL,
-                width: cardWidth,
-                height: cardHeight,
-                maximumWidth: artworkDecodeWidth,
-                preloadMaximumWidth: landscapeArtworkDecodeWidth,
-                minimumSwapDelay: 0,
-                singleTask: true,
-                onPreloadFinished: { succeeded in
-                    #if os(tvOS)
-                    landscapeArtworkPrepared = succeeded
-                    #endif
-                },
-                onArtworkLoaded: { loadedURL in
-                    if loadedURL == customLandscapeArtworkURL {
-                        loadedCustomLandscapeArtworkURL = loadedURL
-                    } else if loadedURL == landscapeArtworkFallbackURL {
-                        loadedCustomLandscapeArtworkURL = nil
+            Group {
+                if meta.id.hasPrefix(IPTVHomeLiveSnapshotStore.homeMetaIDPrefix),
+                   let event = LanternLiveTV.shared.guide.event(String(meta.id.dropFirst(IPTVHomeLiveSnapshotStore.homeMetaIDPrefix.count))) {
+                    LanternLiveHomeArtwork(event: event, height: cardHeight)
+                } else {
+                    CachedPosterArtwork(
+                        urlString: imageUrl,
+                        preloadURLString: landscapePreloadURL,
+                        fallbackURLString: effectiveLandscape ? landscapeArtworkFallbackURL : portraitArtworkFallbackURL,
+                        preloadFallbackURLString: landscapePreloadURL == nil ? nil : landscapeArtworkFallbackURL,
+                        width: cardWidth,
+                        height: cardHeight,
+                        maximumWidth: artworkDecodeWidth,
+                        preloadMaximumWidth: landscapeArtworkDecodeWidth,
+                        minimumSwapDelay: 0,
+                        singleTask: true,
+                        onPreloadFinished: { succeeded in
+                            #if os(tvOS)
+                            landscapeArtworkPrepared = succeeded
+                            #endif
+                        },
+                        onArtworkLoaded: { loadedURL in
+                            if loadedURL == customLandscapeArtworkURL {
+                                loadedCustomLandscapeArtworkURL = loadedURL
+                            } else if loadedURL == landscapeArtworkFallbackURL {
+                                loadedCustomLandscapeArtworkURL = nil
+                            }
+                        }
+                    ) {
+                        placeholderView
                     }
                 }
-            ) {
-                placeholderView
             }
             .frame(width: cardWidth, height: cardHeight)
             .scaleEffect(shouldBlurNextUpArtwork ? 1.08 : 1.0)
@@ -548,7 +555,7 @@ struct PosterCard: View {
             #endif
             .overlay {
                 ZStack {
-                    if effectiveLandscape {
+                    if effectiveLandscape && !(LanternLineup.installed && meta.id.hasPrefix(IPTVHomeLiveSnapshotStore.homeMetaIDPrefix)) {
                         landscapeOverlay
                             #if os(tvOS)
                             .opacity(isTrailerPreviewVisible ? 0 : 1)

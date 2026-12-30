@@ -5722,22 +5722,24 @@ private struct AppearanceSettingsView: View {
                     accentColor: accentColor
                 )
                 .settingsLeaf(.lay, section: "Navigation Bar")
-                SettingsToggleRow(
-                    title: L10n.string("nav_live_tv", fallback: "Live TV"),
-                    subtitle: L10n.string(
-                        "iptv_enable_subtitle",
-                        fallback: "Show Live TV in navigation"
-                    ),
-                    isOn: $nativeIPTVEnabled,
-                    accentColor: accentColor
-                )
-                .settingsLeaf(.lay, section: "Navigation Bar")
-                if nativeIPTVEnabled {
+                if !LanternLineup.installed {
+                    SettingsToggleRow(
+                        title: L10n.string("nav_live_tv", fallback: "Live TV"),
+                        subtitle: L10n.string(
+                            "iptv_enable_subtitle",
+                            fallback: "Show Live TV in navigation"
+                        ),
+                        isOn: $nativeIPTVEnabled,
+                        accentColor: accentColor
+                    )
+                    .settingsLeaf(.lay, section: "Navigation Bar")
+                }
+                if LanternLineup.installed || nativeIPTVEnabled {
                     SettingsToggleRow(
                         title: L10n.string("iptv_show_home_row", fallback: "Show Live TV Row on Home"),
                         subtitle: L10n.string(
                             "iptv_show_home_row_subtitle",
-                            fallback: "Pin your favorite and recent Live TV channels on the Home screen"
+                            fallback: "Show live channels on the Home screen"
                         ),
                         isOn: $showLiveTVHomeRow,
                         accentColor: accentColor
