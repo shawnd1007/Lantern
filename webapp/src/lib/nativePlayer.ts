@@ -28,6 +28,7 @@ interface NativeItem {
 }
 
 export interface NativePlayOptions {
+  fromBeginning?: boolean;
   item?: NativeItem;
   onNextEpisode?: (canContinue?: () => boolean) => void | Promise<void>;
   onClose?: () => void;
@@ -201,7 +202,7 @@ export async function playNative(stream: Stream, title: string, options: NativeP
     saveHistory(phase === 2);
     historyPhase = phase;
   }
-  let resume = item ? cwPosition(item.resumeId ?? item.id) : 0;
+  let resume = item && !options.fromBeginning ? cwPosition(item.resumeId ?? item.id) : 0;
   let last: NativeProgress | null = null;
   let index = -1;
   let advancing = false;

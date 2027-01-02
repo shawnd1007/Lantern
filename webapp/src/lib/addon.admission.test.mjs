@@ -126,3 +126,15 @@ test("the built-in subtitle service receives only public movie or episode IDs", 
   await fetchSubtitles([openSubtitles], "movie", "tt42-private", stream);
   assert.deepEqual(requests, ["https://opensubtitles-v3.strem.io/subtitles/series/tt42:1:3.json"]);
 });
+test("matching subtitle release sorts ahead of an unrelated cut without sharing filenames", async () => {
+  const {openSubtitles} = await import("./openSubtitles.ts");
+  globalThis.fetch = async url => {
+    assert.ok(!url.includes("Extended"));
+    return Response.json({subtitles:[
+      {lang:"eng",url:"https://subs.test/wrong",releaseName:"Sample theatrical"},
+      {lang:"eng",url:"https://subs.test/right",releaseName:"Sample.Extended.1080p.en.srt"}
+    ]});
+  };
+  const tracks = await fetchSubtitles([openSubtitles],"movie","tt42",{behaviorHints:{filename:"Sample Extended 1080p.mkv"}});
+  assert.equal(tracks[0].url,"https://subs.test/right");
+});

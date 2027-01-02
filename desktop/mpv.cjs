@@ -90,7 +90,7 @@ class MpvPlayer {
       "sub-scale=" + (Number.isFinite(scale) ? Math.min(1.8, Math.max(0.6, scale)) : 1)];
     if (this.muteOutput) args.push("ao=null");
     if (useWindowsTrust) args.push("curl-enabled=no");
-    if (input.subtitlesMode) args.push("sid=no");
+    if (input.subtitlesMode) args.push("sid=no", "sub-auto=no", "sub-fix-timing=no");
     const { child, endpoint } = this.launch(this.binary, args, windowHandle);
 
     const session = { child, conn: null, state: "playing", ended: false, stopped: false,
@@ -244,7 +244,10 @@ class MpvPlayer {
       if (audio && !audio.selected) await this.request(["set_property", "aid", audio.id], session);
       const subtitle = preferredSubtitle(tracks.data, input.subtitlesMode, input.subtitleLang);
       if (subtitle && (await this.request(["set_property", "sid", subtitle.id], session)).ok) {
+        // Keep synchronized in-file dialogue over an external non-SDH cut.
+        // A forced-only track can still be upgraded to full dialogue.
         session.subtitleRank = subtitleScore(subtitle, input.subtitlesMode, input.subtitleLang);
+        if (session.subtitleRank === 3) session.subtitleRank = 4;
       }
       if (session.stopped || session.ended || session.state !== "playing" || session.reason === "provider-error") {
         throw new Error("The source stopped.");
@@ -365,7 +368,7 @@ class MpvPlayer {
     }
     session.subtitleOptions.set(url, track.index);
     // Leave the previous track active until mpv successfully opens the requested file.
-    let available = session.tracks.find((entry) => entry.type === "sub" && entry.subtitleOption === track.index);
+    let available = session.tracks.find((entry) => entry.type === "sub" && entry.subtitleOption === track.index && session.subtitleUrls?.get(entry.id) === url);
     if (!available) {
       const loaded = await this.request(["sub-add", url, "auto", "", language], session,
         { timeout: START_TIMEOUT, background: true });
@@ -374,6 +377,8 @@ class MpvPlayer {
       available = Array.isArray(data) && data.find((entry) => entry.type === "sub" && entry["external-filename"] === url);
     }
     if (this.current !== session || generation !== session.subtitleGeneration || !available || !Number.isInteger(available.id)) return false;
+    session.subtitleUrls ??= new Map();
+    session.subtitleUrls.set(available.id, url);
     const selected = await this.request(["set_property", "sid", available.id], session);
     if (this.current !== session || generation !== session.subtitleGeneration || !selected.ok || session.stopped) return false;
     const align = track.forced !== true && !/\bforced\b/i.test(track.label ?? "");

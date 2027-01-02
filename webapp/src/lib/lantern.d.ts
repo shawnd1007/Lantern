@@ -11,9 +11,14 @@ declare global {
     guided?: boolean;
     platform?: "macos" | "windows";
     shouldOfferSetup?(): Promise<boolean>;
-    requestAddon(url: string, timeoutMs?: number): Promise<unknown>;
+    retireQuickSetup?(scope: string, revision: string): Promise<boolean>;
+    configureQuickSetup?(input: { provider: "realdebrid" | "torbox"; key: string; consent: boolean },
+      attempt: { scope: string; previous: string; revision: string }): Promise<{
+        error?: string; results?: { id: "torrentio" | "aiostreams"; state: "ready" | "unavailable"; url?: string; message?: string }[];
+      }>;
+    requestAddon(url: string, timeoutMs?: number, revision?: string, scope?: string): Promise<unknown>;
     requestServiceCatalog?(input: ServiceCatalogRequest): Promise<ServiceCatalogPage>;
-    play(input: { url: string; start: number | null; title?: string; headers?: Record<string, string>;
+    play(input: { scope?: string; revision?: string; url: string; start: number | null; title?: string; headers?: Record<string, string>;
       longForm?: boolean; live?: boolean; subtitleScale?: number; subtitlesMode?: SubtitlesMode; subtitleLang?: string }): Promise<boolean>;
     stop(keepPlaybackSettings?: boolean): Promise<void>;
     status(): Promise<MpvStatus>;

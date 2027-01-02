@@ -169,6 +169,13 @@ async function run(window, player, videoSurface, app) {
   }
   try {
     if (await evaluate('window.lantern?.guided === true')) {
+      const advanced = async () => {
+        await until("provider choice opens", () => evaluate('!!document.querySelector("[data-provider=torbox]")'));
+        await evaluate('document.querySelector("[data-provider=torbox]").click()');
+        assert.ok(await evaluate('document.querySelector("[data-recipient]").textContent === "TorBox"'));
+        await evaluate('document.querySelector("[data-quick-advanced]").click()');
+      };
+      await advanced();
       await until("fresh Guided profile opens setup", () => evaluate('document.querySelector(".guided-setup h1")?.textContent === "Set up Lantern"'));
       assert.ok(await evaluate(`document.querySelector('a[href="https://aiometadata.elfhosted.com/configure"]') &&
         document.querySelector('a[href="https://aiostreams.elfhosted.com/stremio/configure"]') &&
@@ -188,6 +195,7 @@ async function run(window, player, videoSurface, app) {
       await submit("metadata", "/guided/metadata/manifest.json");
       await until("wizard stores the configuration", () => evaluate('!!document.querySelector("[data-guided-ready=metadata]")'));
       window.webContents.reload();
+      await advanced();
       await until("partial setup survives restart without completing", () => evaluate(
         '!!document.querySelector("[data-guided-ready=metadata]") && document.querySelector("[data-guided-finish]")?.disabled'));
       await submit("streams", "/guided/streams/manifest.json");

@@ -129,17 +129,20 @@ async function verifyUpgrade(previous, app, directory) {
   try {
     await withPackagedApp(previous, profile, async (evaluate) => {
       await waitFor(() => evaluate('!!document.querySelector("[data-nav=home]")'), "previous Lantern version");
+      await waitFor(() => evaluate('!!document.querySelector("[data-guided-later], #streaming-services")'), "previous profile ready");
+      await evaluate('document.querySelector("[data-guided-later]")?.click(); true');
+      await waitFor(() => evaluate('!!document.querySelector("#streaming-services")'), "previous Home after completing setup");
       assert.equal(await evaluate(`(() => { for (const [key, value] of Object.entries(${script})) localStorage.setItem(key, value); return true; })()`), true);
     });
     await withPackagedApp(app, profile, async (evaluate) => {
       await waitFor(() => evaluate('!!document.querySelector("#streaming-services")'), "Home opens on the upgraded profile");
-      assert.equal(await evaluate('window.lantern.shouldOfferSetup()'), false);
+      assert.equal(await evaluate('!!document.querySelector(".guided-setup")'), false);
       assert.equal(await evaluate(`Object.entries(${script}).every(([key, value]) => localStorage.getItem(key) === value)`), true);
       await evaluate('location.hash = "#/addons"; true');
       await waitFor(() => evaluate('document.querySelector(".addon-list")?.textContent.includes("Legacy Fixture Add-on")'), "old add-on loads after upgrading");
       await evaluate('document.querySelector(\'a[href="#/setup"]\').click(); true');
       await waitFor(() => evaluate('!!document.querySelector(".guided-setup")'), "the guide can still be opened manually");
-      console.log("Upgrade verified: 0.4.1 profile opens normally, retains add-ons, settings, Watchlist and progress, and offers the guide on demand.");
+      console.log("Upgrade verified: previous profile opens normally, retains add-ons, settings, Watchlist and progress, and offers the guide on demand.");
     });
   } finally {
     server.closeAllConnections();
@@ -154,11 +157,11 @@ async function verify() {
   await withPackagedApp(app, profile, async (evaluate, call) => {
     const guided = await evaluate("window.lantern?.guided === true");
     if (guided) {
-      await waitFor(() => evaluate('!!document.querySelector(".guided-setup [data-guided-later]")'), "first-run setup in a clean profile");
+      await waitFor(() => evaluate('!!document.querySelector(".guided-setup [data-quick-later]")'), "first-run setup in a clean profile");
       assert.equal(await evaluate('window.lantern.shouldOfferSetup()'), true);
       const welcome = await call("Page.captureScreenshot", { format: "png" });
       await writeFile(path.join(directory, "lantern-guided-setup.png"), Buffer.from(welcome.data, "base64"));
-      await evaluate('document.querySelector("[data-guided-later]").click(); true');
+      await evaluate('document.querySelector("[data-quick-later]").click(); true');
     }
     await waitFor(() => evaluate("location.hash === '#/' && !!document.querySelector('[data-nav=home]')"),
       "Home screen");

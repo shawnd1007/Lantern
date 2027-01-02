@@ -40,6 +40,10 @@ On TVs, video starts fullscreen in **Fit**. Press a remote key to show playback 
 
 Choose **Set up later** to browse public Cinemeta and Streaming Services catalogs. Import an existing Lantern backup from **Settings → Backup & Restore**.
 
+### Quick Setup on Windows, Android and Fire TV
+
+Choose **Real-Debrid** or **TorBox**. For TorBox, copy your key from [TorBox settings](https://torbox.app/settings), review the named services and choose **Connect & configure**. Each profile has one managed debrid connection. On Android, select **Usenet** to add Newshosting and DrunkenSlug separately. The built-in player supports direct media and some uncompressed archives. Selecting a Usenet release can consume an indexer grab.
+
 ### Real-Debrid Quick Setup on Android and Fire TV
 
 1. Open **Add-ons → Quick Setup** or use the welcome screen on a fresh install.

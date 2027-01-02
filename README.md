@@ -47,9 +47,9 @@ The table distinguishes the new Apple source builds from earlier downloads.
 | Platform | Get Lantern | Requirements |
 | --- | --- | --- |
 | **Apple TV** | [2.0 source and setup](tvos/Lantern2) · [Previous 0.6.9 build 29](https://github.com/shawnd1007/Lantern/releases/tag/tvos-v0.6.9-build.29) | tvOS 18 or later for 2.0 |
-| **Windows** | [Download Windows installer](https://github.com/shawnd1007/Lantern/releases/download/v0.6.7/Lantern-Player-0.6.7-windows-x64-setup.exe) · [Release notes](https://github.com/shawnd1007/Lantern/releases/tag/v0.6.7) | Windows x64 |
+| **Windows** | [Download Windows installer](https://github.com/shawnd1007/Lantern/releases/download/v2.0.0/Lantern-Player-2.0.0-windows-x64-setup.exe) · [Release notes](https://github.com/shawnd1007/Lantern/releases/tag/v2.0.0) | Windows x64 |
 | **macOS** | [Download Mac preview](https://github.com/shawnd1007/Lantern/releases/download/apple-preview-v0.6.4/Lantern-Player-0.6.4-macOS-arm64-preview.zip) · [Build from source](docs/building.md#macos-on-apple-silicon) | Apple Silicon. The preview is a manual download and requires macOS 27.2 or later. |
-| **Android phone and tablet** | [Download signed APK](https://github.com/shawnd1007/Lantern/releases/download/android-v0.6.18/Lantern-Player-0.6.18-android.apk) · [Release notes](https://github.com/shawnd1007/Lantern/releases/tag/android-v0.6.18) | Android 8.0 or later and updated Android System WebView |
+| **Android phone and tablet** | [Download signed APK](https://github.com/shawnd1007/Lantern/releases/download/android-v2.0.0/Lantern-Player-2.0.0-android.apk) · [Release notes](https://github.com/shawnd1007/Lantern/releases/tag/android-v2.0.0) | Android 8.0 or later and updated Android System WebView |
 | **Android TV and NVIDIA Shield** | [Download signed APK](https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk) · [TV setup](docs/getting-started.md#android-tv-and-nvidia-shield) | Android TV 8.0 or later and updated WebView |
 | **Amazon Fire TV** | Downloader code [**1999708**](https://aftv.news/1999708) · [Direct APK](https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk) · [Fire TV setup](docs/getting-started.md#amazon-fire-tv) | Compatible Android-based Fire TV devices running Fire OS 7 or later |
 | **iPhone** | [2.0 source and direct installation](Mobile) · [Previous unsigned 0.6.4 IPA](https://github.com/shawnd1007/Lantern/releases/download/apple-preview-v0.6.4/Lantern-0.6.4-iPhone-unsigned.ipa) | iOS 17 or later and device signing |
@@ -87,7 +87,7 @@ Choose **Continue Watching**, **Watchlist**, or **Playback History** in Library.
 
 - Open **Streaming Services** to choose a provider by logo, then browse movies or TV shows in Rows, Grid, or List. Filter by genre and release decade or combine your picks with **My Services**.
 - Search compatible installed catalogs from one field. Android, TV, and the current desktop source put exact titles first and tuck related titles behind **Show related results**.
-- On Android and Fire TV, use [Quick Setup](docs/getting-started.md#real-debrid-quick-setup-on-android-and-fire-tv) to connect Real-Debrid. You can also install Stremio-compatible add-ons with their manifest URLs. On Apple TV, browse streaming services and connect your own providers in [Quick Setup](tvos/Lantern2/README.md#get-started).
+- On Windows, Android and Fire TV, use [Quick Setup](docs/getting-started.md#real-debrid-quick-setup-on-android-and-fire-tv) to connect Real-Debrid or TorBox. You can also install Stremio-compatible add-ons with their manifest URLs. On Apple TV, browse streaming services and connect your own providers in [Quick Setup](tvos/Lantern2/README.md#get-started).
 - Select **Watch** to try ranked direct and HLS sources in order. Use the on-device library for Watchlist, Continue Watching, and Playback History.
 
 ## Project links

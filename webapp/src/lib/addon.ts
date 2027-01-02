@@ -43,8 +43,15 @@ function addonResourceUrl(transportUrl: string, resource: string): string {
 }
 
 /** A bounded fetch + JSON parse. Throws on non-2xx or timeout so callers can fall back per add-on. */
-async function fetchJson<T>(url: string, timeout = REQUEST_TIMEOUT_MS): Promise<T> {
-  if (globalThis.lantern) return (await globalThis.lantern.requestAddon(url, timeout)) as T;
+async function fetchJson<T>(url: string, timeout = REQUEST_TIMEOUT_MS, revision?: string): Promise<T> {
+  if (globalThis.lantern) {
+    if (url.startsWith("https://lantern-quick-setup.invalid/")) {
+      const { quickScope, managedRegistration } = await import("./store");
+      const scope = quickScope();
+      return await globalThis.lantern.requestAddon(url, timeout, revision ?? managedRegistration(scope).revision, scope) as T;
+    }
+    return await globalThis.lantern.requestAddon(url, timeout) as T;
+  }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeout);
   try {
@@ -68,7 +75,7 @@ function encodeId(id: string): string {
 /** Normalize + validate an add-on transport URL: accept the `stremio://` scheme (rewritten to https) and
  *  require https. Plain http is rejected - it cannot be fetched from the https web app (mixed content) and
  *  would expose the manifest (which can embed debrid API keys) to network tampering. */
-function normalizeAddonUrl(raw: string): string {
+export function normalizeAddonUrl(raw: string): string {
   const t = raw.trim().replace(/^stremio:\/\//i, "https://");
   let u: URL;
   try {
@@ -85,9 +92,9 @@ function normalizeAddonUrl(raw: string): string {
 
 /** Load an add-on's manifest from its transport URL, returning the installable Addon record. The returned
  *  transportUrl is the normalized (https) form, so callers persist exactly what was loaded. */
-export async function loadAddon(transportUrl: string): Promise<Addon> {
+export async function loadAddon(transportUrl: string, revision?: string): Promise<Addon> {
   const url = normalizeAddonUrl(transportUrl);
-  const manifest = await fetchJson<AddonManifest>(url);
+  const manifest = await fetchJson<AddonManifest>(url, REQUEST_TIMEOUT_MS, revision);
   // Validate every known shape consumed by catalog/resource UI before installation. Public
   // manifests may omit version; supply that default only to the native shape validator, while
   // retaining the original document and all unknown extensions unchanged for callers.
@@ -408,7 +415,22 @@ export async function fetchSubtitles(addons: Addon[], type: string, id: string, 
       return [];
     }),
   );
-  if (stream) return uniqueSubtitles([...streamSubtitles(stream), ...groups.flat()]);
+  if (stream) {
+    const external = groups.flat();
+    // Compare locally. A provider's first result may be for a different edit.
+    const normalize = (s: string) => s.toLowerCase().replace(/\.(mkv|mp4|avi|webm|srt|vtt|ass|ssa)$/i, "")
+      .replace(/[^a-z0-9]+/g, " ").trim();
+    const filename = stream.behaviorHints?.filename;
+    const cut = typeof filename === "string" ? normalize(filename.split(/[?#]/)[0].split(/[\\/]/).pop() ?? "") : "";
+    if (cut.length >= 12) {
+      const matches = (track: SubtitleTrack) => {
+        const label = normalize(track.label ?? "");
+        return Number(label === cut || label.startsWith(cut + " "));
+      };
+      external.sort((a, b) => matches(b) - matches(a));
+    }
+    return uniqueSubtitles([...streamSubtitles(stream), ...external]);
+  }
 
   // Browser playback downloads every returned subtitle up front. Retain its existing bounded list.
   const seen = new Set<string>();

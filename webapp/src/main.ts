@@ -7,6 +7,7 @@ import { loadInstalledAddons } from "./lib/store";
 import { actionOf, el } from "./lib/dom";
 import { clearProgress, removeFromLibrary, hideRail, clearHiddenRails, hiddenRailCount, setAccountWatchlist, nativeWatchlistItems } from "./lib/store";
 import { hashFor, navigate, onRouteChange, parseRoute, type Route } from "./lib/router";
+import { reservedAddon } from "./lib/store";
 import { needsGuidedSetup, prioritizeGuidedMetadata } from "./lib/guided-setup";
 import { close as closePlayer, isPlayerOpen } from "./lib/player";
 import { isDesktop, primeTorrentServer } from "./lib/desktop";
@@ -23,7 +24,8 @@ import {
 import { renderSearchShell, restoreSearchFocus } from "./views/search";
 import { renderAddons, wireAddons } from "./views/addons";
 import { renderGuidedSetup } from "./views/guided-setup";
-import { renderLibrary, refreshLibraryAfterRemoval } from "./views/library";
+import { launchWatchlist } from "./lib/startPage";
+import { openWatchlistOnLaunch, renderLibrary, refreshLibraryAfterRemoval } from "./views/library";
 import { loadLive, renderLive } from "./views/live";
 import { disposeGenres, renderCatalog, renderGenres } from "./views/genres";
 import { renderStreamingServices } from "./views/streaming-services";
@@ -214,6 +216,8 @@ async function renderRoute(route: Route): Promise<void> {
       if (!globalThis.lantern?.guided) { navigate({ name: "addons" }); return; }
       renderGuidedSetup(mainHost(), addons, (addon) => {
         addons = orderedAddons([...addons.filter((entry) => entry.transportUrl !== addon.transportUrl), addon]);
+      }, ready => {
+        addons = orderedAddons([...addons.filter(entry => !reservedAddon(entry.transportUrl)), ...ready]);
       });
       return;
     }
@@ -247,7 +251,6 @@ async function renderRoute(route: Route): Promise<void> {
       return;
     }
     case "live": {
-      if (globalThis.lantern) { navigate({ name: "genres" }); return; }
       // Live TV: its own page (channels grid, or a clean empty state when no live add-on is installed).
       const host = mainHost();
       renderLive(host, addons);
@@ -445,6 +448,10 @@ async function start(): Promise<void> {
   startSessionAuthority();
   const app = el("app");
   if (!app) return;
+  if (launchWatchlist(location.hash)) {
+    openWatchlistOnLaunch();
+    history.replaceState(null, "", hashFor({ name: "library" }));
+  }
   normalizeApproveEntry(); // rescue the legacy /approve?c=..&k=.. path form into the hash route (#153)
   if (globalThis.lantern?.platform === "windows") document.documentElement.classList.add("lantern-windows");
   applySettings(); // theme + text size live before first paint (overrides the default :root tokens)
@@ -476,7 +483,8 @@ async function start(): Promise<void> {
   newLanternProfile = firstRun;
   await torrentServer;
   if (generation === addonReloadGeneration) addons = orderedAddons(initialAddons);
-  if (newLanternProfile && needsGuidedSetup()) history.replaceState(null, "", hashFor({ name: "setup" }));
+  const existing = initialAddons.some(addon => !/cinemeta|opensubtitles/i.test(addon.manifest.id));
+  if (!existing && newLanternProfile && needsGuidedSetup()) history.replaceState(null, "", hashFor({ name: "setup" }));
   // Registering routing immediately emits the current route. A newer sync reload may already
   // have rendered it and started playback while the original boot load was pending.
   let initialRouteNotification = true;

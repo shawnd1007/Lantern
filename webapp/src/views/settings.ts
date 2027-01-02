@@ -1,3 +1,4 @@
+import { startPage, saveStartPage } from "../lib/startPage";
 import { subtitleLanguage, subtitleLanguages } from "../lib/subtitleLanguages";
 import { actionOf, escapeHtml } from "../lib/dom";
 import { currentSession, signOut, accountSyncStatus } from "../lib/account";
@@ -345,6 +346,10 @@ function appearanceSection(accentID: string, background: string, textScale: numb
   const body =
     row("Accent", `<div class="swatches">${swatches}</div>`) +
     row("Background", bg) +
+    (globalThis.lantern?.platform === "windows" ? row("Start page", segmented([
+      { value: "home", label: "Home", on: startPage() === "home" },
+      { value: "watchlist", label: "Watchlist", on: startPage() === "watchlist" },
+    ], "set-start-page", "page"), "When Lantern starts on this device") : "") +
     row("App text size", stepper("text-size", Math.round(textScale * 100), textScale <= TEXT_MIN + 0.001, textScale >= TEXT_MAX - 0.001, "text")) +
     row("Performance", perf, "Reduced trims animations for low-power devices");
   return group("Appearance", body, "Accent, background, text size, and performance apply across the whole app instantly.");
@@ -565,6 +570,10 @@ export function handleSettingsClick(target: EventTarget | null): boolean {
       return commit({ accentID: d.accent ?? "vortx" });
     case "set-bg":
       return commit({ background: d.bg === "oled" ? "oled" : "warm" });
+    case "set-start-page":
+      try { saveStartPage(d.page ?? "home"); }
+      catch { window.alert("Could not save the start page on this device."); }
+      return commit({});
     case "set-perf":
       return commit({ performance: (d.perf as Performance) ?? "auto" });
     case "text-size":

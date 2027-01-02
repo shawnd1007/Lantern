@@ -72,3 +72,28 @@ test("manual adjustments cancel analysis and never bleed into another track", as
   timing.select(2, "https://example.test/test.srt", 0);
   assert.deepEqual(calls.filter(c => c[1] === "sub-delay").map(c => c[2]), [2.5, 0, 2.5]);
 });
+test("signed corrections for early and late captions, seek and reopened track", () => {
+  for (const offset of [-3.4, 2.25]) {
+    const cache = new TimingCache();
+    const sync = new DialogueSync(lines, "episode", cache, 0);
+    play(sync, 100, 195, offset);
+    assert.ok(Math.abs(delayAt(sync.fit, 280) - offset) < .11);
+    sync.reset(1400);
+    assert.ok(Math.abs(delayAt(sync.fit, 1400) - offset) < .11);
+    const reopened = new DialogueSync(lines, "episode", cache, 1450);
+    assert.ok(Math.abs(delayAt(reopened.fit, 1450) - offset) < .11);
+  }
+});
+
+test("new frame rate keeps its own intercept when the old delay agrees locally", () => {
+  const sync = new DialogueSync(lines, "cut", new TimingCache(), 800);
+  const rate = 25 * 1001 / 24000;
+  sync.fit = {at:800, shift:delayAt({rate,shift:-12},840),rate:1};
+  play(sync, 800, 48, -12, rate);
+  assert.equal(sync.fit.rate, rate);
+  assert.ok(Math.abs(sync.fit.shift + 12) < .15);
+});
+
+test("reads ASS centiseconds without storing dialogue", () => {
+  assert.deepEqual(parseTimings("Dialogue: 0,0:01:02.34,0:01:05.00,Default,,0,0,0,,Hello"), [[62.34,65]]);
+});

@@ -11,6 +11,11 @@ const PAGE_SIZE = 36;
 const fresh = () => ({ collection: "", types: {} as Record<string, string>, alphabetical: false, manage: false, limit: PAGE_SIZE });
 let view = fresh(), profile = "";
 
+let openingWatchlist = false;
+export function openWatchlistOnLaunch(): void {
+  openingWatchlist = true;
+}
+
 // Ordering applies to the entire Library. Each collection remembers its own title type.
 // Page limits, the initial collection and removal mode are deliberately session-only.
 function loadView(key: string, sections: Section[]) {
@@ -102,6 +107,10 @@ export function renderLibrary(host: HTMLElement): void {
   const sections = collections();
   const scope = libraryViewKey();
   if (profile !== scope) { view = loadView(scope, sections); profile = scope; }
+  if (openingWatchlist) {
+    view.collection = "watchlist";
+    openingWatchlist = false;
+  }
   const section = sections.find(s => s.key === view.collection)
     || ((!globalThis.lantern && hasNativeAccountProjection()) ? sections[1] : sections.find(s => s.items.length))
     || sections[1];

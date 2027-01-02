@@ -234,6 +234,8 @@ export async function handleDetailClick(target: EventTarget | null): Promise<boo
   if (!hit) return false;
 
   switch (hit.action) {
+    case "play-beginning":
+      return playBest(true);
     case "play-best":
       return playBest();
     case "play-variant":
@@ -498,6 +500,7 @@ function heroActions(groups: RankedGroup[], extraActions: string, saved: ReturnT
   const sourceAction = canSwitch && !state.showAllSources ? "choose-source" : "toggle-sources";
   return `<div class="hero-actions">
     <button class="btn-primary" data-action="play-best">${icon("play")}<span>${watchText}</span></button>
+    ${resumePos > 0 && globalThis.lantern?.platform === "windows" && (!saved || saved.stream) ? '<button class="chip" data-action="play-beginning">Play from beginning</button>' : ""}
     <button class="chip" data-action="toggle-picker" aria-expanded="${state.pickerOpen}">${icon("quality")}<span>Quality</span></button>
     ${!saved || saved.stream || state.showAllSources ? `<button class="chip${state.showAllSources ? " selected" : ""}" data-action="${sourceAction}" aria-expanded="${state.showAllSources}">${icon("sources")}<span>${sourceText}</span></button>` : ""}
     <button class="chip" data-action="refresh-sources" ${state.streamsLoading ? "disabled" : ""}>Refresh sources</button>
@@ -869,7 +872,7 @@ function closeTrailer(): void {
 /** Play a stream, trying the chosen source before the remaining ranked alternatives. `stream` is the user's chosen source; the rest of
  *  the ranked pool becomes the ordered fallback chain the player auto-advances through on a decode /
  *  silent-audio failure (D6), with browser-decodable audio preferred. */
-async function playStream(stream: Stream, { continuingNative = false, explicit = false } = {}): Promise<void> {
+async function playStream(stream: Stream, { continuingNative = false, explicit = false, fromBeginning = false } = {}): Promise<void> {
   const episode = state?.openEpisode ?? undefined;
   const title = episode
     ? `${state?.meta?.name ?? ""} · S${episode.season ?? 0}E${episode.episode ?? 0}`
@@ -891,6 +894,7 @@ async function playStream(stream: Stream, { continuingNative = false, explicit =
     const previous = saved?.stream === stream ? saved.preference : undefined;
     const preference = previous ?? (remember && describeSource(groups, stream));
     await playNative(stream, title, {
+      fromBeginning,
       fallbacks: globalThis.lantern ? playbackFallbacks(groups, {
         maxResolution: playback.preferredQuality,
         keepAddonOrder: playback.useAddonOrder,
@@ -1013,7 +1017,7 @@ async function playEpisodeById(videoId: string, canContinue?: () => boolean): Pr
   if (top) await playStream(top, { continuingNative: canContinue !== undefined });
 }
 
-async function playBest(): Promise<boolean> {
+async function playBest(fromBeginning = false): Promise<boolean> {
   if (!state) return true;
   if (state.streamsLoading) {
     if (state.openEpisode && !state.watchWhenReady && globalThis.lantern?.platform === "windows") {
@@ -1029,7 +1033,7 @@ async function playBest(): Promise<boolean> {
     return true;
   }
   const top = saved?.stream ?? pickPreferred(groups, getSettings().preferredQuality);
-  if (top) await playStream(top);
+  if (top) await playStream(top, { fromBeginning });
   return true;
 }
 

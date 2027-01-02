@@ -4,7 +4,12 @@ contextBridge.exposeInMainWorld("lantern", {
   guided: true,
   platform: process.platform === "darwin" ? "macos" : "windows",
   shouldOfferSetup: () => ipcRenderer.invoke("lantern:offer-setup"),
-  requestAddon: (url, timeoutMs) => ipcRenderer.invoke("lantern:addon", { url, timeoutMs }),
+  ...(process.platform === "win32" ? {
+    configureQuickSetup: (input, {scope, previous, revision}) =>
+      ipcRenderer.invoke("lantern:configure", {input, scope, previous, revision}),
+    retireQuickSetup: (scope, revision) => ipcRenderer.invoke("lantern:retire", {scope, revision}),
+  } : {}),
+  requestAddon: (url, timeoutMs, revision, scope) => ipcRenderer.invoke("lantern:addon", { url, timeoutMs, revision, scope }),
   requestServiceCatalog: (input) => ipcRenderer.invoke("lantern:service-catalog", input),
   play: (input) => ipcRenderer.invoke("lantern:play", input),
   stop: (keepPlaybackSettings) => ipcRenderer.invoke("lantern:stop", keepPlaybackSettings),

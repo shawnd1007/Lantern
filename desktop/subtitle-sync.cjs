@@ -6,7 +6,7 @@ const { networkUrl } = require("./transport.cjs");
 
 const RATE = 20; // 50 ms bins
 const RANGE = 45 * RATE;
-const FILTER = "@lanternSync:lavfi=[astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=RMS_difference,ametadata=mode=print:key=lavfi.astats.Overall.RMS_difference]";
+const FILTER = "@lanternSync:lavfi=[asetnsamples=n=960:p=0,astats=metadata=1:reset=1:measure_perchannel=none:measure_overall=RMS_difference,ametadata=mode=print:key=lavfi.astats.Overall.RMS_difference]";
 const digest = value => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
 function parseTimings(text) {
@@ -17,6 +17,16 @@ function parseTimings(text) {
     const start = time(...match.slice(1, 5)), end = time(...match.slice(5, 9));
     if (end > start && end - start < 20) cues.push([start, end]);
     if (cues.length > 18000) return [];
+  }
+  // ASS/SSA uses centiseconds and a leading layer or Marked field.
+  if (!cues.length) {
+    const dialogue = /^Dialogue:\s*[^,]*,(\d+):(\d\d):(\d\d)\.(\d\d),(\d+):(\d\d):(\d\d)\.(\d\d),/gim;
+    for (const match of text.matchAll(dialogue)) {
+      const start = time(...match.slice(1, 4), match[4] + "0");
+      const end = time(...match.slice(5, 8), match[8] + "0");
+      if (end > start && end - start < 20) cues.push([start, end]);
+      if (cues.length > 18000) return [];
+    }
   }
   return cues.sort((a, b) => a[0] - b[0]);
 }
@@ -34,7 +44,10 @@ async function loadTimings(url, signal) {
     if (length > 2 * 1024 * 1024) return [];
     chunks.push(chunk);
   }
-  return parseTimings(Buffer.concat(chunks).toString("utf8"));
+  const bytes = Buffer.concat(chunks);
+  const encoding = bytes[0] === 255 && bytes[1] === 254 ? "utf-16le" :
+    bytes[0] === 254 && bytes[1] === 255 ? "utf-16be" : "utf-8";
+  return parseTimings(new TextDecoder(encoding).decode(bytes));
 }
 
 // Compare speech activity against cue coverage. Prefix sums make the work per
@@ -117,7 +130,13 @@ class TimingCache {
       const distance = Math.abs(position - point.at);
       if (distance < 180 && (!nearest || distance < Math.abs(position - nearest.at))) nearest = point;
     }
-    return nearest;
+    if (nearest) return nearest;
+    // A long seek can leave the sampled scene. Extrapolate only a consistent
+    // timebase corroborated in several separate scenes of this exact cut.
+    if (points.length < 3) return;
+    const last = points.at(-1);
+    if (points.every(p => p.rate === last.rate && Math.abs(p.shift - last.shift) <= .15) &&
+        Math.max(...points.map(p => p.at)) - Math.min(...points.map(p => p.at)) >= 100) return last;
   }
 
   save(key, point) {
@@ -177,7 +196,10 @@ class DialogueSync {
         Math.abs(result.shift - previous.shift) > .45) return;
     const point = { at: time - this.levels.length / (2 * RATE), rate: result.rate,
       shift: Math.round((result.shift + previous.shift) * 10) / 20 };
-    if (this.fit && Math.abs(delayAt(this.fit, time) - delayAt(point, time)) < .35) point.shift = this.fit.shift;
+    // Shift is the intercept, not the delay at the current playhead. Mixing
+    // intercepts across frame rates can move captions by tens of seconds.
+    if (this.fit?.rate === point.rate && Math.abs(this.fit.shift - point.shift) < .10)
+      point.shift = this.fit.shift;
     this.fit = point;
     const nearest = this.cache.nearest(this.key, point.at);
     if (!nearest || Math.abs(nearest.at - point.at) > 55 || nearest.shift !== point.shift ||
@@ -249,6 +271,7 @@ class SubtitleController {
     const pending = this.pending = new AbortController();
     this.state = "measuring";
     this.manual.delete(this.id);
+    if (this.applied) void this.setDelay(0);
     try {
       const cues = await loadTimings(this.url, pending.signal);
       if (pending.signal.aborted) return false;
@@ -275,7 +298,7 @@ class SubtitleController {
   }
 
   read(message) {
-    if (!this.sync || message.prefix !== "ffmpeg" || !message.text.startsWith("Parsed_ametadata_")) return;
+    if (!this.sync || !message.prefix?.startsWith("ffmpeg") || !message.text?.includes("Parsed_ametadata_")) return;
     const stamp = message.text.match(/pts_time:([-\d.e+]+)/);
     if (stamp) this.timestamp = Number(stamp[1]);
     const amplitude = message.text.match(/RMS_difference=([-\d.e+]+)/);
@@ -298,7 +321,7 @@ class SubtitleController {
     this.state = fit ? "matched" : "measuring";
     // For PAL/NTSC conversions the required delay changes continuously.
     const offset = fit ? delayAt(fit, position) : 0;
-    if (Math.abs(offset - this.applied) >= .08) void this.setDelay(offset);
+    if (Math.abs(offset - this.applied) >= .045) void this.setDelay(offset);
   }
 }
 

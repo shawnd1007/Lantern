@@ -188,7 +188,13 @@ export function playTorrent(
     if (!url || generation !== requestedGeneration) return;
     const start = Number.isFinite(startSeconds) && startSeconds > 0 ? startSeconds : null;
     if (lantern) {
-      if (!(await lantern.play({ url, start, title, ...media, headers: stream.behaviorHints?.proxyHeaders?.request }))) return;
+      let binding = {};
+      if (url.startsWith("https://lantern-quick-setup.invalid/play/")) {
+        const { quickScope, managedRegistration } = await import("./store");
+        const scope = quickScope();
+        binding = { scope, revision: managedRegistration(scope).revision };
+      }
+      if (!(await lantern.play({ url, start, title, ...media, ...binding, headers: stream.behaviorHints?.proxyHeaders?.request }))) return;
     } else {
       await prepareTorrent(stream, stream.infoHash!.toLowerCase());
       if (generation !== requestedGeneration) return;

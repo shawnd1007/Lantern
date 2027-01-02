@@ -1,3 +1,14 @@
+# Windows 2.0.0
+
+Lantern Player 2.0.0 for Windows x64
+
+- Choose Real-Debrid or TorBox in Quick Setup, or use your own add-on links. One managed debrid connection per profile. No accounts or channels are bundled.
+- Home shows a wide preview, shortcuts for movies, series, services and Live TV, and episode labels when available. Live TV requires a compatible channel add-on. Choose Home or Watchlist as the start page in Settings.
+- Resume or play from the beginning. Episode matching can use another add-on for the same release without changing the series choice.
+- Windows keeps compatible embedded captions, prioritizes matching external releases, and corrects timing across frame-rate changes. Automatic matching needs a stretch of clear dialogue. Manual timing remains available.
+
+Install the unsigned x64 setup EXE or use Settings → Updates. The blockmap and latest.yml support automatic updates. This build uses mpv. It does not include the Apple TV engine, private lineup, sports schedule or native Usenet client.
+
 # Changelog
 
 User-visible changes by platform. See the [downloads table](README.md#downloads) for the current builds.

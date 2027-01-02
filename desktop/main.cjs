@@ -60,7 +60,13 @@ function addHandlers(window, player, video) {
       return callback(input);
     });
   }
-  handle("lantern:addon", ({ url, timeoutMs }) => requestAddon(url, timeoutMs));
+  const quick = require("./quick-setup.cjs").createSetup(app.getPath("userData"), require("electron").safeStorage);
+  if (!mac) {
+    handle("lantern:configure", quick.configure);
+    handle("lantern:retire", quick.retire);
+  }
+  handle("lantern:addon", args => args.url.startsWith("https://lantern-quick-setup.invalid/")
+    ? quick.resolve(args) : requestAddon(args.url, args.timeoutMs));
   handle("lantern:service-catalog", (input) => requestServiceCatalog(input, app.getLocale()));
   handle("lantern:offer-setup", () => showInitialSetup);
   handle("lantern:video-layout", (rect) => video.layout(rect));
@@ -70,7 +76,7 @@ function addHandlers(window, player, video) {
     try {
       const handle = await video.open();
       if (playback !== playbackRequest) return false;
-      await player.play(input, handle);
+      await player.play(quick.playback(input), handle);
       if (playback !== playbackRequest) return false;
       video.show();
       return true;

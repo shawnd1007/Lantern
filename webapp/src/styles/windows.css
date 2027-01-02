@@ -19,3 +19,11 @@
 .lantern-windows .lantern-player-buttons { flex-wrap: wrap; width: 100%; justify-content: center; }
 .lantern-windows .lantern-player-volume { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .lantern-windows .lantern-player-buttons button[aria-expanded=true] { border-color: var(--accent); color: var(--accent); }
+
+.lantern-windows .board { gap:1.1rem; }
+.lantern-windows .board .featured { margin-bottom:0; }
+.lantern-windows .board .home-browse { margin:0; }
+.lantern-windows .board .rail-title, .lantern-windows .quick-setup h1 { font-family:"Segoe UI",sans-serif; font-weight:650; }
+.lantern-windows .board .featured-content { max-width:min(54vw,48rem); }
+.lantern-windows .board .featured-logo { max-height:10vh; }
+@media(max-height:680px) { .lantern-windows .board .featured { min-height:290px; } }
