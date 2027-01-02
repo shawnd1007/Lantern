@@ -1,6 +1,7 @@
 import type { MpvStatus, NativeProgress } from "./desktop";
 import { getSettings } from "./settings";
-import { managedRegistration, quickScope, reservedAddon } from "./store";
+import { isNewsStream } from "./androidExternal";
+import { isNewsAddon, managedRegistration, quickScope, reservedAddon } from "./store";
 
 interface AndroidPort {
   postMessage(message: string): void;
@@ -73,6 +74,7 @@ function install(host: AndroidWindow, port: AndroidPort, tv: boolean): void {
         pending.delete(id);
         reject(new Error("The Android request timed out."));
       }, operation === "configureQuickSetup" ? 53000 :
+        operation === "play" && isNewsStream((args[0] as { url: string }).url) ? 63000 :
         operation === "requestAddon" ? Math.max(500, Math.min(Number(args[1]) || 12000, 15000)) + 1000 : 22000);
       pending.set(id, (reply) => {
         clearTimeout(timeout);
@@ -92,7 +94,7 @@ function install(host: AndroidWindow, port: AndroidPort, tv: boolean): void {
 
   function binding(url: string, revision?: string): string[] {
     if (!reservedAddon(url) && !url.startsWith("https://lantern-playback.invalid/")) return [];
-    const scope = quickScope();
+    const scope = quickScope(isNewsAddon(url) || isNewsStream(url));
     return [scope, revision ?? managedRegistration(scope).revision];
   }
 

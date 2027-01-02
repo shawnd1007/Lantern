@@ -196,7 +196,10 @@ export function findPreferredSource(groups: RankedGroup[], preference: SourcePre
   }
   // A provider can reuse a release hint across variants. With no audio label, a unique group/quality
   // pairing is needed before we can carry the choice forward without guessing an edition.
-  const unlabelledRelease = matchingRelease.filter(({ source }) => !source.edition && !source.audio);
+  // Only cross add-ons if the original has no matching release. Keep ambiguous matches manual.
+  const pool = matchingRelease.length ? matchingRelease :
+    matchingEditions.filter(({ source }) => matchesRelease(preference, source));
+  const unlabelledRelease = pool.filter(({ source }) => !source.edition && !source.audio);
   const sameQuality = unlabelledRelease.filter(({ source }) => source.quality === preference.quality);
   if (sameQuality.length === 1) return sameQuality[0].stream;
   if (unlabelledRelease.length === 1) return unlabelledRelease[0].stream;

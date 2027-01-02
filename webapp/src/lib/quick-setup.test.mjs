@@ -88,3 +88,27 @@ test("disabled subtitles stay disabled and restricted profiles cannot install", 
   await assert.rejects(installQuickSetupAddons([a], () => true), /interrupted/);
   setNativeAccountProjection(null);
 });
+
+test("Usenet can be added, retried and removed independently of Real-Debrid", async () => {
+  data.clear(); bridge();
+  const news = "https://lantern-quick-setup.invalid/usenet/manifest.json";
+  await installQuickSetupAddons([a, b], () => true);
+  const rd = beginQuickSetup();
+  const attempt = beginQuickSetup(true);
+  assert.notEqual(attempt.scope, rd.scope);
+  await assert.rejects(installQuickSetupAddons([news], () => true, rd), /Invalid managed/);
+  await installQuickSetupAddons([news], () => true, attempt);
+  assert.deepEqual(installedUrls(), [CINEMETA_URL, a, b, news]);
+  assert.doesNotMatch(exportBackup(), /lantern-quick-setup/);
+  bridge(news);
+  assert.equal((await installQuickSetupAddons([news], () => true, beginQuickSetup(true))).length, 0);
+  assert.deepEqual(installedUrls(), [CINEMETA_URL, a, b, news]);
+  const id = activeProfileId();
+  addProfile("News test", "N");
+  assert.deepEqual(installedUrls(), [CINEMETA_URL]);
+  setActiveProfile(id);
+  removeAddon(news);
+  assert.deepEqual(installedUrls(), [CINEMETA_URL, a, b]);
+  assert.equal(beginQuickSetup().previous, rd.previous);
+  assert.equal(beginQuickSetup(true).previous, "");
+});

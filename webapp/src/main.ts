@@ -5,7 +5,7 @@ import "./styles/tv.css"; // 10-foot presentation; scoped under html.tv, inert u
 import "./lib/androidBridge";
 
 import type { Addon } from "./lib/types";
-import { loadInstalledAddons, reservedAddon } from "./lib/store";
+import { loadInstalledAddons, isNewsAddon, reservedAddon } from "./lib/store";
 import { actionOf, el } from "./lib/dom";
 import { clearProgress, removeFromLibrary, hideRail, clearHiddenRails, hiddenRailCount, setAccountWatchlist, nativeWatchlistItems } from "./lib/store";
 import { hashFor, navigate, onRouteChange, parseRoute, type Route } from "./lib/router";
@@ -139,8 +139,7 @@ function closeDetailPage(): void {
 }
 
 async function renderRoute(route: Route): Promise<void> {
-  const oldKey = document.querySelector<HTMLInputElement>("#quick-key");
-  if (oldKey) oldKey.value = "";
+  document.querySelectorAll<HTMLInputElement>("[data-quick-setup] .search-input").forEach(field => { field.value = ""; });
   const returningToLibrary = previousRoute === "detail" && route.name === "library";
   if (route.name !== "detail" && route.name !== "library") libraryReturn = undefined;
   const returningToSearch = previousRoute === "detail" && route.name === "search";
@@ -222,7 +221,10 @@ async function renderRoute(route: Route): Promise<void> {
       renderGuidedSetup(mainHost(), addons, (addon) => {
         addons = orderedAddons([...addons.filter((entry) => entry.transportUrl !== addon.transportUrl), addon]);
       }, (ready) => {
-        addons = orderedAddons([...addons.filter(entry => !reservedAddon(entry.transportUrl)), ...ready]);
+        if (!ready.length) return;
+        const news = isNewsAddon(ready[0].transportUrl);
+        addons = orderedAddons([...addons.filter(entry => !reservedAddon(entry.transportUrl) ||
+          isNewsAddon(entry.transportUrl) !== news), ...ready]);
       });
       return;
     }
@@ -258,7 +260,6 @@ async function renderRoute(route: Route): Promise<void> {
       return;
     }
     case "live": {
-      if (globalThis.lantern) { navigate({ name: "genres" }, { replace: true }); return; }
       // Live TV: its own page (channels grid, or a clean empty state when no live add-on is installed).
       const host = mainHost();
       renderLive(host, addons);
@@ -459,8 +460,7 @@ async function start(): Promise<void> {
   initCardMenu(); // Let an open poster menu consume Back before the detail page.
   wireGlobalClicks();
   window.addEventListener("pagehide", () => {
-    const input = document.querySelector<HTMLInputElement>("#quick-key");
-    if (input) input.value = "";
+    document.querySelectorAll<HTMLInputElement>("[data-quick-setup] .search-input").forEach(field => { field.value = ""; });
   });
   initTvPlatform(); // Remote input on Android TV, webOS and Tizen.
 

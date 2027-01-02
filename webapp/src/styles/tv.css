@@ -761,3 +761,9 @@ html.tv .fire-guide .fg-layout button:focus { outline:.22vw solid white!importan
   color: #e5efff;
 }
 .lantern-android-tv [data-stream-stats]:empty { display: none; }
+
+.lantern-android-tv .quick-setup #quick-key { display:block; width:100%; }
+.lantern-android-tv .quick-setup [data-news]:not([hidden]) { display:flex; margin-bottom:.5rem; }
+.lantern-android-tv .quick-setup [data-news] input { width:48%; margin-right:2%; }
+.lantern-android-tv .board .featured { margin-bottom:0; }
+.lantern-android-tv .board .rail-title,.lantern-android-tv .quick-setup h1 { font-family:sans-serif; font-weight:700; }

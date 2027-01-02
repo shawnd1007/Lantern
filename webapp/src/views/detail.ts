@@ -23,7 +23,7 @@ import { icon } from "../lib/icons";
 import { play, setSkipSegments, currentPlayToken, close as closePlayer, isPlayerOpen } from "../lib/player";
 import { isDesktop, nativePlaybackOwned } from "../lib/desktop";
 import { playNative, releaseNative } from "../lib/nativePlayer";
-import { externalPlaybackMessage, openInExternalPlayer } from "../lib/androidExternal";
+import { externalPlaybackMessage, isNewsStream, openInExternalPlayer } from "../lib/androidExternal";
 import { correctEpisode, cwPosition, cwProgress, cwResumeId, inLibrary, toggleLibrary, hasNativeAccountProjection, localPlaybackIdentity, localWatchedIds,
   canEditAccountWatchlist, inAccountWatchlist, setAccountWatchlist, savedPlaybackSource, capturePlaybackSource } from "../lib/store";
 import { describeSource, findPreferredSource, sameSourceEdition, sourcePreferenceLabel } from "../lib/sourcePreference";
@@ -561,7 +561,7 @@ function heroActions(groups: RankedGroup[], { saved, stream }: ReturnType<typeof
   return `<div class="hero-actions">
     <button class="btn-primary" data-action="${needsChoice ? "choose-source" : "play-best"}">${icon(needsChoice ? "sources" : "play")}<span>${watchText}</span></button>
     ${globalThis.lantern?.platform === "android" && resumePos > 0 && !needsChoice ? '<button class="chip" data-action="play-beginning">Play from beginning</button>' : ""}
-    ${globalThis.lantern?.playExternal && !needsChoice ? '<button class="chip" data-action="play-external">External player</button>' : ""}
+    ${globalThis.lantern?.playExternal && !needsChoice && !isNewsStream(stream?.url) ? '<button class="chip" data-action="play-external">External player</button>' : ""}
     <button class="chip" data-action="toggle-picker" aria-expanded="${state.pickerOpen}">${icon("quality")}<span>Quality</span></button>
     ${needsChoice && !state.showAllSources ? "" : `<button class="chip${state.showAllSources ? " selected" : ""}" data-action="toggle-sources" aria-expanded="${state.showAllSources}">${icon("sources")}<span>${sourcesText}</span></button>`}
     <button class="chip" data-action="refresh-sources" ${state.streamsLoading ? "disabled" : ""}>Refresh sources</button>

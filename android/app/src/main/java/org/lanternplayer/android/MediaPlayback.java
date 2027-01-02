@@ -189,10 +189,16 @@ final class MediaPlayback {
         root.addView(surface, paramsFor(0, 0, 1, 1));
     }
 
-    void play(JSONObject input, Consumer<Boolean> result) {
+    private NewsDataSource.Session news;
+
+    void play(JSONObject input, Consumer<Boolean> result) { play(input, result, null); }
+
+    void play(JSONObject input, Consumer<Boolean> result, QuickSetup.NewsSelection selection) {
         stop(true);
         try {
-            Uri uri = Uri.parse(AddonTransport.networkUrl(input.getString("url"), false).toString());
+            NewsDataSource.Session active = selection == null ? null : new NewsDataSource.Session(selection);
+            news = active;
+            Uri uri = active != null ? Uri.parse("lantern-news://video") : Uri.parse(AddonTransport.networkUrl(input.getString("url"), false).toString());
             if (isErrorClip(uri)) { result.accept(false); return; }
             DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
                     .setUserAgent("Lantern Player Android")
@@ -204,8 +210,9 @@ final class MediaPlayback {
             StreamRate meter = television ? new StreamRate(SystemClock.elapsedRealtime()) : null;
             rate = meter;
             stalls = dropped = underruns = 0;
-            DefaultDataSource.Factory mediaData = new DefaultDataSource.Factory(activity, () -> new CheckedSource(http.createDataSource(), meter));
+            DefaultDataSource.Factory mediaData = new DefaultDataSource.Factory(activity, () -> new CheckedSource(http.createDataSource(), meter, active));
             ResolvingDataSource.Factory networkAndSubtitles = new ResolvingDataSource.Factory(mediaData, data -> {
+                if (active != null && uri.equals(data.uri)) return data;
                 String scheme = data.uri.getScheme();
                 if ("https".equalsIgnoreCase(scheme) || "http".equalsIgnoreCase(scheme) || "data".equals(scheme)) return data;
                 throw new IOException("Unsupported media URL scheme");
@@ -346,7 +353,7 @@ final class MediaPlayback {
                             return;
                         }
                     }
-                    if (startResult != null && !triedHls && item.localConfiguration.mimeType == null &&
+                    if (active == null && startResult != null && !triedHls && item.localConfiguration.mimeType == null &&
                             error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED) {
                         triedHls = true;
                         item = item.buildUpon().setMimeType(MimeTypes.APPLICATION_M3U8).build();
@@ -362,7 +369,7 @@ final class MediaPlayback {
                 builder.setMimeType(MimeTypes.APPLICATION_M3U8);
             }
             item = builder.build();
-            main.postDelayed(startTimeout, START_TIMEOUT_MS);
+            main.postDelayed(startTimeout, active == null ? START_TIMEOUT_MS : 60000);
             setItem(milliseconds(input.optDouble("start", 0)));
             player.play();
         } catch (IOException | JSONException | IllegalArgumentException invalid) {
@@ -392,11 +399,20 @@ final class MediaPlayback {
     // A valid video response can be a provider error. Check the final URL before
     // Media3 reads the first frame, even for live playlists and long-lived loads.
     private static final class CheckedSource implements DataSource {
-        private final DataSource source;
+        private DataSource source;
+        private final DataSource network;
+        private final NewsDataSource.Session session;
         private final StreamRate meter;
-        CheckedSource(DataSource source, StreamRate meter) { this.source = source; this.meter = meter; }
+        CheckedSource(DataSource source, StreamRate meter, NewsDataSource.Session session) {
+            this.network = this.source = source;
+            this.meter = meter;
+            this.session = session;
+        }
 
         @Override public long open(DataSpec spec) throws IOException {
+            // Never interpret an external subtitle request as an NZB read.
+            source = session != null && "lantern-news".equals(spec.uri.getScheme())
+                    ? new NewsDataSource(session) : network;
             rejectClip(spec.uri);
             long length = source.open(spec);
             rejectClip(source.getUri());
@@ -767,7 +783,13 @@ final class MediaPlayback {
         callback.accept(success);
     }
 
+    private void closeNews() {
+        if (news != null) news.close();
+        news = null;
+    }
+
     private void failed() {
+        closeNews();
         failed = true;
         surface.setVisibility(View.INVISIBLE);
         activity.getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -812,6 +834,7 @@ final class MediaPlayback {
     }
 
     private void stop(boolean keepSettings) {
+        closeNews();
         cancelSubtitleLoads();
         subtitleAttachment = null;
         subtitleSelection = null;

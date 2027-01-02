@@ -16,9 +16,10 @@ declare global {
     saveBackup?(json: string): Promise<boolean>;
     shouldOfferSetup?(): Promise<boolean>;
     retireQuickSetup?(scope: string, revision: string): Promise<boolean>;
-    configureQuickSetup?(input: { key: string; consent: boolean },
+    configureQuickSetup?(input: { provider: "realdebrid" | "torbox"; key: string; consent: boolean } |
+      { usenet: { user: string; password: string; apiKey: string }; consent: boolean },
       attempt: { scope: string; previous: string; revision: string }): Promise<{
-        error?: string; results?: { id: "torrentio" | "aiostreams"; state: "ready" | "unavailable"; url?: string; message?: string }[];
+        error?: string; results?: { id: "torrentio" | "aiostreams" | "usenet"; state: "ready" | "unavailable"; url?: string; message?: string }[];
       }>;
     requestAddon(url: string, timeoutMs?: number, revision?: string): Promise<unknown>;
     requestServiceCatalog?(input: ServiceCatalogRequest): Promise<ServiceCatalogPage>;

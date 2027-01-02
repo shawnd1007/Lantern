@@ -69,7 +69,13 @@ public class QuickSetupDeviceTest {
                         .put("types", new JSONArray().put("movie")).put("resources", new JSONArray().put("stream")));
             };
             // Replace only the provider transport. Use the actual Android Keystore and app bridge.
-            field("quickSetup").set(activity, new QuickSetup(new QuickSetupStore(context.getNoBackupFilesDir()), mock));
+            NewsService news = new NewsService() {
+                @Override void check(JSONObject account, long deadline) throws IOException {
+                    if (!"fixture-user".equals(account.optString("user")) || !"fixture-password".equals(account.optString("password"))
+                            || !"fixture-key".equals(account.optString("apiKey"))) throw new IOException();
+                }
+            };
+            field("quickSetup").set(activity, new QuickSetup(new QuickSetupStore(context.getNoBackupFilesDir()), mock, news));
             await("document.querySelector('#quick-key')");
             for (int i = 0; i < 2; i++) {
                 eval("document.querySelector('#quick-key').value='" + key + "';" +
@@ -80,13 +86,23 @@ public class QuickSetupDeviceTest {
                 assertFalse(eval("JSON.stringify(localStorage)").contains(key));
             }
             assertEquals(1, posts.get());
+            eval("document.querySelector('[data-provider=usenet]').click()");
+            await("document.querySelector('#news-0') && !document.querySelector('[data-news]').hidden");
+            eval("document.querySelector('#news-0').value='fixture-user';" +
+                    "document.querySelector('#news-1').value='fixture-password';" +
+                    "document.querySelector('#quick-key').value='fixture-key';" +
+                    "document.querySelector('[data-quick-consent]').checked=true;" +
+                    "document.querySelector('[data-quick-setup] button').click()");
+            await("document.querySelector('.quick-ready') && document.querySelector('.quick-ready').textContent.includes('Usenet') && !document.querySelector('.quick-results').hidden");
+            assertFalse(eval("JSON.stringify(localStorage)").contains("fixture-"));
+            assertEquals("true", eval("Array.from(document.querySelectorAll('[data-quick-setup] .search-input')).every(x=>!x.value)"));
             eval("document.querySelector('[data-quick-finish]').click()");
             await("document.querySelector('.home-browse')");
             field("quickSetup").set(activity, new QuickSetup(new QuickSetupStore(context.getNoBackupFilesDir()), mock));
             eval("window.oldPage=true;location.reload()");
             await("!window.oldPage && document.querySelector('.home-browse')");
             eval("location.hash='#/addons'");
-            await("document.querySelectorAll('[data-action=remove-addon]').length===2");
+            await("document.querySelectorAll('[data-action=remove-addon]').length===3");
             assertEquals(1, posts.get());
 
             // Optional generated, local-only playback fixtures served through adb reverse.

@@ -41,7 +41,8 @@ export async function loadLive(addons: Addon[]): Promise<void> {
   const refs = liveRefs(addons);
   const grid = document.getElementById("live-grid");
   if (!refs.length || !grid) return;
-  const pages = await Promise.all(refs.map((r) => fetchCatalog(r, 0)));
+  const pages = await Promise.all(refs.map((r) => fetchCatalog(r, 0).catch(() => [])));
+  if (!grid.isConnected) return;
   const seen = new Set<string>();
   const items: MetaItem[] = [];
   for (const page of pages) {

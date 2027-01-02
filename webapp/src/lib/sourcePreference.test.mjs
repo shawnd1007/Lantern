@@ -91,6 +91,11 @@ test("recognizes a recurring unlabelled release group without guessing between m
   assert.equal(findPreferredSource([group([sameGroupDub, otherGroup, current])], preference, false), current);
   assert.equal(findPreferredSource([group([sameGroupDub, otherGroup])], preference, false), undefined);
   assert.equal(findPreferredSource([group([current, { ...current, url: `${current.url}-ambiguous` }])], preference, false), undefined);
+  const alternate = group([current], "https://alternate.invalid/manifest.json");
+  assert.equal(findPreferredSource([alternate], preference, false), current);
+  assert.equal(findPreferredSource([alternate], preference, true), undefined);
+  const original = { ...current, url: current.url + "-original" };
+  assert.equal(findPreferredSource([alternate, group([original])], preference, false), original);
   assert.equal(sameSourceEdition(preference, current), true);
   assert.equal(sameSourceEdition(preference, sameGroupDub), false);
   assert.equal(sameSourceEdition(preference, otherGroup), false);

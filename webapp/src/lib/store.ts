@@ -84,16 +84,20 @@ function scopedKey(base: string): string {
 
 const STORAGE_KEY = "vortx.web.addons.v1";
 const MANAGED_KEY = "lantern.quick-setup.v1.";
-const managedUrl = /^https:\/\/lantern-quick-setup\.invalid\/(torrentio|aiostreams)\/manifest\.json$/;
+const managedUrl = /^https:\/\/lantern-quick-setup\.invalid\/(torrentio|aiostreams|usenet)\/manifest\.json$/;
 export const reservedAddon = (url: string): boolean => /lantern-quick-setup\.invalid/i.test(url);
 
-export function quickScope(): string {
+export const isNewsAddon = (url: string): boolean => url.startsWith("https://lantern-quick-setup.invalid/usenet/");
+
+export function quickScope(usenet = false): string {
   const owner = sessionOwner();
   const profile = nativeProfile();
   if (nativeBlockedScope || owner.mode === "blocked" || (nativeProjection && !profile) ||
     profile?.pending || profile?.locked || profile?.kids) return "";
-  return canonicalJSONHashSync([owner.session?.account.id ?? "", nativeProjection?.scope ?? "",
+  const scope = canonicalJSONHashSync([owner.session?.account.id ?? "", nativeProjection?.scope ?? "",
     activeProfileId(), profile?.binding ?? ""]);
+  // Preserve existing Real-Debrid registrations. Either service can be replaced or removed independently.
+  return usenet ? canonicalJSONHashSync(["usenet", scope]) : scope;
 }
 
 // Only a random revision and verified aliases live here. Neither is a portable add-on.
@@ -107,20 +111,20 @@ export function managedRegistration(scope = quickScope()): { revision: string; u
   return { revision: "", urls: [] };
 }
 
-export function beginQuickSetup() {
-  const scope = quickScope();
+export function beginQuickSetup(usenet = false) {
+  const scope = quickScope(usenet);
   const owner = sessionOwner().revision;
   const admitted = addonAdmission?.();
   const revision = canonicalJSONHashSync(Array.from(crypto.getRandomValues(new Uint8Array(32))));
   const previous = managedRegistration(scope).revision;
-  const current = () => !!scope && scope === quickScope() && owner === sessionOwner().revision &&
+  const current = () => !!scope && scope === quickScope(usenet) && owner === sessionOwner().revision &&
     (!admitted || admitted());
-  return { scope, previous, revision, current };
+  return { scope, previous, revision, current, usenet };
 }
 
 export async function installQuickSetupAddons(urls: string[], isCurrent: () => boolean,
   attempt = beginQuickSetup()): Promise<Addon[]> {
-  if (urls.some(url => !managedUrl.test(url))) throw new Error("Invalid managed URL.");
+  if (urls.some(url => !managedUrl.test(url) || isNewsAddon(url) !== attempt.usenet)) throw new Error("Invalid managed URL.");
   const check = () => {
     if (!isCurrent() || !attempt.current() || managedRegistration(attempt.scope).revision !== attempt.previous)
       throw new Error("Setup interrupted.");
@@ -131,6 +135,10 @@ export async function installQuickSetupAddons(urls: string[], isCurrent: () => b
   const loaded = await Promise.allSettled(unique.map(url => loadAddon(url, attempt.revision)));
   check();
   const ready = loaded.flatMap(result => result.status === "fulfilled" ? [result.value] : []);
+  if (!ready.length) {
+    void globalThis.lantern?.retireQuickSetup?.(attempt.scope, attempt.revision).catch(() => {});
+    return [];
+  }
   localStorage.setItem(MANAGED_KEY + attempt.scope, JSON.stringify({
     revision: attempt.revision, urls: ready.map(addon => addon.transportUrl),
   }));
@@ -142,7 +150,7 @@ function withManaged(urls: string[]): string[] {
   const ordinary = urls.filter(url => !reservedAddon(url));
   if (!globalThis.lantern?.configureQuickSetup) return ordinary;
   const disabled = nativeProfile()?.settings.disabledAddons as string[] | undefined;
-  return [...ordinary, ...managedRegistration().urls.filter(url =>
+  return [...ordinary, ...[...managedRegistration().urls, ...managedRegistration(quickScope(true)).urls].filter(url =>
     !disabled?.some(u => addonIdentity(u) === addonIdentity(url)))];
 }
 
@@ -263,7 +271,7 @@ export function removeAddon(transportUrl: string): void {
   if (nativeBlockedScope) return;
   if (transportUrl === CINEMETA_URL) return;
   if (reservedAddon(transportUrl)) {
-    const scope = quickScope();
+    const scope = quickScope(isNewsAddon(transportUrl));
     if (!scope) return;
     const entry = managedRegistration(scope);
     entry.urls = entry.urls.filter(url => url !== transportUrl);

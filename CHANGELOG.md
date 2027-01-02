@@ -1,3 +1,12 @@
+# Android and TV 2.0.0 (51)
+
+- Home has a wide preview, new Live TV shortcut and episode labels where available. Live TV needs a compatible channel add-on.
+- Choose Real-Debrid or TorBox for the current profile in Add-ons → Quick Setup. The active debrid setup is replaced when a new one connects. You can also add Newshosting and DrunkenSlug separately with the Usenet option.
+- Episode matching can use the same release from a different add-on without replacing your series choice. A failed setup with no working results leaves the current registration in place.
+- Usenet playback is experimental. Use the built-in player. A selected NZB may count against your quota. Direct media and supported uncompressed, unencrypted RAR volumes can play. Unsupported archives and missing articles may require another source. No accounts or channels are bundled.
+
+Use only services and media you have permission to access. This Android build uses Media3 and does not include the Apple TV engine or private guide.
+
 # Changelog
 
 Record user-visible features and fixes here when pushing them to GitHub. When publishing a build, include the same highlights in its release notes.

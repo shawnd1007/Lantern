@@ -2729,7 +2729,9 @@ html:has(.lantern-playback:not(.hidden)) { overflow: hidden; }
 .quick-setup .guided-card button.btn-primary { padding: .8rem 1.6rem; }
 .quick-setup .guided-actions button { border-radius: .8rem; }
 .quick-setup a { color: var(--accent); text-decoration: underline; }
-.quick-setup #quick-key { display: block; width: 100%; min-height: 46px; font-size: 1rem; }
+.quick-setup .quick-modes { margin: 0 0 .75rem; }
+.quick-modes [aria-pressed="true"] { background: var(--accent); color: var(--bg); }
+.quick-setup [data-fields] .search-input { margin-bottom: .5rem; display: block; width: 100%; min-height: 46px; font-size: 1rem; }
 .quick-setup label.quick-consent { display: flex; align-items: flex-start; line-height: 1.45; margin: 1rem 0; }
 .quick-consent input { flex: none; margin: .05rem .75rem 0 0; width: 1.25rem; height: 1.25rem; accent-color: var(--accent); }
 .quick-consent:focus-within { outline: 2px solid var(--accent); outline-offset: 5px; }
@@ -2900,3 +2902,29 @@ html:has(.lantern-playback:not(.hidden)) { overflow: hidden; }
 .lantern-android-tv .search-more[hidden] {
   display: none;
 }
+
+/* Lantern 2.0 */
+.provider-choice { display:flex; margin-bottom:1rem; }
+.provider-choice button + button { margin-left:.8rem; }
+.provider-choice [aria-pressed=true] { color:#17120b; background:#ffc578; }
+.quick-setup .provider-choice button:focus { outline:3px solid white; outline-offset:4px; }
+.quick-setup .guided-card { background:linear-gradient(125deg,#252321,#141416); border:1px solid #ffffff24; border-radius:20px; }
+.quick-setup header { margin-bottom:1rem; }
+.quick-setup [data-instructions] a { text-decoration:underline; }
+.quick-setup .guided-actions { flex-wrap:wrap; }
+:is(.lantern-windows,.lantern-android-tv) .board .featured { height:43vh; min-height:16rem; border-radius:0; margin-top:0; }
+.board .featured .featured-scrim { background:linear-gradient(90deg,rgba(8,8,10,.94),rgba(8,8,10,.58) 38%,transparent 80%),linear-gradient(0deg,#0b0b0d,transparent 48%); }
+.board .featured .featured-bg { background-position:center 28%; animation:none; }
+.board .featured .featured-content { max-width:56vw; align-items:flex-start; }
+.board .featured .featured-synopsis { order:2; -webkit-line-clamp:2; }
+.board .featured .featured-actions { order:3; }
+.board .featured .featured-actions .btn-primary { border-radius:999px; background:#fafafa; color:#151515; }
+.board .poster-art { border-radius:10px; }
+.board .poster:focus .poster-art, .board .poster:hover .poster-art { outline:3px solid #fff; outline-offset:3px; }
+.board .rail-title { letter-spacing:-.025em; }
+
+.resume-episode { display:block; color:#ccc; font-size:.82em; white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.board .home-browse { margin: .7rem 0 1rem; }
+.lantern-android-tv .board .rail[role=list] > .card-wrap { width:15vw; }
+.lantern-android-tv .board .rail .card-wrap .poster { width:100%; }
+.lantern-android-tv .board .rail .poster-name { font-weight:600; }

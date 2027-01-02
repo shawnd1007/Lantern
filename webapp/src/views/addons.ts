@@ -43,7 +43,7 @@ export function renderAddons(host: HTMLElement, addons: Addon[], onChange: () =>
         </div>
       </div>
       <p class="addon-intro">
-        ${globalThis.lantern?.configureQuickSetup && quickScope() ? "Use Quick Setup for Real-Debrid, or paste a Stremio add-on install link below." :
+        ${globalThis.lantern?.configureQuickSetup && quickScope() ? "Use Quick Setup for Real-Debrid, TorBox or Usenet, or paste a Stremio add-on install link below." :
           "Paste an install link from a Stremio add-on. Configure your playback provider in the add-on first."}
       </p>
       <form class="addon-form" id="addon-form">

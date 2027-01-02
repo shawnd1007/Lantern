@@ -13,7 +13,7 @@ import {
 import type { Stream } from "./types";
 import { getSettings } from "./settings";
 import { WindowsPlayback } from "./windowsPlayback";
-import { externalPlaybackMessage, openInExternalPlayer } from "./androidExternal";
+import { externalPlaybackMessage, isNewsStream, openInExternalPlayer } from "./androidExternal";
 
 // The desktop shell's native player chrome. mpv draws the video; this overlay (the same #player host the
 // in-page player uses) carries Back, pause/resume, seek and a status line, and records Continue Watching
@@ -186,7 +186,8 @@ function wireControls(host: HTMLElement, mine: number, skip: number, nextSource:
 function sourceQueue(first: Stream, fallbacks: Stream[]): Stream[] {
   const seen = new Set<string>();
   return [first, ...fallbacks].filter((stream) => {
-    if (!stream.url) return stream === first;
+    // Each NZB grab consumes indexer quota. Only grab the chosen release.
+    if (!stream.url || isNewsStream(stream.url)) return stream === first;
     const headers = Object.entries(stream.behaviorHints?.proxyHeaders?.request ?? {})
       .filter(([key, value]) => /^(referer|origin|user-agent)$/i.test(key) && typeof value === "string")
       .map(([key, value]) => [key.toLowerCase(), value]).sort(([a], [b]) => a.localeCompare(b));
@@ -245,6 +246,8 @@ export async function playNative(stream: Stream, title: string, options: NativeP
     try {
       while (mine === session && index + 1 < sources.length) {
         const attempt = ++index;
+        const external = host.querySelector<HTMLButtonElement>('[data-native-action="external"]');
+        if (external) external.hidden = isNewsStream(sources[attempt].url);
         windowsPlayer?.showSource(attempt + 1, sources.length, true);
         const opening = sources.length > 1
           ? (attempt === 0 ? "Opening source " : "Trying source ") + (attempt + 1) + " of " + sources.length + "…"

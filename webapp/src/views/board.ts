@@ -26,6 +26,7 @@ function homeBrowse(): string {
     <a class="chip" href="${hashFor({ name: "catalog", type: "movie", fromHome: true })}">${icon("trailer")}Movies</a>
     <a class="chip" href="${hashFor({ name: "catalog", type: "series", fromHome: true })}">${icon("pip")}TV Shows</a>
     <a class="chip" href="${hashFor({ name: "catalog", myServices: true, fromHome: true })}">${icon("bookmark")}My Services</a>
+    <a class="chip" href="#/live">${icon("live")}Live TV</a>
   </nav>`;
 }
 
@@ -149,7 +150,7 @@ export function renderBoardShell(host: HTMLElement, addons: Addon[]): void {
   const services = streamingServicesSection(addons);
   const picks = topPicksPlaceholder();
   const discovery = globalThis.lantern ? newReleasesSection() + picks + services : services + picks;
-  host.innerHTML = `<div class="board">${homeBrowse()}${tools}<section class="featured" id="featured" aria-label="Featured" hidden></section>${continueWatchingRail()}${discovery}${rails}</div>`;
+  host.innerHTML = `<div class="board"><section class="featured" id="featured" aria-label="Featured" hidden></section>${homeBrowse()}${tools}${continueWatchingRail()}${discovery}${rails}</div>`;
 }
 
 /** The seed titles for Top Picks: recent watch history then library, de-duped by id (recency-first). */
@@ -412,7 +413,8 @@ function renderPosterCard(item: MetaItem, progress: number | undefined, showMeta
   const year = showMetadata ? String(item.released ?? item.releaseInfo ?? "").match(/^\d{4}/)?.[0] : undefined;
   const rating = typeof item.imdbRating === "string" && /^\d{1,2}(?:\.\d{1,2})?$/.test(item.imdbRating) ? item.imdbRating : "";
   const details = [mediaLabel, year, rating ? "IMDb " + rating : ""].filter(Boolean).join(" · ");
-  const metadata = showMetadata && details ? `<span class="catalog-card-meta">${escapeHtml(details)}</span>` : "";
+  const episode = videoId ? localPlaybackHistory().find(row => row.resumeId === videoId && row.type === item.type)?.episode : "";
+  const metadata = episode ? '<span class="resume-episode">' + escapeHtml(episode) + '</span>' : showMetadata && details ? `<span class="catalog-card-meta">${escapeHtml(details)}</span>` : "";
   return `
     <a class="poster" role="listitem" href="${escapeHtml(href)}" title="${name}">
       ${inner}${bar}

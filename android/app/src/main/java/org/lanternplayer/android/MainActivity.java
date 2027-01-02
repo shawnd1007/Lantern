@@ -187,6 +187,13 @@ public final class MainActivity extends Activity {
             JSONArray args = request.getJSONArray("args");
             String operation = request.getString("operation");
             int page = pageGeneration;
+            if (operation.equals("play") && args.getJSONObject(0).optString("url").startsWith(NewsService.PLAY)) {
+                JSONObject input = args.getJSONObject(0);
+                var selection = quickSetup.selection(input.optString("url"), args.optString(1), args.optString(2));
+                if (selection == null) send(reply, id, true, false);
+                else media.play(input, started -> send(reply, id, true, started), selection);
+                return;
+            }
             if (operation.equals("play") || operation.equals("playExternal")) {
                 quickSetup.preparePlayback(args.optJSONObject(0), args.optString(1), args.optString(2));
             }

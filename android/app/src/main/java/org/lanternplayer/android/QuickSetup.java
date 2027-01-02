@@ -21,7 +21,7 @@ final class QuickSetup {
     private static final String USER = "https://api.real-debrid.com/rest/1.0/user";
     private static final String AIO = "https://aiostreams.elfhosted.com";
     private static final Pattern ALIAS = Pattern.compile(Pattern.quote(ORIGIN) +
-            "(torrentio|aiostreams)/(manifest\\.json|(?:catalog|meta|stream|subtitles)/" +
+            "(torrentio|aiostreams|usenet)/(manifest\\.json|(?:catalog|meta|stream|subtitles)/" +
             "[a-zA-Z0-9_-]+/[^/?#\\\\]+(?:/[^/?#\\\\]+)?\\.json)");
     private static final Pattern UNSAFE = Pattern.compile("(?i)%(?:2f|5c|25|0[0-9a-f]|1[0-9a-f]|7f)|(?:^|/)(?:\\.|%2e){1,2}(?:/|$)");
     private static final AtomicBoolean BUSY = new AtomicBoolean();
@@ -39,6 +39,13 @@ final class QuickSetup {
     }
 
     QuickSetup(Storage storage, Network network) {
+        this(storage, network, new NewsService());
+    }
+
+    private final NewsService news;
+
+    QuickSetup(Storage storage, Network network, NewsService news) {
+        this.news = news;
         this.storage = storage;
         this.network = network;
     }
@@ -51,8 +58,8 @@ final class QuickSetup {
         return token.toString();
     }
 
-    private static JSONObject provision(String key) throws JSONException {
-        JSONObject service = new JSONObject().put("id", "realdebrid").put("enabled", true)
+    private static JSONObject provision(String key, String provider) throws JSONException {
+        JSONObject service = new JSONObject().put("id", provider).put("enabled", true)
                 .put("credentials", new JSONObject().put("apiKey", key));
         JSONObject preset = new JSONObject().put("type", "stremthruStore").put("instanceId", "lantern-library")
                 .put("enabled", true).put("options", new JSONObject().put("name", "Debrid Library")
@@ -80,7 +87,7 @@ final class QuickSetup {
     private static String base(JSONObject config, String id) throws Exception {
         String key = config.getString("key");
         if (!key.matches("[A-Za-z0-9_-]{16,256}")) throw new IOException();
-        if (id.equals("torrentio")) return "https://torrentio.strem.fun/realdebrid=" + key + "/";
+        if (id.equals("torrentio")) return "https://torrentio.strem.fun/" + ("torbox".equals(config.optString("provider")) ? "torbox" : "realdebrid") + "=" + key + "/";
         String uuid = config.getString("uuid"), password = config.getString("password");
         if (!uuid.matches("[a-fA-F0-9-]{36}") || password.isEmpty() || password.length() > 4096
                 || password.equals(".") || password.equals("..")) throw new IOException();
@@ -104,8 +111,13 @@ final class QuickSetup {
         if (!BUSY.compareAndSet(false, true)) return error("Setup is already running.");
         try {
             if (input == null || !Boolean.TRUE.equals(input.opt("consent"))) return error("Confirm access first.");
+            String provider = input.optString("provider", "realdebrid");
+            boolean tb = provider.equals("torbox");
+            if (!tb && !provider.equals("realdebrid")) return error("Unknown provider.");
+            String name = tb ? "TorBox" : "Real-Debrid";
             String key = input.opt("key") instanceof String raw ? raw.trim() : "";
-            if (!key.matches("[A-Za-z0-9_-]{16,256}")) return error("Enter your personal Real-Debrid API key.");
+            boolean usenet = input.has("usenet");
+            if (!usenet && !key.matches("[A-Za-z0-9_-]{16,256}")) return error("Enter your personal " + name + " API key.");
             if (!scope.matches("[a-f0-9]{64}") || !revision.matches("[a-f0-9]{64}") || revision.equals(previous))
                 return error("Open Quick Setup again.");
             JSONObject state;
@@ -113,21 +125,42 @@ final class QuickSetup {
                 state = storage.read(scope);
                 storage.write(scope, state); // Check a full encrypted round trip before sharing anything.
             } catch (Exception unavailable) { return error("Secure storage is unavailable. No key was sent."); }
+            if (usenet) {
+                try {
+                    JSONObject credentials = NewsService.account(input.getJSONObject("usenet"));
+                    news.check(credentials, overall);
+                    deadline(overall);
+                    synchronized (storage) {
+                        JSONObject next = new JSONObject().put(revision, new JSONObject().put("usenet", credentials));
+                        if (state.has(previous) && storage.read(scope).has(previous)) next.put(previous, state.get(previous));
+                        storage.write(scope, next);
+                    }
+                    return new JSONObject().put("results", new JSONArray().put(new JSONObject()
+                            .put("id", "usenet").put("state", "ready").put("url", NewsService.MANIFEST)));
+                } catch (NewsIndex.Failure failure) { return error(failure.getMessage()); }
+                catch (Exception unavailable) { return error("Could not save Usenet securely. Try again."); }
+            }
             try {
-                Response account = network.send(USER, key, null, deadline(overall));
+                Response account = network.send(tb ? "https://api.torbox.app/v1/api/user/me" : USER, key, null, deadline(overall));
                 if (account.status == 401 || account.status == 403)
-                    return error("Real-Debrid rejected this key. Check it and try again.");
+                    return error(name + " rejected this key. Check it and try again.");
+                if (tb) {
+                    if (account.status != 200 || account.data == null || !account.data.optBoolean("success")
+                            || account.data.optJSONObject("data") == null || account.data.getJSONObject("data").optString("id").isEmpty())
+                        throw new IOException();
+                } else {
                 if (account.data == null || !(account.data.opt("type") instanceof String type)) throw new IOException();
                 if (!"premium".equals(type) || account.data.optDouble("premium", 1) <= 0)
                     return error("This account needs an active Real-Debrid premium subscription.");
-            } catch (Exception unavailable) { return error("Real-Debrid is unavailable. Try again later."); }
+                }
+            } catch (Exception unavailable) { return error(name + " is unavailable. Try again later."); }
 
             // Keep the active revision usable until the originating view accepts the staged one.
             JSONObject active = state.optJSONObject(previous);
-            JSONObject candidate = new JSONObject().put("key", key);
+            JSONObject candidate = new JSONObject().put("key", key).put("provider", provider);
             for (Iterator<String> it = state.keys(); it.hasNext();) {
                 JSONObject old = state.optJSONObject(it.next());
-                if (old != null && key.equals(old.opt("key")) && old.has("password")) {
+                if (old != null && provider.equals(old.optString("provider", "realdebrid")) && key.equals(old.opt("key")) && old.has("password")) {
                     candidate.put("uuid", old.getString("uuid")).put("password", old.getString("password"));
                     break;
                 }
@@ -137,7 +170,7 @@ final class QuickSetup {
                 JSONObject row = new JSONObject().put("id", id);
                 try {
                     if (id.equals("aiostreams") && !candidate.has("password")) {
-                        JSONObject created = network.send(AIO + "/api/v1/user", null, provision(key), deadline(overall)).data;
+                        JSONObject created = network.send(AIO + "/api/v1/user", null, provision(key, provider), deadline(overall)).data;
                         if (created == null || !Boolean.TRUE.equals(created.opt("success"))) throw new IOException();
                         JSONObject data = created.getJSONObject("data");
                         if (!(data.opt("uuid") instanceof String uuid)
@@ -197,6 +230,11 @@ final class QuickSetup {
             if ((path.startsWith("stream/") || path.startsWith("meta/")) && path.split("/").length != 3)
                 throw new IOException();
             JSONObject config = storage.read(scope).getJSONObject(revision);
+            if ("usenet".equals(id)) {
+                long end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(500, Math.min(timeout, 15000)));
+                return news.request(config.getJSONObject(id), path, end,
+                        release -> remember(release, scope, revision, true)).toString();
+            }
             if (!config.optBoolean(id)) throw new IOException();
             String target = base(config, id) + path;
             long end = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(Math.max(500, Math.min(timeout, 15000)));
@@ -212,7 +250,7 @@ final class QuickSetup {
                     // Playback resolvers need not share the manifest's path, only its origin.
                     if (!link.startsWith("https://")) throw new IOException();
                     QuickSetupHttp.redirect(HttpUrl.get(target), link);
-                    stream.put("url", remember(link, scope, revision));
+                    stream.put("url", remember(link, scope, revision, false));
                 }
             }
             String json = data.toString();
@@ -230,14 +268,23 @@ final class QuickSetup {
 
     private record Playback(String url, String scope, String revision) {}
     private final LinkedHashMap<String, Playback> links = new LinkedHashMap<>();
-    private synchronized String remember(String url, String scope, String revision) throws Exception {
+    private synchronized String remember(String url, String scope, String revision, boolean usenet) throws Exception {
         byte[] hash = java.security.MessageDigest.getInstance("SHA-256")
                 .digest((scope + url).getBytes(StandardCharsets.UTF_8));
-        String token = "https://lantern-playback.invalid/" +
+        String token = (usenet ? NewsService.PLAY : "https://lantern-playback.invalid/") +
                 java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(hash);
         links.put(token, new Playback(url, scope, revision));
         if (links.size() > 2048) links.remove(links.keySet().iterator().next());
         return token;
+    }
+
+    record NewsSelection(Storage storage, String scope, String revision, String id) {}
+
+    synchronized NewsSelection selection(String url, String scope, String revision) {
+        Playback link = links.get(url);
+        if (!url.startsWith(NewsService.PLAY) || link == null || !link.scope.equals(scope)
+                || !link.revision.equals(revision)) return null;
+        return new NewsSelection(storage, scope, revision, link.url);
     }
 
     synchronized void preparePlayback(JSONObject input, String scope, String revision) throws JSONException {
@@ -245,6 +292,6 @@ final class QuickSetup {
         String url = input.optString("url");
         if (!url.startsWith("https://lantern-playback.invalid/")) return;
         Playback link = links.get(url);
-        input.put("url", link != null && link.scope.equals(scope) && link.revision.equals(revision) ? link.url : "");
+        input.put("url", !url.startsWith(NewsService.PLAY) && link != null && link.scope.equals(scope) && link.revision.equals(revision) ? link.url : "");
     }
 }

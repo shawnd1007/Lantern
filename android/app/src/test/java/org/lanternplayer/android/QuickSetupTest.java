@@ -72,6 +72,27 @@ public class QuickSetupTest {
     }
 
     private final QuickSetup setup = new QuickSetup(storage, this::send);
+    @Test public void torBoxUsesOnlyItsOwnProvider() throws Exception {
+        var tb = new QuickSetup(storage, (url, bearer, body, deadline) -> {
+            assertFalse(url.contains("real-debrid"));
+            if (url.equals("https://api.torbox.app/v1/api/user/me")) {
+                assertEquals(key, bearer);
+                return new QuickSetup.Response(200, new JSONObject().put("success", true)
+                        .put("data", new JSONObject().put("id", 42)));
+            }
+            if (body != null) assertEquals("torbox", body.getJSONObject("config")
+                    .getJSONArray("services").getJSONObject(0).getString("id"));
+            if (url.contains("torrentio")) {
+                assertTrue(url.contains("/torbox=" + key));
+                return new QuickSetup.Response(200, new JSONObject().put("id","torrentio").put("name","Torrentio")
+                        .put("resources",new JSONArray().put("stream")));
+            }
+            return send(url, bearer, body, deadline);
+        });
+        results(tb.configure(new JSONObject().put("key",key).put("consent",true).put("provider","torbox"),
+                scope,"",revision,System.nanoTime()+TimeUnit.SECONDS.toNanos(50)), "ready", "ready");
+    }
+
     private JSONObject run(String id) throws Exception {
         return setup.configure(new JSONObject().put("key", " " + key + " ").put("consent", true),
                 scope, id.equals(revision) ? "" : revision, id, System.nanoTime() + TimeUnit.SECONDS.toNanos(50));
