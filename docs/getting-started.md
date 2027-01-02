@@ -8,17 +8,17 @@ Press **Ctrl+F** to search. On a series page, select **Play** or **Resume** to s
 
 During playback, press **N** for the next episode or **F** for fullscreen. Open **Options** to change audio, picture fit, or subtitles. Use **Settings → Audio & Subtitles** to save a language and choose **Forced only**, **Always**, or **Off** for future videos. By default, Lantern looks for English translations of foreign dialogue.
 
-For external SRT and WebVTT subtitles, open **Options** to check timing. **Matching dialogue…** means Lantern is measuring the audio on your PC. Allow about a minute of clear dialogue for the first match. **Auto synced** means Lantern has found a match and will keep checking as the video plays.
+For external SRT, WebVTT and ASS subtitles, open **Options** to check timing. **Matching dialogue…** means Lantern is measuring the audio on your PC. Allow about a minute of clear dialogue for the first match. **Auto synced** means Lantern has found a match and will keep checking as the video plays.
 
 Use **−** or **+** to move subtitles earlier or later by 0.25 seconds. Shift-click for five seconds. A manual change pauses automatic adjustments for that track. Select **Auto sync** to resume them.
 
 ## macOS
 
-Build Lantern on an Apple Silicon Mac using the [macOS build guide](building.md#macos-on-apple-silicon). Press **Command-F** to jump to Search. Public installer signing and notarization are pending.
+[Download the Apple Silicon preview](../README.md#downloads) or build Lantern on an Apple Silicon Mac using the [macOS build guide](building.md#macos-on-apple-silicon). Press **Command-F** to jump to Search. Public installer signing and notarization are pending.
 
 ## Android phone and tablet
 
-Download the [signed phone and tablet APK](https://github.com/shawnd1007/Lantern/releases/download/android-v0.6.11/Lantern-Player-0.6.11-android.apk), open it from Downloads, and allow the installation when Android prompts you. Install the update over your existing Lantern app to keep your add-ons, settings, and library.
+Download the [signed phone and tablet APK](https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk), open it from Downloads, and allow the installation when Android prompts you. Install the update over your existing Lantern app to keep your add-ons, settings, and library.
 
 ## Android TV and NVIDIA Shield
 
@@ -36,26 +36,30 @@ adb install -r Lantern-Player.apk
 
 On TVs, video starts fullscreen in **Fit**. Press a remote key to show playback controls. Android also offers aspect ratio controls and an external player option. Lantern’s built-in player supports streams that need custom request headers.
 
+## Apple TV and iPhone
+
+Follow the [Apple TV build and setup guide](../tvos/Lantern2) or [iPhone installation guide](../Mobile).
+
 ## First launch
 
 Choose **Set up later** to browse public Cinemeta and Streaming Services catalogs. Import an existing Lantern backup from **Settings → Backup & Restore**.
 
 ### Quick Setup on Windows, Android and Fire TV
 
-Choose **Real-Debrid** or **TorBox**. For TorBox, copy your key from [TorBox settings](https://torbox.app/settings), review the named services and choose **Connect & configure**. Each profile has one managed debrid connection. On Android, select **Usenet** to add Newshosting and DrunkenSlug separately. The built-in player supports direct media and some uncompressed archives. Selecting a Usenet release can consume an indexer grab.
+1. Open **Add-ons → Quick Setup** or use the welcome screen.
+2. Choose **Real-Debrid** or **TorBox**. Copy your key from [Real-Debrid](https://real-debrid.com/apitoken) or [TorBox settings](https://torbox.app/settings). On TV, use the Fire TV or Google TV app keyboard to paste it.
+3. Review which services receive your key. If you agree, check the box and select **Connect & configure**.
+4. Review the results and choose **Open Lantern** when at least one add-on connects. You can retry later if an add-on was unavailable.
 
-### Real-Debrid Quick Setup on Android and Fire TV
+Each profile has one managed debrid connection per device. Connecting a new provider replaces that connection. Lantern stores the configuration encrypted on this device.
 
-1. Open **Add-ons → Quick Setup** or use the welcome screen on a fresh install.
-2. Sign in to your premium Real-Debrid account and copy your [personal API key](https://real-debrid.com/apitoken). On TV, open the page on your phone, select the API key field on the TV and enter the key with the Fire TV or Google TV app keyboard.
-3. Review the permission to send your key to Real-Debrid, Torrentio and ElfHosted AIOStreams. If you agree, check the box and choose **Connect & configure**.
-4. Choose **Open Lantern** when at least one provider connects. If either provider is unavailable, you can retry later with the same key.
+### Experimental Usenet on Android
 
-Lantern stores the configuration encrypted on this device for the current profile. Repeat setup on each device. Use only sources you have permission to access.
+Select **Usenet** in Quick Setup to add Newshosting and DrunkenSlug separately. Use the built-in player for direct media and supported uncompressed archives. Selecting a release can consume an indexer grab.
 
 ### Manual add-ons
 
-Choose **Advanced setup** on Android or **Add-ons → Guided setup** where available. You can also paste a manifest URL directly in **Add-ons**.
+Choose **Advanced setup** on Android or Windows, or **Add-ons → Guided setup** where available. You can also paste a manifest URL directly in **Add-ons**.
 
 1. Configure a catalog add-on, copy its install link, and paste it into Lantern. The guided setup links to AIOMetadata. [AIOMetadata](https://aiometadata.elfhosted.com/configure)
 2. Configure a playback add-on and copy its Stremio **Manifest URL** to Lantern. If a provider requires a key, enter it on the add-on’s configuration page. The guided setup links to AIOStreams. [AIOStreams](https://aiostreams.elfhosted.com/stremio/configure)

@@ -1,6 +1,17 @@
-# Windows 2.0.0
+# Changelog
 
-Lantern Player 2.0.0 for Windows x64
+[Current downloads](README.md#downloads) · [All releases](https://github.com/shawnd1007/Lantern/releases)
+
+## [Android and TV 2.0.0 · Build 51](https://github.com/shawnd1007/Lantern/releases/tag/android-v2.0.0)
+
+- Home has a wide preview, new Live TV shortcut and episode labels where available. Live TV needs a compatible channel add-on.
+- Choose Real-Debrid or TorBox for the current profile in Add-ons → Quick Setup. The active debrid setup is replaced when a new one connects. You can also add Newshosting and DrunkenSlug separately with the Usenet option.
+- Episode matching can use the same release from a different add-on without replacing your series choice. A failed setup with no working results leaves the current registration in place.
+- Usenet playback is experimental. Use the built-in player. A selected NZB may count against your quota. Direct media and supported uncompressed, unencrypted RAR volumes can play. Unsupported archives and missing articles may require another source. No accounts or channels are bundled.
+
+Use only services and media you have permission to access. This Android build uses Media3 and does not include the Apple TV engine or private guide.
+
+## [Windows 2.0.0](https://github.com/shawnd1007/Lantern/releases/tag/v2.0.0)
 
 - Choose Real-Debrid or TorBox in Quick Setup, or use your own add-on links. One managed debrid connection per profile. No accounts or channels are bundled.
 - Home shows a wide preview, shortcuts for movies, series, services and Live TV, and episode labels when available. Live TV requires a compatible channel add-on. Choose Home or Watchlist as the start page in Settings.
@@ -8,10 +19,6 @@ Lantern Player 2.0.0 for Windows x64
 - Windows keeps compatible embedded captions, prioritizes matching external releases, and corrects timing across frame-rate changes. Automatic matching needs a stretch of clear dialogue. Manual timing remains available.
 
 Install the unsigned x64 setup EXE or use Settings → Updates. The blockmap and latest.yml support automatic updates. This build uses mpv. It does not include the Apple TV engine, private lineup, sports schedule or native Usenet client.
-
-# Changelog
-
-User-visible changes by platform. See the [downloads table](README.md#downloads) for the current builds.
 
 ## [Lantern 2.0 for Apple TV · Build 51](tvos/Lantern2)
 

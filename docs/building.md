@@ -2,12 +2,14 @@
 
 | Platform | Development source | Published source |
 | --- | --- | --- |
-| Windows x64 | [Default branch](https://github.com/shawnd1007/Lantern/tree/main) | [Windows 0.6.7](https://github.com/shawnd1007/Lantern/tree/v0.6.7) |
+| Windows x64 | [Default branch](https://github.com/shawnd1007/Lantern/tree/main) | [Windows 2.0.0](https://github.com/shawnd1007/Lantern/tree/v2.0.0) |
 | macOS on Apple Silicon | [Default branch](https://github.com/shawnd1007/Lantern/tree/main) | [Source used for the tested Mac package](https://github.com/shawnd1007/Lantern/tree/0abbb0b21b4b0b9e775f33491e3d045a2d2dcaa0) |
-| Android phone and tablet | [Android branch](https://github.com/shawnd1007/Lantern/tree/android-public) | [Android 0.6.11](https://github.com/shawnd1007/Lantern/tree/android-v0.6.11) |
-| Android TV and Fire TV | [Android branch](https://github.com/shawnd1007/Lantern/tree/android-public) | [Android 0.6.11](https://github.com/shawnd1007/Lantern/tree/android-v0.6.11) |
+| Android phone and tablet | [Android branch](https://github.com/shawnd1007/Lantern/tree/android-public) | [Android 2.0.0](https://github.com/shawnd1007/Lantern/tree/android-v2.0.0) |
+| Android TV and Fire TV | [Android branch](https://github.com/shawnd1007/Lantern/tree/android-public) | [Android 2.0.0](https://github.com/shawnd1007/Lantern/tree/android-v2.0.0) |
 
-Use Node.js 24 with npm and run the commands from the root of the platform checkout. The shared renderer pins its own npm version.
+For Apple TV and iPhone, follow the [tvOS build guide](../tvos/Lantern2/README.md#build-on-a-mac) or the [iOS build guide](../Mobile/README.md#build-and-install-directly).
+
+For the desktop and Android builds, use Node.js 24 with npm and run the commands from the root of the platform checkout. The shared renderer pins its own npm version.
 
 ## Windows x64
 
@@ -65,4 +67,4 @@ cd android
 
 On Windows, use `.\gradlew.bat` instead of `./gradlew`. The output is `android/app/build/outputs/apk/release/app-release-unsigned.apk`. Sign it with Android SDK `apksigner` using the existing production key for APKs that update public installations. Use `:app:assembleDebug` for local debugging.
 
-The [phone and tablet APK](https://github.com/shawnd1007/Lantern/releases/download/android-v0.6.11/Lantern-Player-0.6.11-android.apk) also runs on Android TV and Fire TV. For a shared release, publish the verified signed APK to its versioned release and to the [permanent Android download](https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk) using the [Android release procedure](https://github.com/shawnd1007/Lantern/blob/android-public/docs/android-releases.md).
+The [phone and tablet APK](https://github.com/shawnd1007/Lantern/releases/download/android-v2.0.0/Lantern-Player-2.0.0-android.apk) also runs on Android TV and Fire TV. For a shared release, publish the verified signed APK to its versioned release and to the [permanent Android download](https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk) using the [Android release procedure](https://github.com/shawnd1007/Lantern/blob/android-public/docs/android-releases.md).
