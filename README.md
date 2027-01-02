@@ -2,8 +2,7 @@
 
 Use Lantern on Android phones and tablets, Android TV, NVIDIA Shield, and compatible Fire TV devices. The same signed APK includes both touch and remote layouts.
 
-- [Download Android 2.0.0 for phones and tablets](https://github.com/shawnd1007/Lantern/releases/download/android-v2.0.0/Lantern-Player-2.0.0-android.apk)
-- [Download the stable APK for Android TV and Fire TV](https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk) · Fire TV Downloader code [**1999708**](https://aftv.news/1999708)
+- [Download the signed APK for all supported Android devices](https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk) · Fire TV Downloader code [**1999708**](https://aftv.news/1999708)
 - [Read the Android and TV 2.0.0 release notes](https://github.com/shawnd1007/Lantern/releases/tag/android-v2.0.0)
 - [Installation and first launch](https://github.com/shawnd1007/Lantern/blob/main/docs/getting-started.md)
 - [Build the Android APK](https://github.com/shawnd1007/Lantern/blob/main/docs/building.md#android-android-tv-and-fire-tv)

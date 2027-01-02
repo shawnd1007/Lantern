@@ -1,4 +1,6 @@
-# Android and TV 2.0.0 (51)
+# Android changelog
+
+## [Android and TV 2.0.0 · Build 51](https://github.com/shawnd1007/Lantern/releases/tag/android-v2.0.0)
 
 - Home has a wide preview, new Live TV shortcut and episode labels where available. Live TV needs a compatible channel add-on.
 - Choose Real-Debrid or TorBox for the current profile in Add-ons → Quick Setup. The active debrid setup is replaced when a new one connects. You can also add Newshosting and DrunkenSlug separately with the Usenet option.
@@ -6,10 +8,6 @@
 - Usenet playback is experimental. Use the built-in player. A selected NZB may count against your quota. Direct media and supported uncompressed, unencrypted RAR volumes can play. Unsupported archives and missing articles may require another source. No accounts or channels are bundled.
 
 Use only services and media you have permission to access. This Android build uses Media3 and does not include the Apple TV engine or private guide.
-
-# Changelog
-
-Record user-visible features and fixes here when pushing them to GitHub. When publishing a build, include the same highlights in its release notes.
 
 ## Android and TV 0.6.18 · build 29 · 2026-12-28
 
