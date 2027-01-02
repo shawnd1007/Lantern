@@ -11,6 +11,10 @@ Lantern Player derives its interface and client code from VortX, licensed under 
 
 Lantern’s Mac playback bridge uses libmpv from the installed Homebrew mpv formula. The generated app includes `macos/runtime-sources.json`, which identifies the bundled runtime files and their Homebrew formula versions. See the [mpv license](https://github.com/mpv-player/mpv/blob/master/Copyright), the [Homebrew mpv recipe](https://formulae.brew.sh/formula/mpv), and Lantern’s [runtime build script](scripts/build-mac-player.cjs).
 
+## Lantern 2.0 for Apple TV · build 47
+
+The tvOS app includes [AetherEngine 8.0.0](https://github.com/superuser404notfound/AetherEngine/releases/tag/8.0.0) with local changes. See the [engine license](tvos/Lantern2/Vendor/AetherEngine/LICENSE), [integration notes](tvos/Lantern2/Vendor/README.md) and [package revisions](tvos/Lantern2/tvosApp/.package.resolved). Its playback dependencies include [FFmpegBuild-SPM 4.5.0](https://github.com/superuser404notfound/FFmpegBuild-SPM/tree/4.5.0), LibDovi 2.4.0 and LibTrueHD 3.3.0.
+
 ## Upstream VortX notices
 
 VortX builds on the components below. Each is owned by its respective authors and used under its own license. VortX claims no ownership of any of them.

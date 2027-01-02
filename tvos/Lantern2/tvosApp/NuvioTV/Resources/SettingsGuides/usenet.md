@@ -2,6 +2,9 @@
 
 Nuvio plays Usenet (NZB) releases directly on the Apple TV with your own Usenet provider. No download program, no debrid service and no server of your own are needed. Where: Settings › Integrations › Usenet.
 
+## Turn Usenet on or off
+In Settings › Integrations › Usenet, select **Enable Usenet**. Turning it off stops active Usenet playback, searches and connection tests on this profile. Other sources stay available. You can still edit your saved providers and indexers. Turn it back on to use the same sign-ins, priorities and performance settings.
+
 ## How Usenet works: two halves
 Every Usenet setup has two separate parts, set in different places:
 
@@ -28,7 +31,7 @@ Everything an indexer and a provider see comes from **one address: your home int
 - **Search and NZB download from the same address.** Some indexers treat a search from one address and the NZB download (grab) from another as a breach of their rules and send a warning or block the account. With a public AIOStreams or a public Newznab add-on, the search comes from a server in a data centre, the grab from your home: that is the mismatch. Users who got a warning got it with a public instance. AIOStreams inside Nuvio and the Usenet Direct plugin search, grab and download from your home address only, as a normal Usenet download program at home would.
 - **No shared server address.** A public instance sends the searches of thousands of users from one data-centre address. Indexers rate-limit such addresses, put them behind Cloudflare checks or block data-centre ranges outright. Your home address carries only your own requests.
 - **Your own limits only.** Per-address limits (for example the Titulky.com API's 30 requests a minute) and an indexer's API limits are used by you alone.
-- **Keys stay home.** Your indexer API keys and provider password are stored on the Apple TV (and in your Nuvio account only if you turn on Save to Nuvio Account). With a hosted service they are part of the add-on's link or configuration on someone else's server.
+- Keep your indexer API keys and provider credentials in a safe place for setup on another Apple TV.
 - **Nothing to host or pay for**, and nothing stops working when a public instance goes down or blocks Usenet.
 Always check your indexer's rules: some forbid streaming tools whatever the address.
 
@@ -77,7 +80,6 @@ An add-on can send its own servers with each stream (AIOStreams' NNTP service do
 - [Played Releases First](setting:usenet_played_first_title): releases that played on your servers lately come first among their add-on's streams; incomplete ones always go last.
 - [Automatic Usenet Fallback](setting:usenet_auto_fallback_title) (off): when an NZB fails during preparation or playback, tries up to 5 following Usenet sources in displayed order.
 - [Always Use My Servers](setting:usenet_prefer_own_title): see Servers from an add-on.
-- [Save to Nuvio Account](setting:usenet_sync_title): keeps the servers and their passwords in this profile of the Nuvio account, so a reinstall or another Apple TV gets them back. Turning it off removes them from the account.
 
 ## What plays
 - Plain video files (mkv, mp4, avi, ts, m2ts), also split into .001, .002…
@@ -120,4 +122,4 @@ Once it plays, a remux needs no more than the line gives: with Read Ahead on Dis
 - **"The episode wasn't found in this pack"**: a season pack without that episode's file. Pick another stream.
 - **No Usenet streams at all**: the plugin or the AIOStreams add-ons have no valid indexer key, or the indexer's daily limit is used up; Verify in the plugin settings tells which.
 - **Buffering**: run Tune, use more connections (within your plan), keep Read Ahead on Disk on, or pick a smaller file. The Playback Debug Overlay (Settings › Advanced) shows the Usenet speed: if it doesn't rise with more connections, go back down.
-- **Servers gone after a reinstall**: turn on Save to Nuvio Account (before the reinstall) so they come back with the account.
+- **Servers missing after a reinstall**. Open [Add Server](setting:usenet_add_server) to enter your provider details again.

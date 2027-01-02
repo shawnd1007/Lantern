@@ -2,7 +2,7 @@ import SwiftUI
 
 enum WhatsNewSettings {
     static let dismissedVersionKey = "nuvio.tv.settings.whatsNew.dismissedVersion"
-    static let currentVersion = "3.6.1"
+    static let currentVersion = LanternChanges.version
 
     static func isDismissed(defaults: UserDefaults = .standard) -> Bool {
         defaults.string(forKey: dismissedVersionKey) == currentVersion
@@ -55,11 +55,20 @@ struct WhatsNewSettingsView: View {
     @AppStorage(SettingsKey.subtitleAutoSyncAudioFallback) private var subtitleAutoSyncAudioFallback = false
     @State private var usenetAutoFallback = UsenetSettings.autoFallback()
     @State private var showingPhoneSetup = false
+    @State private var showingChanges = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
+            SettingsGroup(title: "Lantern " + LanternChanges.version, subtitle: "") {
+                SettingsActionRow(title: "What’s new in Lantern", subtitle: LanternChanges.summary,
+                                  value: "View", accentColor: accentColor) { showingChanges = true }
+                    .settingsEntryAnchor()
+                    .fullScreenCover(isPresented: $showingChanges) {
+                        LanternChangesView { showingChanges = false }
+                    }
+            }
             SettingsGroup(
-                title: L10n.string("tvos_settings_whats_new_361", fallback: "Just Added in 3.6.1"),
+                title: "Featured settings",
                 subtitle: ""
             ) {
                 SettingsToggleRow(
@@ -71,7 +80,6 @@ struct WhatsNewSettingsView: View {
                     isOn: $openingBySound,
                     accentColor: accentColor
                 )
-                .settingsEntryAnchor()
 
                 SettingsToggleRow(
                     title: L10n.string("nav_downloads", fallback: "Downloads"),
@@ -128,7 +136,7 @@ struct WhatsNewSettingsView: View {
             }
 
             SettingsGroup(
-                title: L10n.string("tvos_settings_whats_new_earlier_359", fallback: "Earlier in 3.5.9"),
+                title: "More settings",
                 subtitle: ""
             ) {
                 SettingsToggleRow(
@@ -201,7 +209,7 @@ struct WhatsNewSettingsView: View {
                     title: L10n.string("tvos_settings_seasonal_effects", fallback: "Seasonal Effects"),
                     subtitle: L10n.string(
                         "tvos_settings_seasonal_effects_subtitle",
-                        fallback: "A Christmas hat on the Nuvio logo and light snow on Home, from 1 December to 6 January. Kept on this Apple TV."
+                        fallback: "Show seasonal effects on Home from December 1 through January 6."
                     ),
                     isOn: $seasonalEffects,
                     accentColor: accentColor
@@ -283,5 +291,75 @@ struct WhatsNewSettingsView: View {
         } else {
             onOpenCategory(fallback)
         }
+    }
+}
+
+/// Bundle the changelog with the build. No remote fetch or provider login.
+enum LanternChanges {
+    static let seenKey = "lantern.tv.lastSeenChanges"
+    static let version = "2.0 (51)"
+    static let summary = "Playback info, next episodes and Quick Setup"
+    static let entries: [(icon: String, title: String, detail: String)] = [
+        ("info.circle", "Playback info", "Press Down from Info to browse the playback cards, including Audio."),
+        ("play.rectangle", "Next episodes", "If an episode switches to a backup source, the next episode tries your preferred source again."),
+        ("wrench.and.screwdriver", "Quick Setup", "Each provider now opens its own setup form.")
+    ]
+
+    static func shouldPresent(lastSeen: String, bundle: Bundle = .main) -> Bool {
+        guard let name = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+              let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String else { return false }
+        return version == "\(name) (\(build))" && lastSeen != version
+    }
+}
+
+struct LanternChangesView: View {
+    let close: () -> Void
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        ZStack {
+            LinearGradient(colors: [Color(red: 0.10, green: 0.15, blue: 0.21), .black],
+                           startPoint: .topLeading, endPoint: .bottomTrailing)
+                .ignoresSafeArea()
+            VStack(alignment: .leading, spacing: 36) {
+                HStack {
+                    Text("What’s new in Lantern")
+                        .font(.system(size: 56, weight: .bold))
+                    Spacer()
+                    Text(LanternChanges.version)
+                        .font(.system(size: 26, weight: .medium)).foregroundStyle(.secondary)
+                }
+                Divider()
+                ForEach(LanternChanges.entries, id: \.title) { entry in
+                    HStack(alignment: .top, spacing: 26) {
+                        Image(systemName: entry.icon)
+                            .font(.system(size: 32, weight: .semibold))
+                            .foregroundStyle(.orange)
+                            .frame(width: 64, height: 64)
+                            .background(.orange.opacity(0.12), in: RoundedRectangle(cornerRadius: 18))
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(entry.title).font(.system(size: 34, weight: .semibold))
+                            Text(entry.detail).font(.system(size: 28))
+                                .foregroundStyle(.white.opacity(0.82)).fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                }
+                Divider()
+                HStack {
+                    Text("Find these notes again in Settings → About.")
+                        .font(.system(size: 24)).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Got it", action: close)
+                        .accessibilityIdentifier("lantern-changes-close")
+                        .focused($focused)
+                }
+            }
+            .frame(width: 1140)
+            .padding(60)
+            .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 44))
+        }
+        .preferredColorScheme(.dark)
+        .onAppear { focused = true }
+        .onExitCommand(perform: close)
     }
 }

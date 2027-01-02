@@ -50,7 +50,7 @@ let signingXCConfig: Path = .relativeToManifest("Configurations/Signing.xcconfig
 
 let bundleID = "org.lanternplayer.tvos"
 let marketingVersion = "2.0"
-let projectVersion = "43"
+let projectVersion = "51"
 // LibTrueHD 3.0.0 requires tvOS 18; APAC rendering itself is gated to tvOS 26+.
 let tvOSDeployment = "18.0"
 
@@ -73,7 +73,7 @@ let projectBaseSettings: SettingsDictionary = [
     "IPHONEOS_DEPLOYMENT_TARGET": .string(tvOSDeployment),
     "GCC_NO_COMMON_BLOCKS": "YES",
     "ENABLE_STRICT_OBJC_MSGSEND": "YES",
-    // Thin Aether Simulator Frameworks reads Vendor/FFmpegBuild/Sources without
+    // Thin Aether Simulator Frameworks reads SwiftPM binary artifacts without
     // declared script input/output file lists.
     "ENABLE_USER_SCRIPT_SANDBOXING": "NO",
     "LD_RUNPATH_SEARCH_PATHS": ["/usr/lib/swift", "$(inherited)"],
@@ -157,10 +157,6 @@ let appTarget: Target = .target(
         "NuvioTV/Resources/AudioLicenses/*.txt",
         "NuvioTV/Fonts/inter_variable.ttf",
         "NuvioTV/SplashScreen.storyboard",
-        "NuvioTV/NuvioLaunchBanner.png",
-        // Nuvio's launch animation (LaunchSplashOverlay), its notice and Lottie's licence.
-        "NuvioTV/Resources/LaunchAnimation/NuvioLaunchAnimation.json",
-        "NuvioTV/Resources/LaunchAnimation/*.txt",
         "NuvioTV/Resources/SceneModels/SFace.mlpackage",
         "NuvioTV/Resources/SceneModels/YuNet.mlpackage",
         "NuvioTV/Resources/SceneModels/SFace-LICENSE.txt",
@@ -201,8 +197,6 @@ let appTarget: Target = .target(
         .package(product: "Realtime"),
         .package(product: "SwiftSoup"),
         .package(product: "FluidAudio"),
-        // Draws Nuvio's launch animation (LaunchSplashOverlay).
-        .package(product: "Lottie"),
         // Node.js 24 for tvOS (nodejs-mobile), for AIOStreams: Vendor/NodeMobile.
         .package(product: "NodeMobile"),
         // The OpenJDK Zero VM for CloudStream plugins (Core/CS3): Vendor/OpenJDKRuntime.
@@ -286,8 +280,10 @@ let unitTestsTarget: Target = .target(
     settings: .settings(
         base: [
             "CLANG_ENABLE_MODULES": "YES",
-            "CODE_SIGNING_ALLOWED": "NO",
-            "CODE_SIGNING_REQUIRED": "NO",
+            // A physical Apple TV rejects an unsigned test bundle in its signed host.
+            "CODE_SIGNING_ALLOWED[sdk=appletvsimulator*]": "NO",
+            "CODE_SIGNING_REQUIRED[sdk=appletvsimulator*]": "NO",
+            "CODE_SIGN_STYLE": "Automatic",
             "GENERATE_INFOPLIST_FILE": "YES",
             "LD_RUNPATH_SEARCH_PATHS": [
                 "$(inherited)",
@@ -330,7 +326,7 @@ let uiTestsTarget: Target = .target(
 
 let project = Project(
     name: "NuvioTV",
-    organizationName: "Nuvio",
+    organizationName: "Lantern",
     packages: [
         .local(path: "../Vendor/AetherEngine"),
         .local(path: "../Vendor/LibTorrent"),
@@ -341,8 +337,6 @@ let project = Project(
         .package(url: "https://github.com/supabase/supabase-swift.git", .exact("2.55.4")),
         // HTML parsing for plugins' cheerio (jsoup on Android; SwiftSoup is its port).
         .package(url: "https://github.com/scinfu/SwiftSoup.git", .exact("2.14.3")),
-        // Lottie for iOS as a prebuilt framework, for Nuvio's launch animation.
-        .package(url: "https://github.com/airbnb/lottie-spm.git", .exact("4.6.1")),
         // On-device speech recognition: Parakeet TDT-CTC for live English subtitles, Cohere
         // Transcribe 2.0 Nano for Sync by Audio on other languages (Japanese, Korean…).
         .package(url: "https://github.com/FluidInference/FluidAudio", .revision("7e73ea3099706a21cf06e478c4440d1e9cdd0830")),

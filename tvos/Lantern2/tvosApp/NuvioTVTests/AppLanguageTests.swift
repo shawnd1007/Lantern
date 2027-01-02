@@ -397,6 +397,16 @@ final class AppLanguageTests: XCTestCase {
         XCTAssertEqual(DetailsScreen.seasonTitle(metaID: "anilist:999999", season: 2, seasonCount: 2), "Part 2")
     }
 
+    func testLanternChangelogMatchesBuildAndSuppressesRepeatPresentation() {
+        XCTAssertTrue(LanternChanges.shouldPresent(lastSeen: ""))
+        XCTAssertTrue(LanternChanges.shouldPresent(lastSeen: "2.0 (43)"))
+        XCTAssertFalse(LanternChanges.shouldPresent(lastSeen: LanternChanges.version))
+        XCTAssertTrue(LanternChanges.shouldPresent(lastSeen: "2.0 (45)"))
+        XCTAssertTrue(LanternChanges.shouldPresent(lastSeen: "2.0 (47)"))
+        XCTAssertEqual(LanternChanges.version, "2.0 (51)")
+        XCTAssertEqual(LanternChanges.entries.count, 3)
+    }
+
     func testWhatsNewTabPlacementDismissalAndLocalization() {
         defer { L10n.reload(languageTag: nil) }
 

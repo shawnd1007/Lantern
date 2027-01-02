@@ -928,17 +928,9 @@ struct DetailsScreen: View {
             isSmartPlaybackPending = false
             isResolvingDebrid = false
             isPreparingPlayback = false
-            if reload || viewModel.requestedStreamId != targetStreamId {
-                viewModel.prepareStreams(
-                    forId: targetStreamId,
-                    type: targetType,
-                    episode: pendingEpisode
-                )
-            } else if let episode = pendingEpisode {
-                // Pin a reused in-flight/result set to the explicitly chosen episode
-                // before DetailsViewModel processes any metadata completion.
-                viewModel.prepareStreams(forId: targetStreamId, type: targetType, episode: episode)
-            }
+            // Let the repository check the current profile, setup and ticket
+            // lifetime even when the movie ID matches an earlier prefetch.
+            viewModel.prepareStreams(forId: targetStreamId, type: targetType, episode: pendingEpisode)
             if !viewModel.uiState.streams.isEmpty {
                 let saved = streamDiscoveryDuration ?? (viewModel.prefetchStartTime.map { Date().timeIntervalSince($0) } ?? 0)
                 print("[PreFetch] ⏱ Stream picker opened instantly with \(viewModel.uiState.streams.count) pre-fetched sources! Saved \(String(format: "%.3fs", saved)) of add-on search wait time.")
@@ -956,16 +948,8 @@ struct DetailsScreen: View {
         isPreparingPlayback = false
         isStreamPickerPresented = false
 
-        if reload || viewModel.requestedStreamId != targetStreamId {
-            viewModel.prepareStreams(
-                forId: targetStreamId,
-                type: targetType,
-                forceRefresh: reload,
-                episode: pendingEpisode
-            )
-        } else if let episode = pendingEpisode {
-            viewModel.prepareStreams(forId: targetStreamId, type: targetType, episode: episode)
-        }
+        viewModel.prepareStreams(forId: targetStreamId, type: targetType,
+                                 forceRefresh: reload && !viewModel.uiState.isLoadingStreams, episode: pendingEpisode)
         finishSmartPlaybackIfPossible(meta: meta)
     }
 
@@ -1170,6 +1154,7 @@ struct DetailsScreen: View {
         let streamGroups = viewModel.uiState.streamGroups
         let isLoadingStreams = viewModel.uiState.isLoadingStreams
         let episodeTarget = streamEpisodeTarget(for: currentEpisode, meta: meta)
+        let providerOrder = StreamPickerListBuilder.providerOrder(in: store)
         let automaticPreferredTags = (preferBingeGroup || reuseBingeGroup) ? preferredTags : nil
         let automaticSubtitleLanguages = smartSubtitleMatching && !smartStreamUseTopResult && !preserveAddonOrder
             ? subtitleLanguagePreferences : []
@@ -1193,6 +1178,7 @@ struct DetailsScreen: View {
                     preserveAddonStreams: preserveAddonOrder,
                     includeUnknownCacheStatus: true,
                     episodeTarget: episodeTarget,
+                    providerOrder: providerOrder,
                     preferredTags: automaticPreferredTags,
                     subtitleLanguages: automaticSubtitleLanguages,
                     preferAV1Sources: preferAV1Sources
@@ -1527,6 +1513,7 @@ struct DetailsScreen: View {
             preserveAddonStreams: preserveAddonOrder,
             includeUnknownCacheStatus: true,
             episodeTarget: streamEpisodeTarget(for: episode, meta: meta),
+            providerOrder: StreamPickerListBuilder.providerOrder(in: store),
             preferredTags: (preferBingeGroup || reuseBingeGroup) ? preferredTags : nil,
             subtitleLanguages: subtitleLanguages,
             preferAV1Sources: preferAV1Sources
@@ -1561,6 +1548,7 @@ struct DetailsScreen: View {
             BingeGroupStore.save(seriesId: meta.id, stream: stream, profileId: activeProfileId)
         }
         PlaybackStartupTiming.markSourcePicked(stream: stream, token: startupToken)
+        PlaybackStartupTiming.stagePick(stream, token: startupToken)
         // Usenet: start the on-device engine here so a failure (no server,
         // incomplete release) lands back in the source picker with a reason.
         if let raw = stream.directURL, let usenetURL = URL(string: raw), UsenetStreamSpec(url: usenetURL) != nil {
@@ -1602,6 +1590,7 @@ struct DetailsScreen: View {
                             return
                         }
                         fallbackSession.markResolved(stream: activeCandidate, playbackURL: localURL.absoluteString)
+                        PlaybackStartupTiming.stagePick(activeCandidate, token: startupToken, fallback: position > 0)
                         isResolvingDebrid = false
                         isStreamPickerPresented = false
                         if !activeCandidate.isNotPlayable { armExternalPlayerTimeoutIfNeeded(player: player) }
@@ -1990,7 +1979,14 @@ struct DetailsScreen: View {
 }
 
 actor YouTubeTrailerResolver {
+    // Native requests are opt-in for a local debug launch. Never bundle a provider key.
+    #if DEBUG
+    static let shared = YouTubeTrailerResolver(
+        innertubeAPIKey: ProcessInfo.processInfo.environment["LANTERN_YOUTUBE_INNERTUBE_API_KEY"]
+    )
+    #else
     static let shared = YouTubeTrailerResolver()
+    #endif
     private var trailerIdCache: [String: String] = [:]
     private var trailerIdFailureDates: [String: Date] = [:]
     private var trailerioCache: [String: TrailerPlaybackSource] = [:]
@@ -2006,8 +2002,14 @@ actor YouTubeTrailerResolver {
     private let imdbTrailerProvider: ((String) async -> TrailerPlaybackSource?)?
     private let youtubeSourceProvider: ((String, String?, String?, Bool) async -> TrailerPlaybackSource?)?
     private let aniListIMDbIDProvider: ((NuvioMeta) async -> String?)?
+    private let innertubeAPIKey: String?
+    private let backendBaseURLProvider: () -> URL?
+    private let session: URLSession
 
     init(
+        innertubeAPIKey: String? = nil,
+        backendBaseURLProvider: @escaping () -> URL? = YouTubeTrailerResolver.configuredBackendBaseURL,
+        session: URLSession = YouTubeTrailerResolver.makeSession(),
         sourceModeProvider: @escaping () -> TrailerSourceMode = { TrailerSettings.sourceMode() },
         preferredLanguageProvider: @escaping () -> String = { TrailerSettings.resolvedLanguage() },
         configurationIdentityProvider: @escaping () -> String = { TmdbDetailsService.trailerResolutionConfigurationIdentity },
@@ -2018,6 +2020,9 @@ actor YouTubeTrailerResolver {
         youtubeSourceProvider: ((String, String?, String?, Bool) async -> TrailerPlaybackSource?)? = nil,
         aniListIMDbIDProvider: ((NuvioMeta) async -> String?)? = nil
     ) {
+        self.innertubeAPIKey = Self.validatedInnertubeKey(innertubeAPIKey)
+        self.backendBaseURLProvider = backendBaseURLProvider
+        self.session = session
         self.sourceModeProvider = sourceModeProvider
         self.preferredLanguageProvider = preferredLanguageProvider
         self.configurationIdentityProvider = configurationIdentityProvider
@@ -2783,7 +2788,6 @@ actor YouTubeTrailerResolver {
     private static let defaultUserAgent =
         "Mozilla/5.0 (AppleTV; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15 " +
         "(KHTML, like Gecko) Version/17.0 Safari/605.1.15"
-    private static let fallbackApiKey = "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8"
     private static let configTTL: TimeInterval = 3 * 60 * 60
     /// How long a config without a visitor ID is kept before the next attempt asks for one again.
     private static let configWithoutVisitorTTL: TimeInterval = 10 * 60
@@ -2878,7 +2882,7 @@ actor YouTubeTrailerResolver {
     private enum AttemptContext {
         @TaskLocal static var startedAt: Date?
     }
-    private let session: URLSession = {
+    private static func makeSession() -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 20
         configuration.timeoutIntervalForResource = 30
@@ -2886,7 +2890,7 @@ actor YouTubeTrailerResolver {
             "Accept-Language": "en-US,en;q=0.9"
         ]
         return URLSession(configuration: configuration)
-    }()
+    }
 
     private let probeSession: URLSession = {
         let configuration = URLSessionConfiguration.ephemeral
@@ -2996,7 +3000,7 @@ actor YouTubeTrailerResolver {
     ) async -> TrailerPlaybackSource? {
         guard !Task.isCancelled else { return nil }
         probeResults.removeAll(keepingCapacity: true)
-        guard let config = try? await watchConfig(forceRefresh: forceRefreshConfig),
+        guard let config = await watchConfig(forceRefresh: forceRefreshConfig),
               canContinueAttempt else { return nil }
         var hlsCandidates: [HlsCandidate] = []
         var progressive: [StreamCandidate] = []
@@ -3323,7 +3327,14 @@ actor YouTubeTrailerResolver {
         return nil
     }
 
-    private func watchConfig(forceRefresh: Bool) async throws -> WatchConfig {
+    static func validatedInnertubeKey(_ input: String?) -> String? {
+        guard let key = input?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !key.isEmpty, key.range(of: "[^A-Za-z0-9_-]", options: .regularExpression) == nil else { return nil }
+        return key
+    }
+
+    private func watchConfig(forceRefresh: Bool) async -> WatchConfig? {
+        guard let apiKey = innertubeAPIKey else { return nil }
         if !forceRefresh,
            let cachedConfig,
            Date().timeIntervalSince(cachedConfig.fetchedAt)
@@ -3331,12 +3342,9 @@ actor YouTubeTrailerResolver {
             return cachedConfig
         }
 
-        // Return the reliable fallback Innertube API key directly.
-        // Web scraping youtube.com/watch triggers 302 captcha/bot challenges that fail or stall on tvOS,
-        // so the visitor ID comes from Innertube's own visitor_id endpoint instead.
         let config = WatchConfig(
-            apiKey: Self.fallbackApiKey,
-            visitorData: await fetchVisitorData(apiKey: Self.fallbackApiKey),
+            apiKey: apiKey,
+            visitorData: await fetchVisitorData(apiKey: apiKey),
             fetchedAt: Date()
         )
         cachedConfig = config
@@ -3544,7 +3552,7 @@ actor YouTubeTrailerResolver {
         title: String?,
         year: String?
     ) async -> TrailerPlaybackSource? {
-        guard let baseUrl = configuredBackendBaseURL() else { return nil }
+        guard let baseUrl = backendBaseURLProvider() else { return nil }
         let endpoint = baseUrl.lastPathComponent == "trailer" ? baseUrl : baseUrl.appendingPathComponent("trailer")
         guard var components = URLComponents(url: endpoint, resolvingAgainstBaseURL: false) else { return nil }
 
@@ -3586,7 +3594,7 @@ actor YouTubeTrailerResolver {
         }
     }
 
-    private func configuredBackendBaseURL() -> URL? {
+    private static func configuredBackendBaseURL() -> URL? {
         let candidates = [
             UserDefaults.standard.string(forKey: Self.resolverBaseKey),
             Bundle.main.object(forInfoDictionaryKey: "NuvioTrailerAPIBaseURL") as? String
@@ -4691,6 +4699,15 @@ enum StreamPickerListBuilder {
         }
     }
 
+    /// Use the active profile's saved Quick Setup add-on order. The picker
+    /// and movie playback keep their existing sort behavior.
+    @MainActor static func providerOrder(in store: UserDefaults) -> [String] {
+        CinemetaCatalogRepository.configuredStreamAddonPreferences(in: store).compactMap { entry in
+            guard entry.enabled, let url = URL(string: entry.url) else { return nil }
+            return ManagedSource.matching(url)?.rawValue
+        }
+    }
+
     /// Ordered, playable candidates used by every automatic playback entry point.
     /// Episode confidence is established before stream quality and cache filters
     /// can discard an exact but sparse-metadata result.
@@ -4703,6 +4720,7 @@ enum StreamPickerListBuilder {
         preserveAddonStreams: Bool,
         includeUnknownCacheStatus: Bool = false,
         episodeTarget: StreamEpisodeTarget? = nil,
+        providerOrder: [String] = [],
         preferredTags: StreamQualityTags? = nil,
         subtitleLanguages: [String] = [],
         preferAV1Sources: Bool? = nil,
@@ -4735,14 +4753,36 @@ enum StreamPickerListBuilder {
             let tier = result.first.flatMap { episodeTarget?.match(for: $0) }
             let matches = result.filter { episodeTarget?.match(for: $0) == tier }
             let rest = result.filter { episodeTarget?.match(for: $0) != tier }
-            return matches.sorted { resolution(for: $0) > resolution(for: $1) } + rest
+            result = matches.sorted { resolution(for: $0) > resolution(for: $1) } + rest
         }
+
+        // Discovery, including the Details prefetch, starts a fresh queue for
+        // each episode. Keep unrelated add-ons in their slots and rank only
+        // comparable managed results, retaining the sort within each add-on.
+        if let episodeTarget, providerOrder.count > 1 {
+            var slots: [StreamEpisodeTarget.Match: [Int]] = [:]
+            for index in result.indices {
+                guard let name = result[index].addonName, providerOrder.contains(name) else { continue }
+                slots[episodeTarget.match(for: result[index]), default: []].append(index)
+            }
+            for indices in slots.values {
+                let ordered = indices.map { result[$0] }.sorted {
+                    (providerOrder.firstIndex(of: $0.addonName ?? "") ?? Int.max)
+                        < (providerOrder.firstIndex(of: $1.addonName ?? "") ?? Int.max)
+                }
+                for (index, stream) in zip(indices, ordered) { result[index] = stream }
+            }
+        }
+        if sortOption == .quality { return result }
 
         if let preferredTags,
            preferredTags.bingeGroup != nil || preferredTags.releaseFingerprint != nil {
             let firstTier = result.first.flatMap { episodeTarget?.match(for: $0) }
             if let matchingIndex = result.indices.first(where: { index in
-                (preservesEpisodeOrder || episodeTarget?.match(for: result[index]) == firstTier)
+                // Older builds saved fallback release tags. They may still
+                // select a release within the winning provider, never switch it.
+                (episodeTarget == nil || result[index].playbackSourceKind == result.first?.playbackSourceKind)
+                    && (preservesEpisodeOrder || episodeTarget?.match(for: result[index]) == firstTier)
                     && tags(result[index], match: preferredTags)
             }), matchingIndex > 0 {
                 let matching = result.remove(at: matchingIndex)

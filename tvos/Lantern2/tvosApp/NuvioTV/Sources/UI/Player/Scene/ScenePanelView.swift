@@ -10,6 +10,50 @@ struct ScenePanelWatchPartyFocusContext {
     let dismissPanel: () -> Void
 }
 
+/// Geometry depends only on the viewport, never the live measurements.
+enum SceneInfoCard: String, CaseIterable {
+    case engine = "info.engine"
+    case live = "info.live"
+    case video = "info.video"
+    case audio = "info.audio"
+
+    static let spacing: CGFloat = 16
+    static let anchors = allCases.map(\.rawValue)
+
+    private var minimumWidth: CGFloat {
+        switch self {
+        case .engine: return 280
+        case .live: return 310
+        case .video, .audio: return 400
+        }
+    }
+
+    var labelWidth: CGFloat {
+        switch self {
+        case .engine: return 78
+        case .live: return 90
+        case .video: return 150
+        case .audio: return 134
+        }
+    }
+
+    func width(in viewport: CGFloat) -> CGFloat {
+        let gaps = Self.spacing * CGFloat(Self.allCases.count - 1)
+        let minimum = Self.allCases.reduce(CGFloat.zero) { $0 + $1.minimumWidth }
+        let scale = min(1.25, max(1, (viewport - gaps) / minimum))
+        return floor(minimumWidth * scale)
+    }
+
+    func neighbor(_ direction: MoveCommandDirection) -> SceneInfoCard? {
+        guard let index = Self.allCases.firstIndex(of: self) else { return nil }
+        switch direction {
+        case .left: return Self.allCases.prefix(index).last
+        case .right: return Self.allCases.dropFirst(index + 1).first
+        default: return nil
+        }
+    }
+}
+
 struct ScenePanelView: View {
     @ObservedObject var viewModel: SceneViewModel
     @ObservedObject private var speedHistory = PlaybackSpeedHistory.shared
@@ -512,88 +556,97 @@ struct ScenePanelView: View {
     private var infoTabContent: some View {
         let info = viewModel.playbackInfo ?? ScenePlaybackInfo()
         
-        return ScrollView(.horizontal, showsIndicators: false) {
-            HStack(alignment: .top, spacing: 20) {
-                // Section 1: PLAYBACK ENGINE
-                telemetryCard(title: "PLAYBACK ENGINE", width: 340, height: 256) {
-                    VStack(alignment: .leading, spacing: 6) {
-                        infoRow(label: "Engine", value: info.engine)
-                        infoRow(label: "Version", value: info.version)
-                        networkSpeedSection
-                    }
+        return GeometryReader { geometry in
+            ScrollViewReader { proxy in
+                ScrollView(.horizontal, showsIndicators: false) {
+                    infoCards(info, viewport: geometry.size.width)
+                        .padding(.vertical, 12)
                 }
-                
-                telemetryCard(title: "LIVE PLAYBACK", width: 460, height: 256) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        infoRow(label: "Display", value: info.displayRate ?? "—")
-                        infoRow(label: "Dropped", value: info.droppedFrames ?? "—")
-                        infoRow(label: "Buffer", value: info.buffered ?? "—")
-                        infoRow(label: "Audio route", value: info.audioRoute ?? "—")
-                        if let gap = info.avSyncGapMs {
-                            infoRow(label: "A/V sync", value: String(format: "%+.1f ms", gap))
-                        }
-                    }
+                .onChange(of: focusedCardID) { _, id in
+                    guard let id, SceneInfoCard(rawValue: id) != nil else { return }
+                    proxy.scrollTo(id)
                 }
+            }
+        }
+        .padding(.horizontal, 60)
+    }
 
-                // Section 2: VIDEO STREAM
-                telemetryCard(title: "VIDEO STREAM", width: 560, height: 256) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        infoRow(label: "Codec", value: info.videoCodec)
-                        infoRow(label: "Resolution", value: info.resolution)
-                        if let upscaling = info.upscaling, !upscaling.isEmpty {
-                            infoRow(label: "Upscaling", value: upscaling)
-                        }
-                        if let stereo = info.videoStereo, !stereo.isEmpty {
-                            infoRow(label: "3D", value: stereo)
-                        }
-                        infoRow(label: "Frame Rate", value: info.frameRate)
-                        infoRow(label: "Dynamic Range", value: info.dynamicRange)
-                        if let profile = info.dolbyVisionProfile, !profile.isEmpty {
-                            infoRow(label: "Dolby Vision Profile", value: profile)
-                        }
-                        infoRow(label: "Bitrate", value: info.videoBitrate)
-                        infoRow(label: "Container", value: info.container)
-                        infoRow(label: "Decoder", value: info.videoDecoder)
-                    }
+    private func infoCards(_ info: ScenePlaybackInfo, viewport: CGFloat) -> some View {
+        HStack(alignment: .top, spacing: SceneInfoCard.spacing) {
+            telemetryCard(.engine, title: "PLAYBACK ENGINE", viewport: viewport) { card in
+                VStack(alignment: .leading, spacing: 6) {
+                    infoRow(card, label: "Engine", value: info.engine)
+                    infoRow(card, label: "Version", value: info.version)
+                    networkSpeedSection
                 }
-                
-                // Section 3: AUDIO STREAM
-                telemetryCard(title: "AUDIO STREAM", width: 540, height: 256) {
-                    VStack(alignment: .leading, spacing: 4) {
-                        infoRow(label: "Codec", value: info.audioCodec)
-                        infoRow(label: "Channels", value: info.audioChannels)
-                        if let outputFormat = info.audioOutputFormat, !outputFormat.isEmpty {
-                            infoRow(
-                                label: "App output",
-                                value: outputFormat,
-                                valueColor: info.audioStereoFoldedWarning ? .yellow : .white
-                            )
-                        }
-                        if let shapingDetail = info.audioShapingDetail, !shapingDetail.isEmpty {
-                            infoRow(label: "Audio shaping", value: shapingDetail)
-                        }
-                        infoRow(label: "Language", value: info.audioLanguage)
-                        infoRow(label: "Bitrate", value: info.audioBitrate)
-                        infoRow(label: "A/V producer gap", value: formattedAVSyncGap(info.avSyncGapMs))
-                        infoRow(label: "Spatial format", value: info.audioSpatialFormat)
-                        infoRow(label: "Audio pipeline", value: info.audioDecoder, lineLimit: 2)
+            }
+
+            telemetryCard(.live, title: "LIVE PLAYBACK", viewport: viewport) { card in
+                VStack(alignment: .leading, spacing: 8) {
+                    infoRow(card, label: "Display", value: info.displayRate ?? "—")
+                    infoRow(card, label: "Dropped", value: info.droppedFrames ?? "—")
+                    infoRow(card, label: "Buffer", value: info.buffered ?? "—")
+                    infoRow(card, label: "Audio route", value: info.audioRoute ?? "—")
+                    if let gap = info.avSyncGapMs {
+                        infoRow(card, label: "A/V sync", value: String(format: "%+.1f ms", gap))
                     }
                 }
             }
-            .padding(.horizontal, 60)
-            .padding(.top, 16)
-            .padding(.bottom, 24)
+
+            telemetryCard(.video, title: "VIDEO STREAM", viewport: viewport) { card in
+                VStack(alignment: .leading, spacing: 2) {
+                    infoRow(card, label: "Codec", value: info.videoCodec)
+                    infoRow(card, label: "Resolution", value: info.resolution)
+                    if let upscaling = info.upscaling, !upscaling.isEmpty {
+                        infoRow(card, label: "Upscaling", value: upscaling)
+                    }
+                    if let stereo = info.videoStereo, !stereo.isEmpty {
+                        infoRow(card, label: "3D", value: stereo)
+                    }
+                    infoRow(card, label: "Frame Rate", value: info.frameRate)
+                    infoRow(card, label: "Dynamic Range", value: info.dynamicRange)
+                    if let profile = info.dolbyVisionProfile, !profile.isEmpty {
+                        infoRow(card, label: "Dolby Vision Profile", value: profile)
+                    }
+                    infoRow(card, label: "Bitrate", value: info.videoBitrate)
+                    infoRow(card, label: "Container", value: info.container)
+                    infoRow(card, label: "Decoder", value: info.videoDecoder)
+                }
+            }
+
+            telemetryCard(.audio, title: "AUDIO STREAM", viewport: viewport) { card in
+                VStack(alignment: .leading, spacing: 2) {
+                    infoRow(card, label: "Codec", value: info.audioCodec)
+                    infoRow(card, label: "Channels", value: info.audioChannels)
+                    if let outputFormat = info.audioOutputFormat, !outputFormat.isEmpty {
+                        infoRow(
+                            card,
+                            label: "App output",
+                            value: outputFormat,
+                            valueColor: info.audioStereoFoldedWarning ? .yellow : .white
+                        )
+                    }
+                    if let shapingDetail = info.audioShapingDetail, !shapingDetail.isEmpty {
+                        infoRow(card, label: "Audio shaping", value: shapingDetail)
+                    }
+                    infoRow(card, label: "Language", value: info.audioLanguage)
+                    infoRow(card, label: "Bitrate", value: info.audioBitrate)
+                    infoRow(card, label: "A/V producer gap", value: formattedAVSyncGap(info.avSyncGapMs))
+                    infoRow(card, label: "Spatial format", value: info.audioSpatialFormat)
+                    infoRow(card, label: "Audio pipeline", value: info.audioDecoder)
+                }
+            }
         }
-        .scrollClipDisabled()
     }
-    
+
     private func telemetryCard<Content: View>(
+        _ card: SceneInfoCard,
         title: String,
-        width: CGFloat,
-        height: CGFloat = 236,
-        @ViewBuilder content: () -> Content
+        viewport: CGFloat,
+        @ViewBuilder content: (SceneInfoCard) -> Content
     ) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        let id = card.rawValue
+        return VStack(alignment: .leading, spacing: 6) {
             Text(title)
                 .font(.system(size: 15, weight: .heavy))
                 .foregroundColor(.white)
@@ -604,16 +657,32 @@ struct ScenePanelView: View {
                 .frame(height: 1)
                 .padding(.bottom, 2)
             
-            content()
-            
+            content(card)
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 22)
-        .padding(.vertical, 14)
-        .frame(width: width, height: height, alignment: .topLeading)
+        .padding(.horizontal, 18)
+        .padding(.vertical, 10)
+        .frame(width: card.width(in: viewport), height: 272, alignment: .topLeading)
         .modifier(TvCardGlassBackground(isFocused: false, shape: AppPanelStyle.shape()))
+        .overlay {
+            AppPanelStyle.shape().strokeBorder(.white, lineWidth: focusedCardID == id ? 3 : 0)
+        }
+        .focusable()
+        .focused($focusedCardID, equals: id)
+        .focusEffectDisabledIfAvailable()
+        .disabled(isContentEntryLocked(id))
+        .onExitCommand(perform: onDismiss)
+        .onMoveCommand { direction in
+            if direction == .up {
+                focusSelectedTabFromContent()
+            } else if let next = card.neighbor(direction) {
+                focusedCardID = next.rawValue
+            }
+        }
+        .accessibilityIdentifier(id)
+        .id(id)
     }
-    
+
     private var networkSpeedSection: some View {
         let samples = speedHistory.samples
         let peak = samples.max() ?? 0
@@ -624,7 +693,7 @@ struct ScenePanelView: View {
                 .frame(height: 1)
                 .padding(.vertical, 4)
 
-            infoRow(label: "Download", value: current > 0 ? String(format: "%.1f Mbit/s", current) : "--")
+            infoRow(.engine, label: "Download", value: current > 0 ? String(format: "%.1f Mbit/s", current) : "--")
 
             if samples.count > 1 {
                 SpeedSparkline(samples: samples, peak: peak)
@@ -636,25 +705,21 @@ struct ScenePanelView: View {
         }
     }
 
-    private func infoRow(label: String, value: String, lineLimit: Int = 1, valueColor: Color = .white) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: 14) {
+    private func infoRow(_ card: SceneInfoCard, label: String, value: String, valueColor: Color = .white) -> some View {
+        HStack(spacing: 10) {
             Text(label)
-                .font(.system(size: 15, weight: .regular))
-                .foregroundColor(Color.white.opacity(0.65))
+                .font(.system(size: 16))
+                .foregroundColor(Color.white.opacity(0.7))
                 .lineLimit(1)
-                .frame(minWidth: 90, alignment: .leading)
-            
-            Spacer(minLength: 12)
-            
-            Text(value)
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundColor(valueColor)
-                .lineLimit(lineLimit)
-                .truncationMode(.tail)
-                .multilineTextAlignment(.trailing)
+                .frame(width: card.labelWidth, alignment: .leading)
+            MarqueeText(value, size: 16, weight: .semibold, color: valueColor,
+                        isActive: focusedCardID == card.rawValue)
         }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(Text(label))
+        .accessibilityValue(Text(value))
     }
-    
+
     // MARK: - Up Next Tab Content
     
     @ViewBuilder
@@ -979,7 +1044,7 @@ struct ScenePanelView: View {
             let song = viewModel.snapshot.song.map { "song-\($0.id)" }
             anchors = actors.isEmpty ? (song.map { [$0] } ?? []) : actors + (song.map { [$0] } ?? [])
         case .info:
-            anchors = []
+            anchors = SceneInfoCard.anchors
         case .upNext:
             anchors = viewModel.nextEpisode == nil ? [] : ["upNext"]
         case .watchParty:
@@ -1000,7 +1065,7 @@ struct ScenePanelView: View {
         case .scene:
             return contentFocusAnchorCandidates(for: tab).contains(id)
         case .info:
-            return false
+            return SceneInfoCard(rawValue: id) != nil
         case .upNext:
             return id == "upNext" && viewModel.nextEpisode != nil
         case .watchParty:

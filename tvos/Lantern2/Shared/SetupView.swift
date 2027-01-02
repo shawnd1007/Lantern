@@ -3,12 +3,55 @@ import SwiftUI
 struct SetupView: View {
     let profile: String
     var onChange: (Bool) async -> Bool
-    @State private var choice = "Real-Debrid"
+    var body: some View {
+        #if os(tvOS)
+        // Each destination owns its draft. Returning from the system picker
+        // must never reset the selection or reuse another provider's fields.
+        List {
+            Section("Choose a connection") {
+                ForEach(Choice.allCases, id: \.self) { option in
+                    NavigationLink(option.rawValue) {
+                        SetupConnectionForm(profile: profile, onChange: onChange, choice: option)
+                    }
+                    .accessibilityIdentifier("setup.option." + option.rawValue)
+                }
+            }
+        }
+        .navigationTitle("Quick Setup")
+        #else
+        SetupConnectionForm(profile: profile, onChange: onChange)
+        #endif
+    }
+
+    enum Choice: String, CaseIterable {
+        case realdebrid = "Real-Debrid", torbox = "TorBox", news = "Usenet"
+        case rdNews = "Real-Debrid + Usenet", tbNews = "TorBox + Usenet"
+        var provider: QuickSetup.Provider? {
+            switch self {
+            case .realdebrid, .rdNews: return .realdebrid
+            case .torbox, .tbNews: return .torbox
+            case .news: return nil
+            }
+        }
+        var includesNews: Bool { self == .news || self == .rdNews || self == .tbNews }
+    }
+}
+
+private struct SetupConnectionForm: View {
+    let profile: String
+    var onChange: (Bool) async -> Bool
+    #if os(tvOS)
+    let choice: SetupView.Choice
+    @Environment(\.dismiss) private var dismiss
+    #else
+    @State private var choice = SetupView.Choice.realdebrid
+    @State private var initialized = false
+    #endif
     @State private var key = ""
     @State private var account = NewsAccount()
     @State private var status = ""
     @State private var busy = false
-    @State private var hasDebrid = false
+    @State private var connected = [QuickSetup.Provider]()
     @State private var hasNews = false
     @State private var missing = [String]()
     @State private var confirming = false
@@ -17,18 +60,24 @@ struct SetupView: View {
     var body: some View {
         Form {
             Section {
+                #if os(iOS)
                 Picker("Connection", selection: $choice) {
-                    ForEach(["Real-Debrid", "Usenet", "Both"], id: \.self) { Text($0) }
+                    ForEach(SetupView.Choice.allCases, id: \.self) { Text($0.rawValue).tag($0) }
                 }
-                if choice != "Usenet" {
-                    SecureField("Real-Debrid API key", text: $key)
-                    Text("Adds AIOMetadata and Cinemeta for titles, plus Torrentio RD and AIOStreams for playback. Your key is shared with Real-Debrid, Torrentio and hosted AIOStreams.")
+                #endif
+                if let provider = choice.provider {
+                    SecureField("\(provider.name) API key", text: $key)
+                        .accessibilityIdentifier("setup.key." + provider.rawValue)
+                    Text("Adds AIOMetadata and Cinemeta for titles, plus Torrentio and AIOStreams for playback. Connecting shares your key with \(provider.name), Torrentio, hosted AIOStreams and StremThru.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
-                if choice != "Real-Debrid" {
+                if choice.includesNews {
                     SecureField("Newshosting username", text: $account.user)
+                        .accessibilityIdentifier("setup.news.user")
                     SecureField("Newshosting password", text: $account.password)
+                        .accessibilityIdentifier("setup.news.password")
                     SecureField("DrunkenSlug API key", text: $account.apiKey)
+                        .accessibilityIdentifier("setup.news.apiKey")
                 }
                 Button {
                     busy = true
@@ -37,22 +86,35 @@ struct SetupView: View {
                 } label: {
                     Label("Connect and install add-ons", systemImage: "bolt.fill")
                 }
-                if !missing.isEmpty && choice == "Real-Debrid" && key.isEmpty {
+                .accessibilityIdentifier("setup.connect")
+                #if os(tvOS)
+                Button("Back") { dismiss() }
+                    .accessibilityIdentifier("setup.back")
+                if let provider = choice.provider, connected.contains(provider), key.isEmpty {
+                    Button("Test and repair " + provider.name + " add-ons with saved key") {
+                        busy = true
+                        status = "Checking manifests and testing AIOStreams discovery…"
+                        operation = Task { await connect(useSavedKey: true) }
+                    }
+                }
+                #else
+                if !missing.isEmpty && key.isEmpty {
                     Button("Retry " + missing.joined(separator: " and ") + " with saved key") {
                         busy = true
                         status = "Checking providers…"
                         operation = Task { await connect(useSavedKey: true) }
                     }
                 }
-                if !status.isEmpty { Text(status).font(.callout) }
+                #endif
+                if !status.isEmpty { Text(status).font(.callout).accessibilityIdentifier("setup.status") }
             } header: {
                 #if os(tvOS)
-                Text("Quick Setup")
+                Text(choice.rawValue)
                 #else
                 Text("Sources for this profile")
                 #endif
             } footer: {
-                Text("Setup creates a separate AIOMetadata configuration without your service keys. Keys stay in this device’s Keychain. You can disconnect a source here at any time.")
+                Text("Setup creates a separate AIOMetadata configuration without your service keys. Keys are saved in this device’s Keychain. You can disconnect a source here at any time.")
             }
             #if os(iOS)
             Section {
@@ -61,39 +123,75 @@ struct SetupView: View {
                 }
             }
             #endif
-            if hasDebrid || hasNews {
+            if !connected.isEmpty || hasNews {
                 Section("On this device") {
-                    if hasDebrid { Label("Real-Debrid", systemImage: "checkmark.circle.fill") }
+                    ForEach(connected, id: \.self) { Label($0.name, systemImage: "checkmark.circle.fill") }
                     if hasNews { Label("Usenet", systemImage: "checkmark.circle.fill") }
                     Button("Disconnect preset…", role: .destructive) { confirming = true }
                         .confirmationDialog("Remove saved credentials?", isPresented: $confirming) {
-                            if hasDebrid { Button("Disconnect Real-Debrid", role: .destructive) { remove(true) } }
-                            if hasNews { Button("Remove all indexers and disconnect the preset server", role: .destructive) { remove(false) } }
+                            ForEach(connected, id: \.self) { provider in
+                                Button("Disconnect \(provider.name)", role: .destructive) { remove(provider) }
+                            }
+                            if hasNews { Button("Remove all indexers and disconnect the preset server", role: .destructive) { remove(nil) } }
                         }
                 }
             }
         }
         .textInputAutocapitalization(.never).autocorrectionDisabled()
         .disabled(busy)
-        .onAppear(perform: refresh)
-        .onChange(of: choice) { _, _ in status = "" }
-        .onDisappear { operation?.cancel() }
+        .onAppear {
+            refresh()
+            #if os(iOS)
+            if !initialized {
+                initialized = true
+                if connected == [.torbox] { choice = .torbox }
+            }
+            #endif
+        }
+        #if os(iOS)
+        .onChange(of: choice) { _, _ in
+            key = ""
+            status = ""
+            refresh()
+        }
         .navigationTitle("Quick Setup")
+        #else
+        .navigationTitle(choice.rawValue)
+        #endif
+        .onDisappear { operation?.cancel() }
     }
 
     private func refresh() {
-        let config = try? QuickSetup.read(profile)
-        hasDebrid = config != nil
-        missing = config.map { saved in
-            [ManagedSource.torrent, .library].filter { !saved.installed.contains($0.alias) }.map(\.rawValue)
-        } ?? []
+        connected = []
+        missing = []
+        for provider in QuickSetup.Provider.allCases {
+            guard let saved = try? QuickSetup.read(profile, provider: provider) else { continue }
+            connected.append(provider)
+            if provider == choice.provider {
+                missing = ManagedSource.allCases.filter {
+                    $0.provider == provider && !saved.installed.contains($0.alias)
+                }.map(\.rawValue)
+            }
+        }
         hasNews = (try? NewsAccount.isEnabled(profile)) == true
     }
 
-    private func remove(_ debrid: Bool) {
+    private func remove(_ provider: QuickSetup.Provider?) {
         do {
-            if debrid { try QuickSetup.save(nil, profile) }
+            if let provider {
+                try QuickSetup.save(nil, profile, provider: provider)
+                #if os(tvOS)
+                try QuickSetup.save(nil, profile, provider: provider, pending: true)
+                #endif
+            }
             else { try NewsAccount.save(nil, profile) }
+            #if os(tvOS)
+            if profile == ProfileSettings.activeProfileScope {
+                let removed = Set(provider?.aliases ?? [NewsAccount.alias])
+                let preferences = CinemetaCatalogRepository.configuredStreamAddonPreferences.filter { !removed.contains($0.url) }
+                CinemetaCatalogRepository.setConfiguredStreamAddonPreferences(preferences)
+            }
+            #endif
             status = "Disconnected"
             refresh()
             Task { _ = await onChange(false) }
@@ -104,32 +202,84 @@ struct SetupView: View {
         defer { busy = false }
         var result = [String]()
         do {
-            if choice != "Real-Debrid" { try account.validate() }
-            if choice != "Usenet" {
-                let previous = try QuickSetup.read(profile)
+            if choice.includesNews && !useSavedKey { try account.validate() }
+            if let provider = choice.provider {
+                let previous = try QuickSetup.read(profile, provider: provider)
                 let input = useSavedKey ? (previous?.key ?? "") : key
-                let setup = try await QuickSetup.configure(input, consent: true, previous: previous, request: QuickSetup.send)
+                #if os(tvOS)
+                let pending = try QuickSetup.read(profile, provider: provider, pending: true)
+                #else
+                let pending: QuickSetup? = nil
+                #endif
+                let setup = try await QuickSetup.configure(input, provider: provider, consent: true, previous: previous, pending: pending, request: QuickSetup.send)
                 try Task.checkCancellation()
-                guard !setup.ready.isEmpty else {
-                    result.append("Torrentio RD and AIOStreams were unavailable. No changes were made.")
-                    status = result.joined(separator: " · ")
+                #if os(tvOS)
+                guard profile == ProfileSettings.activeProfileScope else { return }
+                // Avoid overwriting a disconnect or a different setup completed while awaiting network I/O.
+                let current = try QuickSetup.read(profile, provider: provider)
+                let currentPending = try QuickSetup.read(profile, provider: provider, pending: true)
+                guard current?.key == previous?.key, current?.installed == previous?.installed,
+                      current?.libraryPath == previous?.libraryPath, current?.pendingLibraryPath == previous?.pendingLibraryPath,
+                      current?.discoveryEnabled == previous?.discoveryEnabled,
+                      currentPending?.key == pending?.key,
+                      currentPending?.pendingLibraryPath == pending?.pendingLibraryPath else {
+                    status = "This connection changed. Reopen Quick Setup and retry."
                     return
                 }
-                var config = setup.config
-                // A transient outage on retry must not remove a working add-on.
-                let keep = previous?.key == config.key ? (previous?.installed ?? []) : []
-                config.installed = QuickSetup.aliases.filter { setup.ready.contains($0) || keep.contains($0) }
-                try QuickSetup.save(config, profile)
+                try QuickSetup.save(setup.pendingConfig, profile, provider: provider, pending: true)
+                guard !setup.ready.isEmpty else {
+                    status = setup.diagnostic ?? "No add-ons responded. Your saved settings are unchanged."
+                    return
+                }
+                try QuickSetup.save(setup.config, profile, provider: provider)
                 key = ""
                 refresh()
                 status = "Installing add-ons…"
                 let metadata = await onChange(true)
-                let names = [ManagedSource.torrent, .library].filter { config.installed.contains($0.alias) }.map(\.rawValue)
+                try Task.checkCancellation()
+                guard profile == ProfileSettings.activeProfileScope else { return }
+                let disabled = CinemetaCatalogRepository.configuredStreamAddonPreferences.filter { !$0.enabled }.map(\.url)
+                for source in ManagedSource.allCases where source.provider == provider {
+                    if setup.ready.contains(source.alias) {
+                        if disabled.contains(source.alias) {
+                            result.append(source.rawValue + " is disabled in Add-ons")
+                        } else if setup.diagnostic == nil || source == .torrent || source == .torboxTorrent {
+                            result.append(source.rawValue + " verified")
+                        }
+                    } else if setup.config.installed.contains(source.alias) {
+                        result.append("Kept previous " + source.rawValue)
+                    } else if source == .torrent || source == .torboxTorrent {
+                        result.append("Torrentio unavailable. Retry with saved key.")
+                    }
+                }
+                if let warning = setup.diagnostic { result.append(warning) }
+                if !metadata { result.append("AIOMetadata unavailable") }
+                #else
+                guard !setup.ready.isEmpty else {
+                    result.append("Torrentio and AIOStreams were unavailable. No changes were made.")
+                    status = result.joined(separator: " · ")
+                    return
+                }
+                let config = setup.config
+                try QuickSetup.save(config, profile, provider: provider)
+                key = ""
+                refresh()
+                status = "Installing add-ons…"
+                let metadata = await onChange(true)
+                let names = ManagedSource.allCases.filter { config.installed.contains($0.alias) }.map(\.rawValue)
                 result.append("Installed " + ((metadata ? ["AIOMetadata", "Cinemeta"] : ["Cinemeta"]) + names).joined(separator: ", "))
                 if !metadata { result.append("AIOMetadata unavailable") }
                 if !missing.isEmpty { result.append(missing.joined(separator: ", ") + " unavailable") }
+                #endif
             }
-            if choice != "Real-Debrid" {
+            if choice.includesNews && !useSavedKey {
+                #if os(tvOS)
+                guard UsenetSettings.isEnabled() else {
+                    result.append("Usenet is off. To connect, enable it in Settings → Integrations → Usenet.")
+                    status = result.joined(separator: " · ")
+                    return
+                }
+                #endif
                 try await account.check()
                 try Task.checkCancellation()
                 try NewsAccount.save(account, profile)
@@ -149,18 +299,32 @@ struct SetupView: View {
 enum ManagedSource: String, CaseIterable {
     case torrent = "Torrentio RD"
     case library = "AIOStreams"
+    case torboxTorrent = "Torrentio TB"
+    case torboxLibrary = "AIOStreams TB"
     case news = "Usenet"
+
+    var provider: QuickSetup.Provider? {
+        switch self {
+        case .torrent, .library: return .realdebrid
+        case .torboxTorrent, .torboxLibrary: return .torbox
+        case .news: return nil
+        }
+    }
 
     var alias: String {
         switch self {
         case .torrent: return QuickSetup.torrent
         case .library: return QuickSetup.aio
+        case .torboxTorrent: return QuickSetup.torboxTorrent
+        case .torboxLibrary: return QuickSetup.torboxLibrary
         case .news: return NewsAccount.alias
         }
     }
 
     static func enabled(for profile: String) -> [Self] {
-        let installed = (try? QuickSetup.read(profile))?.installed ?? []
+        let installed = QuickSetup.Provider.allCases.flatMap { provider in
+            (try? QuickSetup.read(profile, provider: provider))?.installed ?? []
+        }
         // Keep a failing account visible so the picker can explain a Keychain error.
         let news: Bool
         do { news = try NewsAccount.isEnabled(profile) }
@@ -171,10 +335,10 @@ enum ManagedSource: String, CaseIterable {
     func uninstall(profile: String) throws {
         if self == .news {
             try NewsAccount.save(nil, profile)
-        } else if var config = try QuickSetup.read(profile) {
+        } else if let provider, var config = try QuickSetup.read(profile, provider: provider) {
             config.installed.removeAll { $0 == alias }
-            if self == .library { config.libraryPath = nil }
-            try QuickSetup.save(config.installed.isEmpty ? nil : config, profile)
+            if self == .library || self == .torboxLibrary { config.libraryPath = nil }
+            try QuickSetup.save(config.installed.isEmpty ? nil : config, profile, provider: provider)
         }
     }
 
@@ -182,7 +346,7 @@ enum ManagedSource: String, CaseIterable {
         if self == .news { return await NewsAccount.discover(video, profile: profile) }
         let config: QuickSetup
         do {
-            guard let saved = try QuickSetup.read(profile), saved.installed.contains(alias) else {
+            guard let provider, let saved = try QuickSetup.read(profile, provider: provider), saved.installed.contains(alias) else {
                 return NewsDiscovery(rows: [], rawCount: 0, diagnostic: "Reconnect in Quick Setup.", state: .skipped)
             }
             config = saved

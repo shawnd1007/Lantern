@@ -42,7 +42,56 @@ struct UsenetSavedServer: Codable, Identifiable, Equatable, Hashable {
     }
 }
 
+/// Cancel only Usenet traffic, including a diagnostic that outlived its settings screen.
+final class UsenetNetworkLifetime {
+    private var observers: [NSObjectProtocol] = []
+
+    init(cancel: @Sendable @escaping () -> Void) throws {
+        for name in [UsenetSettings.disabled, ProfileSettings.activeProfileChangedNotification] {
+            observers.append(NotificationCenter.default.addObserver(forName: name, object: nil, queue: nil) { _ in cancel() })
+        }
+        guard UsenetSettings.isEnabled(), !Task.isCancelled else { throw CancellationError() }
+    }
+
+    deinit { for observer in observers { NotificationCenter.default.removeObserver(observer) } }
+}
+
 enum UsenetSettings {
+    // Local profile preference, deliberately outside the credential, preset and sync payloads.
+    static let enabledKey = "nuvio.tv.settings.integrations.usenetEnabled"
+    static let disabled = Notification.Name("nuvio.usenet.disabled")
+
+    static func isIndexerPlugin(id: String, name: String) -> Bool {
+        [id, name].contains { value in
+            let normalized = value.lowercased().filter { $0.isLetter || $0.isNumber }
+            return normalized.contains("usenetdirect") || normalized.hasPrefix("newznab") || normalized == "usenet"
+        }
+    }
+
+    static func isEnabled(store: UserDefaults = ProfileSettings.current) -> Bool {
+        store.object(forKey: enabledKey) as? Bool ?? true
+    }
+
+    @MainActor
+    static func setEnabled(_ enabled: Bool, store: UserDefaults = ProfileSettings.current) {
+        store.set(enabled, forKey: enabledKey)
+        guard store === ProfileSettings.current else { return }
+        if !enabled {
+            NotificationCenter.default.post(name: disabled, object: nil)
+            UsenetAvailabilityChecker.shared.cancelChecks()
+            UsenetEngineManager.shared.disable()
+        }
+        StreamsRepository.shared.resetForProfileChange()
+    }
+
+    static func download(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        let session = URLSession(configuration: .ephemeral)
+        defer { session.invalidateAndCancel() }
+        let lifetime = try UsenetNetworkLifetime { session.invalidateAndCancel() }
+        defer { withExtendedLifetime(lifetime) {} }
+        return try await session.data(for: request)
+    }
+
     static let serversKey = "nuvio.tv.settings.integrations.usenetServers"
     static let profileKey = "nuvio.tv.settings.integrations.usenetProfile"
     static let preferOwnServersKey = "nuvio.tv.settings.integrations.usenetPreferOwnServers"
@@ -323,6 +372,7 @@ enum UsenetSettings {
     /// the same one. `UsenetConnectionPool` lets neighbouring servers with the same priority
     /// share the articles.
     static func servers(for spec: UsenetStreamSpec, store: UserDefaults = ProfileSettings.current) -> [UsenetServerConfig] {
+        guard isEnabled(store: store) else { return [] }
         if spec.nzbURL.scheme == "ember-nzb" { return configuredServers(store: store) }
         let own = configuredServers(store: store)
         if prefersOwnServers(store: store), !own.isEmpty { return own }

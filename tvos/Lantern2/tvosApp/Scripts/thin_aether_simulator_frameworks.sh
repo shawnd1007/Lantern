@@ -20,7 +20,8 @@ if [ -z "$arch" ]; then
     exit 1
 fi
 
-source_root="${SRCROOT}/../Vendor/FFmpegBuild/Sources"
+source_root="${BUILD_DIR%/Build/Products}/SourcePackages/artifacts/ffmpegbuild-spm"
+if [ ! -d "$source_root" ]; then source_root="${LANTERN_FFMPEG_ARTIFACTS:-$source_root}"; fi
 app_frameworks_dir=""
 if [ -n "${FRAMEWORKS_FOLDER_PATH:-}" ]; then
     app_frameworks_dir="${TARGET_BUILD_DIR}/${FRAMEWORKS_FOLDER_PATH}"
@@ -30,7 +31,7 @@ if [ -z "$app_frameworks_dir" ]; then
     app_frameworks_dir="${TARGET_BUILD_DIR}/${app_wrapper}/Frameworks"
 fi
 
-for xcframework in "${source_root}"/AetherLib*.xcframework; do
+for xcframework in "${source_root}"/AetherLib*/AetherLib*.xcframework; do
     framework_name="$(basename "$xcframework" .xcframework)"
     source_framework="${xcframework}/tvos-arm64_x86_64-simulator/${framework_name}.framework"
     source_binary="${source_framework}/${framework_name}"

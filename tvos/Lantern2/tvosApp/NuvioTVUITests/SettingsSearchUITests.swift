@@ -13,6 +13,69 @@ import XCTest
 /// sidebar. It skips rather than choose a profile or change a setting.
 @MainActor
 final class SettingsSearchUITests: XCTestCase {
+    func testBuildChangesAppearOnceAndReturnFocusToHome() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-nuvio.auth.skippedLogin", "YES"]
+        app.launch()
+        let button = app.buttons["lantern-changes-close"]
+        XCTAssertTrue(button.waitForExistence(timeout: 25), "Use a fresh build 51 installation.")
+        XCTAssertTrue(waitForFocus(within: button, timeout: 5))
+        for title in ["Playback info", "Next episodes", "Quick Setup"] {
+            XCTAssertTrue(app.staticTexts[title].exists)
+        }
+        attachScreenshot(named: "Lantern 51 changes")
+        XCUIRemote.shared.press(.select)
+        XCTAssertTrue(button.waitForNonExistence(timeout: 5))
+        try openTab("Library", in: app)
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(app.collectionViews["Sidebar"].waitForExistence(timeout: 20))
+        XCTAssertFalse(button.waitForExistence(timeout: 4))
+    }
+
+    func testQuickSetupProviderFormsAndBack() throws {
+        continueAfterFailure = false
+        let app = XCUIApplication()
+        app.launchArguments = ["-nuvio.auth.skippedLogin", "YES"]
+        app.launch()
+        try openSettings(in: app)
+        for title in ["Integrations", "Manage Add-ons", "Quick Setup"] {
+            let button = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 10))
+            selectTVElement(button, in: app)
+        }
+        for name in ["Real-Debrid", "TorBox", "Usenet", "Real-Debrid + Usenet", "TorBox + Usenet"] {
+            // SwiftUI lists focus the containing cell, not its nested button.
+            let option = app.cells.containing(.button, identifier: "setup.option." + name).firstMatch
+            XCTAssertTrue(option.waitForExistence(timeout: 5))
+            selectTVElement(option, in: app)
+            let fields = app.descendants(matching: .any)
+            if name != "Usenet" {
+                let provider = name.hasPrefix("TorBox") ? "torbox" : "realdebrid"
+                XCTAssertTrue(fields.matching(identifier: "setup.key." + provider).firstMatch.waitForExistence(timeout: 5))
+            }
+            if name.contains("Usenet") {
+                for field in ["user", "password", "apiKey"] {
+                    XCTAssertTrue(fields.matching(identifier: "setup.news." + field).firstMatch.waitForExistence(timeout: 5))
+                }
+            }
+            selectTVElement(app.cells.containing(.button, identifier: "setup.connect").firstMatch, in: app)
+            let expected = name.contains("Usenet") ? "Newshosting" : name
+            let message = app.staticTexts.matching(NSPredicate(
+                format: "identifier == 'setup.status' AND label CONTAINS %@", expected
+            )).firstMatch
+            XCTAssertTrue(message.waitForExistence(timeout: 5))
+            if name == "TorBox" {
+                selectTVElement(app.cells.containing(.button, identifier: "setup.back").firstMatch, in: app)
+            } else {
+                XCUIRemote.shared.press(.menu)
+            }
+            XCTAssertTrue(option.waitForExistence(timeout: 5))
+            XCTAssertTrue(waitForFocus(within: option, timeout: 5))
+        }
+    }
+
     func testUsenetConfigurationEditors() throws {
         continueAfterFailure = false
         let app = XCUIApplication()
@@ -224,15 +287,20 @@ final class SettingsSearchUITests: XCTestCase {
     }
 
     private func openTab(_ name: String, in app: XCUIApplication) throws {
+        let changes = app.buttons["lantern-changes-close"]
         let sidebar = app.collectionViews["Sidebar"]
         let profilePicker = app.staticTexts.matching(
             NSPredicate(format: "label BEGINSWITH[c] %@ AND label CONTAINS[c] %@", "Who", "watching")
         ).firstMatch
         let shown = XCTNSPredicateExpectation(
-            predicate: NSPredicate { _, _ in sidebar.exists || profilePicker.exists },
+            predicate: NSPredicate { _, _ in sidebar.exists || profilePicker.exists || changes.exists },
             object: nil
         )
         _ = XCTWaiter.wait(for: [shown], timeout: 20)
+        if changes.waitForExistence(timeout: 2) {
+            XCUIRemote.shared.press(.menu)
+            XCTAssertTrue(sidebar.waitForExistence(timeout: 10))
+        }
         if profilePicker.exists {
             throw XCTSkip("The app asks who's watching; run on a new install, which opens the guest profile.")
         }

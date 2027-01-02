@@ -3,6 +3,23 @@ import UIKit
 import Combine
 import AetherEngine
 
+/// A live handoff settles only after the current player clock advances.
+struct LiveHandoffProgressWitness {
+    private var generation: UInt64?
+    private var position: Int64?
+
+    mutating func observe(generation: UInt64, position: Int64, eligible: Bool) -> Bool {
+        guard eligible, position >= 0 else { self = Self(); return false }
+        guard self.generation == generation, let previous = self.position else {
+            self.generation = generation
+            self.position = position
+            return false
+        }
+        self.position = position
+        return position > previous
+    }
+}
+
 struct PlaybackCompletionIdentity: Equatable {
     let titleID: String
     let contentType: String
@@ -133,6 +150,7 @@ final class PlaybackSessionCoordinator: ObservableObject {
     private var isHandoffInProgress = false
     private var handoffTargetSeconds: Double?
     private var handoffStartedAtUptime: TimeInterval?
+    private var liveHandoffProgress = LiveHandoffProgressWitness()
     private var userStopped = false
     /// Suppress progress saves / watched marks during backend handoff.
     private(set) var isProgressSaveSuspended = false
@@ -292,6 +310,8 @@ final class PlaybackSessionCoordinator: ObservableObject {
         requiresMPVAudioControls: Bool = false
     ) {
         PlaybackDiagnosticLogStore.shared.append(source: "Player", message: "Playback load started")
+        // Retire the previous source even when preview adoption or a failed load returns early.
+        releaseCacheSession()
         userStopped = false
         isHandoffInProgress = false
         isProgressSaveSuspended = false
@@ -405,7 +425,7 @@ final class PlaybackSessionCoordinator: ObservableObject {
         let aetherVersion = selectedBackend == .aether ? AetherEngine.version : "not-active"
         PlaybackDiagnosticLogStore.shared.append(
             source: "Player",
-            message: "backend=\(selectedBackend.rawValue) aetherVersion=\(aetherVersion) hybridDiskCache=\(cacheEligible ? "enabled" : "disabled")"
+            message: "backend=\(selectedBackend.rawValue) aetherVersion=\(aetherVersion) hybridDiskCachePreference=\(cacheEligible ? "enabled" : "disabled")"
         )
 
         let generation = loadGeneration
@@ -529,24 +549,7 @@ final class PlaybackSessionCoordinator: ObservableObject {
         aetherController.pausePlayback()
         aetherController.destroyPlayer()
 
-        var mpvRequest = request
-        if hasLiveTimeline {
-            mpvRequest.resumePositionSeconds = nil
-        } else if captured > 1 {
-            mpvRequest.resumePositionSeconds = captured
-        }
-        prepareForHandoff?(&mpvRequest)
-        lastRequest = mpvRequest
-        handoffTargetSeconds = mpvRequest.resumePositionSeconds
-        handoffStartedAtUptime = ProcessInfo.processInfo.systemUptime
-
-        let outgoingCacheToken = currentCacheSessionToken
-        currentCacheSessionToken = nil
-        if let outgoingCacheToken {
-            Task {
-                await PlaybackStreamCacheManager.shared.stopSession(token: outgoingCacheToken)
-            }
-        }
+        let mpvRequest = prepareEngineTransfer(request, seconds: captured, target: .mpv)
 
         loadGeneration += 1
         dispatchedLoadGeneration = nil
@@ -633,7 +636,6 @@ final class PlaybackSessionCoordinator: ObservableObject {
 
         if targetBackend == .aether, let preparedAether {
             aetherController = preparedAether
-            bindAetherCallbacks()
             _ = preparedAether.view
         }
 
@@ -643,27 +645,7 @@ final class PlaybackSessionCoordinator: ObservableObject {
         allowAutomaticFallback = false
         lastLoadError = nil
 
-        var targetRequest = request
-        if hasLiveTimeline {
-            targetRequest.resumePositionSeconds = nil
-        } else if capturedTime > 1 {
-            targetRequest.resumePositionSeconds = capturedTime
-        }
-        if targetBackend == .aether {
-            targetRequest.audioGainDB = 0
-        }
-        prepareForHandoff?(&targetRequest)
-        lastRequest = targetRequest
-        handoffTargetSeconds = targetRequest.resumePositionSeconds
-        handoffStartedAtUptime = ProcessInfo.processInfo.systemUptime
-
-        let outgoingCacheToken = currentCacheSessionToken
-        currentCacheSessionToken = nil
-        if let outgoingCacheToken {
-            Task {
-                await PlaybackStreamCacheManager.shared.stopSession(token: outgoingCacheToken)
-            }
-        }
+        let targetRequest = prepareEngineTransfer(request, seconds: capturedTime, target: targetBackend)
 
         let engineName = targetBackend == .aether ? "AetherEngine" : "MPVKit"
         let toast = L10n.format("player_switched_engine", fallback: "Switched to %@", engineName)
@@ -673,6 +655,7 @@ final class PlaybackSessionCoordinator: ObservableObject {
         loadGeneration += 1
         dispatchedLoadGeneration = nil
         let generation = loadGeneration
+        if targetBackend == .aether { bindAetherCallbacks() }
         selectBackend(targetBackend, toast: toast, pauseOutgoing: false)
         onAetherControllerChanged?(aetherController)
         onHandoffToast?(toast)
@@ -715,6 +698,19 @@ final class PlaybackSessionCoordinator: ObservableObject {
     func refreshHandoffState() {
         guard isHandoffInProgress else { return }
         let engine = activeEngine
+        if lastRequest?.isLiveStream == true {
+            let eligible = dispatchedLoadGeneration == loadGeneration
+                && engine.isPlayerPlaying && !engine.isPlayerLoading && !engine.isPlayerEnded
+                && engine.currentErrorMessage.isEmpty && !engine.isAtEndOfFile
+                && engine.hasFirstFrameReadyForDisplay
+            guard liveHandoffProgress.observe(generation: loadGeneration, position: engine.positionMs, eligible: eligible) else { return }
+            isHandoffInProgress = false
+            isProgressSaveSuspended = false
+            handoffTargetSeconds = nil
+            handoffStartedAtUptime = nil
+            liveHandoffProgress = LiveHandoffProgressWitness()
+            return
+        }
         guard !engine.isPlayerLoading, engine.durationMs > 0 else { return }
         let position = Double(engine.positionMs) / 1_000
         if let target = handoffTargetSeconds, target > 1,
@@ -816,6 +812,28 @@ final class PlaybackSessionCoordinator: ObservableObject {
         statusToast = nil
         aetherController?.destroyPlayer()
         mpvController.destroyPlayer()
+        releaseCacheSession()
+    }
+
+    private func prepareEngineTransfer(_ request: PlaybackLoadRequest, seconds: Double,
+                                       target: PlayerBackendKind) -> PlaybackLoadRequest {
+        liveHandoffProgress = LiveHandoffProgressWitness()
+        var next = request
+        if request.isLiveStream {
+            next.resumePositionSeconds = nil
+        } else if seconds > 1 {
+            next.resumePositionSeconds = seconds
+        }
+        if target == .aether { next.audioGainDB = 0 }
+        prepareForHandoff?(&next)
+        lastRequest = next
+        handoffTargetSeconds = next.resumePositionSeconds
+        handoffStartedAtUptime = ProcessInfo.processInfo.systemUptime
+        releaseCacheSession()
+        return next
+    }
+
+    private func releaseCacheSession() {
         let tokenToStop = currentCacheSessionToken
         currentCacheSessionToken = nil
         if let tokenToStop {
@@ -853,8 +871,14 @@ final class PlaybackSessionCoordinator: ObservableObject {
     }
 
     private func handleAetherTerminalError(_ message: String) {
-        guard !userStopped, !isHandoffInProgress else { return }
+        guard !userStopped else { return }
         guard activeBackend == .aether else { return }
+        // A failure during a manual switch still belongs to the new engine.
+        // Report it without starting another handoff while the first is settling.
+        if isHandoffInProgress {
+            lastLoadError = message
+            return
+        }
         guard allowAutomaticFallback else {
             print("[PlaybackCoordinator] terminal Aether error without fallback: \(message)")
             lastLoadError = message
@@ -907,19 +931,12 @@ final class PlaybackSessionCoordinator: ObservableObject {
             }
             var resolved = request
             resolved.videoURL = url
-            dispatchToEngine(resolved, on: backend, generation: generation)
+            dispatchToEngine(resolved, on: backend, generation: generation, route: .ticket)
             return
         }
         if Self.shouldUseHybridDiskCache(isEnabled: isDiskCacheEnabled, request: request) {
             let sessionToken = UUID().uuidString
-            let previousToken = currentCacheSessionToken
             currentCacheSessionToken = sessionToken
-            if let previousToken {
-                Task {
-                    await PlaybackStreamCacheManager.shared.stopSession(token: previousToken)
-                }
-            }
-
             Task { @MainActor [weak self] in
                 guard let self, !self.userStopped, self.loadGeneration == generation else {
                     await PlaybackStreamCacheManager.shared.stopSession(token: sessionToken)
@@ -945,22 +962,25 @@ final class PlaybackSessionCoordinator: ObservableObject {
                     await PlaybackStreamCacheManager.shared.stopSession(token: sessionToken)
                     return
                 }
-                self.dispatchToEngine(effectiveRequest, on: backend, generation: generation)
+                let usingCache = effectiveRequest.videoURL != request.videoURL
+                if !usingCache { self.releaseCacheSession() }
+                self.dispatchToEngine(effectiveRequest, on: backend, generation: generation,
+                                      route: usingCache ? .hybrid : .directAfterProbe)
             }
         } else {
-            let previousToken = currentCacheSessionToken
-            currentCacheSessionToken = nil
-            if let previousToken {
-                Task {
-                    await PlaybackStreamCacheManager.shared.stopSession(token: previousToken)
-                }
-            }
             dispatchToEngine(request, on: backend, generation: generation)
         }
     }
 
-    private func dispatchToEngine(_ request: PlaybackLoadRequest, on backend: PlayerBackendKind, generation: UInt64) {
+    private enum DeliveryRoute: String { case direct, hybrid, directAfterProbe, ticket }
+
+    private func dispatchToEngine(_ request: PlaybackLoadRequest, on backend: PlayerBackendKind,
+                                  generation: UInt64, route: DeliveryRoute = .direct) {
         guard !userStopped, loadGeneration == generation else { return }
+        PlaybackDiagnosticLogStore.shared.append(
+            source: "Player",
+            message: "load=\(generation) backend=\(backend.rawValue) route=\(route.rawValue) live=\(request.isLiveStream)"
+        )
         switch backend {
         case .aether:
             guard let aetherController else {

@@ -34,6 +34,82 @@ extension ScrubThumbnailProviding {
     var chapterThumbnailsUnavailableForCurrentSource: Bool { false }
 }
 
+/// Samples the playback clock after startup. A decoded frame can remain on
+/// screen indefinitely after the network stops delivering data.
+struct PlaybackStallMonitor {
+    enum Action { case none, buffering, reconnect, stable }
+    private var generation: UInt64?
+    private var position = 0.0
+    private var lastMotion = 0.0
+    private var healthySince = 0.0
+    private var lastPoll = 0.0
+    private var waitingForVideo = false
+    private var retryGraceUntil = 0.0
+    private var lastBufferedEnd = 0.0
+
+    mutating func observe(generation: UInt64, position: Double, uptime: Double,
+                          eligible: Bool, live: Bool, missingVideo: Bool = false,
+                          engineReconnecting: Bool = false, waitingForHTTP: Bool = false,
+                          bufferedEnd: Double = 0) -> Action {
+        defer { lastPoll = uptime }
+        guard eligible, position.isFinite else {
+            self.generation = nil
+            return .none
+        }
+        // Never count time spent suspended, seeking, or on an earlier load.
+        if self.generation != generation || uptime - lastPoll > 4 || waitingForVideo != missingVideo
+            || (!missingVideo && abs(position - self.position) > 5) {
+            waitingForVideo = missingVideo
+            self.generation = generation
+            self.position = position
+            retryGraceUntil = 0
+            lastBufferedEnd = bufferedEnd.isFinite ? bufferedEnd : 0
+            lastMotion = uptime
+            healthySince = uptime
+            return .none
+        }
+        // Audio may advance before the replacement video surface has a frame.
+        // Never let audio alone replenish the live retry budget.
+        if !missingVideo && (position - self.position >= 0.1 || position < self.position - 0.5) {
+            if uptime - lastMotion >= 2 || position < self.position { healthySince = uptime }
+            self.position = position
+            retryGraceUntil = 0
+            lastBufferedEnd = bufferedEnd.isFinite ? bufferedEnd : 0
+            lastMotion = uptime
+            if uptime - healthySince >= 30 {
+                healthySince = uptime
+                return .stable
+            }
+            return .none
+        }
+        let stalled = uptime - lastMotion
+        // The HTTP reader can wait 20 s for a response. Give it one poll to
+        // deliver before reopening. Keep the shorter deadline for decoder stalls.
+        let base: Double = live ? 8 : 15
+        if !live && waitingForHTTP {
+            retryGraceUntil = max(retryGraceUntil, lastMotion + 21)
+        }
+        if engineReconnecting {
+            // Preserve the grace across the transition back to playing.
+            retryGraceUntil = max(retryGraceUntil, lastMotion + base + 8)
+        }
+        // Count only growth in the engine's buffered timeline. A cached rate,
+        // speculative bytes, or the first nonzero sample cannot prove a refill.
+        if !live, bufferedEnd.isFinite, bufferedEnd > position,
+           bufferedEnd >= lastBufferedEnd + 0.25 {
+            if lastBufferedEnd > position {
+                retryGraceUntil = max(retryGraceUntil, min(uptime + 3, lastMotion + 26))
+            }
+            lastBufferedEnd = bufferedEnd
+        }
+        if stalled >= base && uptime >= retryGraceUntil {
+            self.generation = nil
+            return .reconnect
+        }
+        return stalled >= 2 ? .buffering : .none
+    }
+}
+
 struct LiveStreamFailoverPolicy {
     struct Decision: Equatable {
         let retryCurrent: Bool
@@ -182,6 +258,7 @@ final class PlaybackClock: ObservableObject {
 /// debug overlay itself rather than invalidating the full PlayerView tree.
 @MainActor
 final class PlaybackDebugHUDStore: ObservableObject {
+    @Published var statistics: PlaybackStatistics?
     @Published var info: PlaybackDebugInfo?
     @Published var reason: String = ""
     @Published var isVisible: Bool = false
@@ -393,6 +470,10 @@ class PlayerViewModel: ObservableObject {
     /// Live channels use a sliding timeline rather than a finite media duration.
     /// Expose that distinction so transport chrome can avoid a misleading scrubber.
     @Published private(set) var isLiveStream = false
+    @Published private(set) var pausedLiveSeekRange: ClosedRange<Double>?
+    private var pausedVODIsSeekable = false
+    private var pendingLiveSeek: (target: Double, createdAt: Date)?
+    var hasSeekTimeline: Bool { !isLiveStream || (status == .paused && pausedLiveSeekRange != nil) }
     /// Live EPG programme schedule supplied for IPTV channels (empty for addon Live TV / Stalker).
     @Published private(set) var liveProgrammes: [IPTVProgramme] = []
     /// Wall-clock start of the active live viewing session, used for elapsed live-edge display.
@@ -618,6 +699,8 @@ class PlayerViewModel: ObservableObject {
     var playbackDebugReason: String { debugHUDStore.reason }
     var isPlaybackDebugHUDVisible: Bool { debugHUDStore.isVisible }
     @Published private(set) var isPlaybackDebugEnabled = false
+    @Published private(set) var isPlaybackStatisticsEnabled = false
+    private var statisticsSource = PlaybackStatisticsSource()
     private var lastPlaybackDebugHUDRefreshUptime: TimeInterval = 0
     private static let playbackDebugHUDRefreshInterval: TimeInterval = 1.0
     @Published private(set) var trailerDiagnostics: String?
@@ -971,6 +1054,25 @@ class PlayerViewModel: ObservableObject {
     private var failoverTask: Task<Void, Never>?
     private var automaticExhausted = false
     private var reloadAttempts = 0
+    private var stallMonitor = PlaybackStallMonitor()
+    @Published private(set) var recoveringInPlace = false
+    private var interruptionBegan: TimeInterval?
+    private var lastRecoverySample: TimeInterval = 0
+
+    // No free-form engine strings, URLs, filenames or request headers.
+    private func recordRecovery(_ event: String, controller: PlaybackEngineControlling) {
+        var info = controller.playbackDebugInfo
+        applyDownloadSpeedSource(&info)
+        let now = ProcessInfo.processInfo.systemUptime
+        let elapsed = now - (interruptionBegan ?? now)
+        let measurements = String(format: "position=%.2fs duration=%.2fs buffer=%.2fs throughput=%.2fMbps elapsed=%.2fs",
+            Double(controller.positionMs) / 1000, Double(controller.durationMs) / 1000,
+            info.bufferSeconds, info.speedMbps, elapsed)
+        PlaybackDiagnosticLogStore.shared.append(source: "Player", message:
+            "Recovery \(event) engine=\(activeEngineKind) live=\(isLiveStream) attempt=\(reloadAttempts) \(measurements)")
+    }
+    private var pausedByRequest = false
+    private var refreshedCurrentSource = false
     @Published private(set) var isReloadingStream = false
     private static let maxReloadAttempts = 3
 
@@ -1013,6 +1115,9 @@ class PlayerViewModel: ObservableObject {
     private var loadWatchdogGraceGranted = false
     /// A source that hasn't started within this long is treated as dead.
     private let loadTimeoutSeconds: UInt64 = 30
+    /// Bounds only the search for a replacement live URL. A successful lookup
+    /// still gets the full engine startup window above.
+    var liveResolverTimeout: Duration = .seconds(20)
     /// Test hook to override the watchdog window sleep duration without changing reported seconds.
     var loadWatchdogSleepNanosecondsOverride: UInt64?
     /// Upper bound on cumulative startup waiting while an active P2P torrent swarm makes progress.
@@ -1108,6 +1213,7 @@ class PlayerViewModel: ObservableObject {
         mpv.onDidRestorePlayback = { [weak self, weak coordinator, weak mpv] in
             guard let self, let coordinator, let mpv, !self.didShutdown,
                   self.sessionCoordinator === coordinator, self.engine === mpv else { return }
+            self.beginAudioVerification()
             self.watchPartyEngineDidRestore()
         }
         if let aether = aetherController {
@@ -1119,6 +1225,7 @@ class PlayerViewModel: ObservableObject {
             aether.onDidRestorePlayback = { [weak self, weak coordinator, weak aether] in
                 guard let self, let coordinator, let aether, !self.didShutdown,
                       self.sessionCoordinator === coordinator, self.engine === aether else { return }
+                self.beginAudioVerification()
                 self.watchPartyEngineDidRestore()
             }
         }
@@ -1200,7 +1307,9 @@ class PlayerViewModel: ObservableObject {
         }
         sessionCoordinator.prepareForHandoff = { [weak self] req in
             guard let self else { return }
-            if let currentAudio = self.audioTracks.first(where: { $0.isSelected }) {
+            if self.sessionTrackSelection?.audio == nil,
+               SubtitleLanguagePreferences.preferredAudioLanguage(meta: self.activeMeta) == nil,
+               let currentAudio = self.audioTracks.first(where: { $0.isSelected }) {
                 let saved = PlayerTrackSelection.Audio(
                     id: currentAudio.id,
                     name: currentAudio.name,
@@ -1209,7 +1318,8 @@ class PlayerViewModel: ObservableObject {
                 )
                 self.rememberSessionAudio(saved)
             }
-            if let currentSubtitle = self.subtitles.first(where: { $0.isSelected }),
+            if self.sessionTrackSelection?.subtitle == nil,
+               let currentSubtitle = self.subtitles.first(where: { $0.isSelected }),
                (currentSubtitle.id != "off" || self.hasExplicitSubtitleSelection) {
                 let saved = Self.trackSelection(for: currentSubtitle)
                 self.rememberSessionSubtitle(saved)
@@ -1247,10 +1357,7 @@ class PlayerViewModel: ObservableObject {
                 }
             }
 
-            self.didApplySavedAudioSelection = false
-            self.didApplySavedSubtitleSelection = false
-            self.didApplyAudioPreference = false
-            self.didApplySubtitlePreference = false
+            self.beginAudioVerification()
             self.addedExternalSubtitleURLs = Set(self.sessionCoordinator.lastRequest?.externalSubtitles.map(\.url) ?? [])
             self.failedExternalSubtitleURLs = []
             self.didAddExternalSubtitles = true
@@ -1266,6 +1373,7 @@ class PlayerViewModel: ObservableObject {
     private func updateCoordinatorLoadError(_ error: String?) {
         let previousError = playbackStartupError
         if let error {
+            guard !isFailingOver, !pausedByRequest else { return }
             loadWatchdogTask?.cancel()
             loadWatchdogTask = nil
             isAwaitingStreamStart = false
@@ -1396,6 +1504,7 @@ class PlayerViewModel: ObservableObject {
 
         switch sessionCoordinator.switchEngine(to: backend, resumeSeconds: resumePosition) {
         case .switched, .alreadyActive:
+            beginAudioVerification()
             activeEngineKind = sessionCoordinator.activeBackend
             pendingResumeSeconds = isLiveStream ? nil : sessionCoordinator.lastRequest?.resumePositionSeconds
             didApplyResume = (pendingResumeSeconds ?? 0) > 5
@@ -1439,6 +1548,15 @@ class PlayerViewModel: ObservableObject {
     }
 
     func retryCurrentPlayback() {
+        guard !didShutdown, !isFailingOver else { return }
+        if !isStandalonePlaybackSession, reloadCurrentStream != nil, activeMeta != nil {
+            pausedByRequest = false
+            automaticExhausted = false
+            resetRecoveryBudget()
+            playbackStartupError = nil
+            attemptFailover(reason: "Couldn’t reconnect to the stream.", toast: nil, manualRetry: true)
+            return
+        }
         if automaticExhausted {
             automaticExhausted = false
             automaticQueue = nil
@@ -1528,6 +1646,14 @@ class PlayerViewModel: ObservableObject {
         automaticQueue = PlaybackStartupTiming.takeQueue(token: startupBenchmarkToken, sourceID: sourceID)
         automaticExhausted = false
         activeProviderName = automaticQueue?.provider ?? provider
+        let pick = PlaybackStartupTiming.takePick(token: startupBenchmarkToken, sourceID: sourceID)
+        let card = automaticQueue?.currentStream ?? pick?.stream
+        let selection = automaticQueue != nil || pick?.fallback == true ? "Automatic" : (pick == nil ? nil : "Manual")
+        statisticsSource = Self.statisticsSource(
+            url: url, meta: meta, filename: filename ?? card?.filename, description: card?.description,
+            name: card?.name, addon: card?.addonName, provider: activeProviderName ?? card?.playbackSourceKind,
+            selection: selection
+        )
         activeFilename = filename
         activeVideoSize = videoSize
         activeVideoHash = videoHash
@@ -1971,8 +2097,9 @@ class PlayerViewModel: ObservableObject {
         pausedForPostPlayTrailer = false
         trailerEndConfirmation.reset()
         isPlaybackDebugEnabled = ProfileSettings.current.bool(forKey: SettingsKey.playbackDebug)
+        debugHUDStore.statistics = nil
         lastPlaybackDebugHUDRefreshUptime = 0
-        PlaybackSpeedHistory.shared.reset()
+        if !recoveringInPlace { PlaybackSpeedHistory.shared.reset() }
         if isPlaybackDebugEnabled {
             var info = PlaybackDebugInfo(
                 player: "Selecting player…",
@@ -2008,6 +2135,13 @@ class PlayerViewModel: ObservableObject {
         self.liveStreamStartedAt = self.isLiveStream ? Date() : nil
         self.livePlaybackHasStarted = false
         self.liveBufferingBeganAt = nil
+        stallMonitor = PlaybackStallMonitor()
+        pausedByRequest = false
+        if !preserveSessionPreferences {
+            recoveringInPlace = false
+            interruptionBegan = nil
+            resetRecoveryBudget()
+        }
         self.status = .buffering
         self.isAwaitingStreamStart = true
         // A replaced file keeps the previous file's position/duration cached in
@@ -2020,9 +2154,17 @@ class PlayerViewModel: ObservableObject {
         self.clock.livePosition = 0
         self.clock.liveDuration = 0
         self.clock.liveBuffered = 0
+        pausedLiveSeekRange = nil
+        pausedVODIsSeekable = false
+        pendingLiveSeek = nil
+        stopRepeatingNudge(commit: false)
+        seekDebounceTask?.cancel()
+        seekDebounceTask = nil
         self.diskCachedBufferedPosition = 0
         self.diskCachedAheadFraction = 0
         self.diskCacheThroughputMbps = 0
+        self.diskCacheTotalBytes = 0
+        self.diskCachedBytes = 0
         self.diskCacheLowSpace = false
         self.diskCacheConcurrencyStr = ""
         self.diskCachePollTask?.cancel()
@@ -2167,7 +2309,11 @@ class PlayerViewModel: ObservableObject {
         self.nextEpisodeAutoHideDeadline = nil
         self.nextEpisodeAutoPlayDeadline = nil
         self.skipIntervalLoadTask?.cancel()
-        self.didApplySavedAudioSelection = effectiveSelection?.audio == nil
+        self.didApplySavedAudioSelection = false
+        verifyRenewedAudio = false
+        audioChoiceRequired = false
+        wasRetryingNatively = false
+        if preserveSessionPreferences && isFailingOver { beginAudioVerification() }
         self.didApplySavedSubtitleSelection = effectiveSelection?.subtitle == nil
         self.didApplyAudioPreference = false
         self.didApplySubtitlePreference = false
@@ -3788,7 +3934,8 @@ class PlayerViewModel: ObservableObject {
     /// source without tearing the player down. `episode` non-nil advances to a new
     /// episode (start from 0); nil keeps the current episode (used by the expired-
     /// link reload, which resumes from `resumeFrom`).
-    private func replaceStream(prepared: PreparedNextStream, episode: NuvioVideo?, resumeFrom: Double?) {
+    private func replaceStream(prepared: PreparedNextStream, episode: NuvioVideo?, resumeFrom: Double?,
+                               selection: String? = nil) {
         guard let meta = activeMeta else { return }
         PlaybackTimelineRecorder.record(.playbackLoadRequested, engine: activeEngineKind)
         cancelSourcesFetch()
@@ -3817,9 +3964,21 @@ class PlayerViewModel: ObservableObject {
         self.activeTrickplayURL = prepared.trickplayURL
         self.activeSourceID = prepared.sourceID
         automaticQueue = prepared.automaticQueue
+        let card = automaticQueue?.currentStream.flatMap { $0.id == prepared.sourceID ? $0 : nil }
+        statisticsSource = Self.statisticsSource(
+            url: prepared.url, meta: meta, filename: prepared.filename ?? card?.filename,
+            description: prepared.streamDescription ?? card?.description, name: prepared.streamName ?? card?.name,
+            addon: prepared.addonName ?? card?.addonName, provider: prepared.provider ?? card?.playbackSourceKind,
+            selection: automaticQueue == nil ? selection : "Automatic"
+        )
         automaticExhausted = false
         // A finite queue replaces the legacy three-reload budget. It never
         // rewinds, even when a stream starts and then fails during playback.
+        if episode != nil {
+            recoveringInPlace = false
+            interruptionBegan = nil
+            resetRecoveryBudget()
+        }
         if automaticQueue != nil || episode != nil {
             reloadAttempts = 0
             failedStreamURLs.removeAll()
@@ -3962,6 +4121,7 @@ class PlayerViewModel: ObservableObject {
                     && !vm.hasRenderedFirstFrame
                     && !vm.livePlaybackHasStarted
                     && !vm.hasProducedMidFilePosition
+                    && !vm.pausedByRequest
                     && !vm.didShutdown
                     && !vm.isFailingOver
                     && vm.activeStreamURL == targetURL
@@ -4009,6 +4169,7 @@ class PlayerViewModel: ObservableObject {
                 self.activeEngineKind = self.sessionCoordinator.activeBackend
                 self.currentLoadStarted = false
                 self.isAwaitingStreamStart = true
+                self.startLoadWatchdog()
                 return
             }
             guard self.reloadCurrentStream != nil else {
@@ -4116,10 +4277,98 @@ class PlayerViewModel: ObservableObject {
         )
     }
 
+    private func resetRecoveryBudget() {
+        reloadAttempts = 0
+        failedStreamURLs.removeAll()
+        retriedLiveURLs.removeAll()
+        refreshedCurrentSource = false
+    }
+
+    // A provider can rotate a signed URL. Use the same release after a fresh
+    // search, never a different episode or an additional Usenet grab.
+    nonisolated static func refreshedSource(in streams: [NuvioStream], id: String?,
+                                            addon: String?, filename: String?) -> NuvioStream? {
+        let eligible = streams.filter {
+            $0.unavailabilityReason == nil && !$0.isNotPlayable && !UsenetStreamSpec.isUsenetURL($0.directURL)
+        }
+        if let id, let exact = eligible.first(where: { $0.id == id }) { return exact }
+        guard let addon, !addon.isEmpty, let filename, !filename.isEmpty else { return nil }
+        let matches = eligible.filter { $0.addonName == addon && $0.filename == filename }
+        return matches.count == 1 ? matches.first : nil
+    }
+
+    private func reconnectCurrentSource(token: UUID, url: URL) async -> PreparedNextStream? {
+        let profile = manualSourceProfileID
+        guard profile == ProfileSettings.activeProfileID else { return nil }
+        let queue = automaticQueue
+        let outcome = await AutomaticPlaybackQueue.bounded(.seconds(10)) { [weak self] in
+            guard let self, let resolve = self.resolvePlaybackStream,
+                  let contentID = self.panelSourceContentId,
+                  self.activeSourceID != nil || self.activeFilename != nil else { return .failed }
+            let numbers = self.resolvedEpisodeNumbers
+            let rows = await StreamsRepository.shared.collectStreams(
+                type: self.panelSourceContentType, videoId: contentID, season: numbers?.season,
+                episode: numbers?.episode, forceRefresh: true
+            )
+            guard !Task.isCancelled, self.startupBenchmarkToken == token,
+                  ProfileSettings.activeProfileID == profile,
+                  let source = Self.refreshedSource(in: rows, id: self.activeSourceID,
+                                                    addon: self.activeAddonName, filename: self.activeFilename),
+                  let prepared = await resolve(source, contentID, self.panelSourceSubtitleLine, token)
+            else { return .failed }
+            return .ready(prepared)
+        }
+        guard !Task.isCancelled, startupBenchmarkToken == token, profile == ProfileSettings.activeProfileID else { return nil }
+        if case .ready(var fresh) = outcome {
+            recordRecovery("renewed release", controller: engine)
+            fresh.automaticQueue = queue
+            return fresh
+        }
+        recordRecovery("reopening original connection", controller: engine)
+        // A transient network loss can also interrupt discovery. Reopen the
+        // original HTTP connection once, keeping request headers and position.
+        return PreparedNextStream(url: url, cacheFileIdentity: activeCacheFileIdentity,
+            httpHeaders: activeHTTPHeaders, subtitleLine: subtitle, subtitles: pendingExternalSubtitles,
+            filename: activeFilename, addonName: activeAddonName, videoSize: activeVideoSize,
+            videoHash: activeVideoHash, provider: activeProviderName, bingeGroup: activeBingeGroup,
+            trickplayURL: activeTrickplayURL, sourceID: activeSourceID, automaticQueue: queue)
+    }
+
+    /// The live bridge commits a backup selection inside the resolver. Cancel
+    /// that task immediately on pause or timeout, before ending the wait.
+    /// A provider that ignores cancellation must not hold the player open.
+    private func resolveLiveBackup(
+        excluding urls: [String],
+        reload: @escaping (NuvioVideo?, [String]) async -> PreparedNextStream?
+    ) async -> PreparedNextStream? {
+        guard !Task.isCancelled else { return nil }
+        let episode = currentEpisodeVideo
+        let (results, continuation) = AsyncStream<PreparedNextStream>.makeStream(bufferingPolicy: .bufferingOldest(1))
+        let resolver = Task { @MainActor in
+            defer { continuation.finish() }
+            guard !Task.isCancelled, let stream = await reload(episode, urls), !Task.isCancelled else { return }
+            continuation.yield(stream)
+        }
+        let timeout = liveResolverTimeout
+        let timer = Task {
+            do { try await Task.sleep(for: timeout) } catch { return }
+            resolver.cancel()
+            continuation.finish()
+        }
+        defer { timer.cancel() }
+        return await withTaskCancellationHandler {
+            var iterator = results.makeAsyncIterator()
+            return await iterator.next()
+        } onCancel: {
+            resolver.cancel()
+            continuation.finish()
+        }
+    }
+
     /// A stream died or never started. Remember the position, pick the next
     /// viable source (excluding failed URLs), and switch silently. The error
     /// overlay only appears when every candidate is exhausted.
-    private func attemptFailover(reason: String, toast: String?) {
+    private func attemptFailover(reason: String, toast: String?, manualRetry: Bool = false) {
         guard !isFailingOver, !didShutdown, !automaticExhausted else { return }
         if Self.shouldSkipSourceFailoverForRenderedFrame(
             errorMessage: reason,
@@ -4164,6 +4413,21 @@ class PlayerViewModel: ObservableObject {
             failedURLs: failedStreamURLs,
             errorMessage: reason
         )
+        let currentURL = activeStreamURL.flatMap(URL.init(string:))
+        let reconnect = !isLiveStream && !refreshedCurrentSource && !didDetectReplacementStream
+            && (manualRetry || hasRenderedFirstFrame || hasProducedMidFilePosition)
+            && ["http", "https"].contains(currentURL?.scheme?.lowercased() ?? "")
+            && !UsenetStreamServer.isStreamURL(currentURL)
+            && currentURL != UsenetEngineManager.shared.activeStreamURL
+            && currentURL != TorrentEngineManager.shared.activeStreamURL
+            && !LiveStreamFailoverPolicy.isNonRetryableFormatError(reason)
+        if reconnect { refreshedCurrentSource = true }
+        if hasRenderedFirstFrame || hasProducedMidFilePosition || livePlaybackHasStarted {
+            recoveringInPlace = true
+            if interruptionBegan == nil { interruptionBegan = ProcessInfo.processInfo.systemUptime }
+        }
+        let action = reconnect || decision.retryCurrent ? "reopen" : "fallback"
+        recordRecovery(manualRetry ? "manual retry" : action, controller: engine)
         retriedLiveURLs = decision.retriedURLs
         failedStreamURLs = decision.failedURLs
 
@@ -4172,7 +4436,9 @@ class PlayerViewModel: ObservableObject {
         isSwitchingSource = true
         isAdvanceInFlight = false
         isAdvancingEpisode = false
-        switchingSourceMessage = "Trying next source…"
+        switchingSourceMessage = reconnect || decision.retryCurrent
+            ? "Buffering · Reconnecting…" : "Buffering · Trying next source…"
+        loadingStepMessage = switchingSourceMessage
         isAwaitingStreamStart = true
         hasProducedMidFilePosition = false
         reloadAttempts += 1
@@ -4201,31 +4467,40 @@ class PlayerViewModel: ObservableObject {
         if !isLiveStream, let activeSourceID, !excluded.contains(activeSourceID) {
             excluded.append(activeSourceID)
         }
+        let generation = sessionCoordinator.loadGeneration
+        let profile = ProfileSettings.activeProfileScope
         failoverTask = Task { @MainActor [weak self] in
             guard let self else {
                 PlaybackStartupTiming.cancel(token: startupToken)
                 return
             }
             defer {
-                self.isFailingOver = false
+                if !Task.isCancelled { self.isFailingOver = false }
                 // isSwitchingSource cleared in replaceStream / error paths
             }
             let result: PreparedNextStream?
-            if let queue = self.automaticQueue, !self.isLiveStream {
+            if reconnect, let currentURL {
+                if !manualRetry { try? await Task.sleep(for: .milliseconds(750)) }
+                guard !Task.isCancelled, self.startupBenchmarkToken == startupToken else { return }
+                result = await self.reconnectCurrentSource(token: startupToken, url: currentURL)
+            } else if let queue = self.automaticQueue, !self.isLiveStream, !manualRetry {
                 result = await ContentView.prepareAutomatic(queue, token: startupToken) {
                     self.switchingSourceMessage = $0
                 }
-            } else if self.manualSourceProfileID == ProfileSettings.activeProfileID || self.isLiveStream {
-                result = await reloadCurrentStream(currentEpisodeVideo, excluded)
+            } else if self.isLiveStream {
+                result = await self.resolveLiveBackup(excluding: manualRetry ? [] : excluded, reload: reloadCurrentStream)
+            } else if self.manualSourceProfileID == ProfileSettings.activeProfileID {
+                result = await reloadCurrentStream(currentEpisodeVideo, manualRetry ? [] : excluded)
             } else {
                 result = nil
             }
-            guard !self.didShutdown, self.startupBenchmarkToken == startupToken,
-                  PlaybackStartupTiming.isActive(token: startupToken) else {
+            guard !Task.isCancelled, !self.didShutdown, self.startupBenchmarkToken == startupToken else {
                 self.cancelStartupBenchmark(token: startupToken)
                 return
             }
-            guard !Task.isCancelled else {
+            guard self.sessionCoordinator.loadGeneration == generation,
+                  ProfileSettings.activeProfileScope == profile,
+                  PlaybackStartupTiming.isActive(token: startupToken) else {
                 self.cancelStartupBenchmark(token: startupToken)
                 self.isFailingOver = false
                 self.isReloadingStream = false
@@ -4233,21 +4508,21 @@ class PlayerViewModel: ObservableObject {
                 self.isAwaitingStreamStart = false
                 return
             }
-            guard let prepared = result else {
+            guard let prepared = result,
+                  UsenetSettings.isEnabled() || (!UsenetStreamServer.isStreamURL(prepared.url)
+                    && !UsenetStreamSpec.isUsenetURL(prepared.url.absoluteString)) else {
                 self.cancelLoadWatchdog()
                 self.cancelStartupBenchmark(token: startupToken)
                 self.isFailingOver = false
                 self.isReloadingStream = false
                 self.isSwitchingSource = false
                 self.isAwaitingStreamStart = false
+                self.recordRecovery("exhausted", controller: self.engine)
+                self.recoveringInPlace = false
+                self.interruptionBegan = nil
                 self.reloadAttempts = Self.maxReloadAttempts
                 self.automaticExhausted = self.automaticQueue != nil && !self.isLiveStream
                 self.status = .error(self.automaticExhausted ? AutomaticPlaybackQueue.exhaustedMessage : reason)
-                return
-            }
-            guard !Task.isCancelled,
-                  PlaybackStartupTiming.isActive(token: startupToken) else {
-                self.cancelStartupBenchmark(token: startupToken)
                 return
             }
             // Don't mark the new URL failed yet — the watchdog / error path will
@@ -4255,7 +4530,8 @@ class PlayerViewModel: ObservableObject {
             if let queue = prepared.automaticQueue, let provider = queue.provider {
                 self.showPlayerToast("Trying \(provider) · attempt \(queue.attempts)")
             }
-            self.replaceStream(prepared: prepared, episode: nil, resumeFrom: resume)
+            self.replaceStream(prepared: prepared, episode: nil, resumeFrom: self.isLiveStream ? nil : resume,
+                               selection: reconnect ? self.statisticsSource.selection : "Automatic")
         }
     }
 
@@ -4329,7 +4605,37 @@ class PlayerViewModel: ObservableObject {
         }
     }
 
+    private static func statisticsSource(url: URL, meta: NuvioMeta, filename: String?, description: String?,
+                                         name: String?, addon: String?, provider: String?, selection: String?) -> PlaybackStatisticsSource {
+        let live = isLiveStream(meta: meta, url: url)
+        let service: String?
+        if UsenetEngineManager.shared.activeStreamURL == url {
+            service = "Usenet"
+        } else if TorrentEngineManager.shared.activeStreamURL == url {
+            service = "P2P Torrent"
+        } else if PlexPlaybackSync.shared.item(for: url) != nil {
+            service = "Plex"
+        } else {
+            service = provider == nil || provider == "Direct" ? detectProviderName(url: url.host) : provider
+        }
+        return PlaybackStatisticsSource(
+            filename: filename, description: description, name: name, addon: addon,
+            provider: service, selection: selection, liveTitle: live ? meta.name : nil
+        )
+    }
+
+    func togglePlaybackStatistics() {
+        isPlaybackStatisticsEnabled.toggle()
+        if isPlaybackStatisticsEnabled {
+            updatePlaybackDebugHUD(from: engine, force: true)
+        } else {
+            debugHUDStore.statistics = nil
+        }
+    }
+
     func togglePlaybackDebugHUD() {
+        isPlaybackStatisticsEnabled = false
+        debugHUDStore.statistics = nil
         let current = ProfileSettings.current.bool(forKey: SettingsKey.playbackDebug)
         let newValue = !current
         ProfileSettings.current.set(newValue, forKey: SettingsKey.playbackDebug)
@@ -4366,6 +4672,12 @@ class PlayerViewModel: ObservableObject {
         var info = controller.playbackDebugInfo
         enrichDebugInfoWithSource(&info)
         applyDownloadSpeedSource(&info)
+        if isPlaybackStatisticsEnabled && !isSwitchingSource && !isAwaitingStreamStart {
+            let statistics = PlaybackStatistics(source: statisticsSource, info: info)
+            if statistics != debugHUDStore.statistics { debugHUDStore.statistics = statistics }
+        } else if debugHUDStore.statistics != nil {
+            debugHUDStore.statistics = nil
+        }
 
         let playbackStarted = controller.isPlayerPlaying
             || controller.hasCoherentTimeSample
@@ -4374,6 +4686,10 @@ class PlayerViewModel: ObservableObject {
         // Keep sampling the download speed even while the overlay is closed, so opening it later shows
         // the last 5 minutes of history recorded in the background.
         if playbackStarted {
+            if now - lastRecoverySample >= 15, interruptionBegan == nil, controller.isPlayerPlaying {
+                recordRecovery("sample", controller: controller)
+                lastRecoverySample = now
+            }
             PlaybackSpeedHistory.shared.record(info.speedMbps)
         }
 
@@ -4402,20 +4718,18 @@ class PlayerViewModel: ObservableObject {
     /// while the demuxer idles, so prefer it: P2P and Usenet by their engine download rate, the hybrid
     /// disk cache by its fill rate. Direct HTTP with no cache keeps the demuxer rate.
     private func applyDownloadSpeedSource(_ info: inout PlaybackDebugInfo) {
-        let demuxerMbps = info.speedMbps  // controller's rate (demuxer/native pull), before we override
         let mbps: Double
         let label: String
-        if TorrentEngineManager.shared.isStreaming, TorrentEngineManager.shared.activeStats.downloadRate > 0 {
+        if TorrentEngineManager.shared.isStreaming,
+           TorrentEngineManager.shared.activeStreamURL?.absoluteString == activeStreamURL {
             mbps = TorrentEngineManager.shared.activeStats.downloadRate * 8.0 / 1_000_000.0
             label = "P2P"
-        } else if UsenetEngineManager.shared.isStreaming, UsenetEngineManager.shared.activeStats.downloadRate > 0 {
+        } else if UsenetEngineManager.shared.isStreaming,
+                  UsenetEngineManager.shared.activeStreamURL?.absoluteString == activeStreamURL {
             mbps = UsenetEngineManager.shared.activeStats.downloadRate * 8.0 / 1_000_000.0
             label = "Usenet"
-        } else if diskCacheTotalBytes > 0 {
-            // Prefer the cache fill rate. When the cache isn't persisting (low disk paused, or lead
-            // satisfied) it reports 0 even though the pump is still pulling bytes from the network,
-            // so fall back to the demuxer pull rate instead of showing a false 0.
-            mbps = diskCacheThroughputMbps > 0 ? diskCacheThroughputMbps : max(0, demuxerMbps)
+        } else if diskCacheTotalBytes > 0, diskCacheThroughputMbps > 0 {
+            mbps = diskCacheThroughputMbps
             label = "cache"
         } else {
             return  // Direct HTTP / no cache: keep the demuxer rate the controller supplied.
@@ -4437,7 +4751,7 @@ class PlayerViewModel: ObservableObject {
                 info.provider = detail ?? kind?.rawValue ?? "Trailer"
             }
             info.server = Self.detectServerHost(url: activeStreamURL)
-            let (ext, _) = Self.detectFileInfo(filename: activeFilename, url: activeStreamURL, title: title)
+            let (ext, _) = Self.detectFileInfo(filename: activeFilename)
             info.fileExtension = ext
             info.fileName = "\(activeMeta?.name ?? title) (Preview)"
             if let diag = trailerDiagnostics, !diag.isEmpty {
@@ -4446,10 +4760,10 @@ class PlayerViewModel: ObservableObject {
                 }
             }
         } else {
-            info.addon = activeAddonName ?? Self.detectAddonName(url: activeStreamURL, title: title)
-            info.provider = activeProviderName ?? Self.detectProviderName(url: activeStreamURL)
+            info.addon = PlaybackStatisticsSource.label(activeAddonName) ?? "Unavailable"
+            info.provider = PlaybackStatisticsSource.label(activeProviderName) ?? Self.detectProviderName(url: activeStreamURL)
             info.server = Self.detectServerHost(url: activeStreamURL)
-            let (ext, name) = Self.detectFileInfo(filename: activeFilename, url: activeStreamURL, title: title)
+            let (ext, name) = Self.detectFileInfo(filename: activeFilename)
             info.fileExtension = ext
             info.fileName = name
             let resolvedSize = activeVideoSize ?? (diskCacheTotalBytes > 0 ? diskCacheTotalBytes : nil)
@@ -4494,9 +4808,9 @@ class PlayerViewModel: ObservableObject {
                 let stats = usenet.activeStats
                 info.provider = stats.kind == UsenetStreamSource.Kind.rar.rawValue ? "Usenet · RAR" : "Usenet"
                 if !stats.server.isEmpty { info.server = stats.server }
-                if !stats.fileName.isEmpty {
-                    info.fileName = (stats.fileName as NSString).lastPathComponent
-                    let ext = (stats.fileName as NSString).pathExtension
+                if let file = PlaybackStatisticsSource.label(stats.fileName) {
+                    info.fileName = file
+                    let ext = (file as NSString).pathExtension
                     if !ext.isEmpty { info.fileExtension = ext.uppercased() }
                 }
                 if stats.fileSize > 0 { info.size = Self.formatFileSize(stats.fileSize) }
@@ -4541,35 +4855,15 @@ class PlayerViewModel: ObservableObject {
 
     static func detectServerHost(url: String?) -> String {
         guard let urlStr = url, let host = URL(string: urlStr)?.host, !host.isEmpty else {
-            return "stream-au.energycdn.com"
+            return "Unavailable"
         }
         return host
     }
 
-    static func detectAddonName(url: String?, title: String?) -> String {
-        return "Comet"
-    }
-
-    static func detectFileInfo(filename: String?, url: String?, title: String?) -> (ext: String, name: String) {
-        if let filename, !filename.isEmpty {
-            let ns = filename as NSString
-            let ext = ns.pathExtension.isEmpty ? "mkv" : ns.pathExtension.lowercased()
-            let base = ns.deletingPathExtension
-            return (ext, base)
-        }
-        if let urlStr = url, let urlObj = URL(string: urlStr) {
-            let last = urlObj.lastPathComponent
-            if !last.isEmpty && last != "/" {
-                let ns = last as NSString
-                let ext = ns.pathExtension.isEmpty ? "mkv" : ns.pathExtension.lowercased()
-                let base = ns.deletingPathExtension
-                if !base.isEmpty && base.count > 3 {
-                    return (ext, base)
-                }
-            }
-        }
-        let cleanTitle = (title ?? "Top.Gun.Maverick").replacingOccurrences(of: " ", with: ".")
-        return ("mkv", "\(cleanTitle).2022.L")
+    static func detectFileInfo(filename: String?) -> (ext: String, name: String) {
+        guard let filename = PlaybackStatisticsSource.label(filename) else { return ("", "") }
+        let ns = filename as NSString
+        return (ns.pathExtension.lowercased(), ns.deletingPathExtension)
     }
 
     static func formatFileSize(_ size: Int64?) -> String {
@@ -4638,8 +4932,8 @@ class PlayerViewModel: ObservableObject {
         return false
     }
 
-    func pollForTesting(using controller: PlaybackEngineControlling) {
-        tick(engineOverride: controller)
+    func pollForTesting(using controller: PlaybackEngineControlling, uptime: TimeInterval? = nil) {
+        tick(engineOverride: controller, stallUptime: uptime)
     }
 
     func setAwaitingStreamStartForTesting(_ awaiting: Bool) {
@@ -4678,7 +4972,7 @@ class PlayerViewModel: ObservableObject {
         return sessionCoordinator.hasPresentedCurrentAetherLoad(generation: generation)
     }
 
-    private func tick(engineOverride: PlaybackEngineControlling? = nil) {
+    private func tick(engineOverride: PlaybackEngineControlling? = nil, stallUptime: TimeInterval? = nil) {
         guard !didShutdown else { return }
         watchPartyControls?.validateContext()
         guard !didShutdown else { return }
@@ -4750,7 +5044,7 @@ class PlayerViewModel: ObservableObject {
         )
 
         if let startupError = sessionCoordinator.lastLoadError {
-            guard !automaticExhausted, !isFailingOver, !isReloadingStream, !isSwitchingSource else { return }
+            guard !pausedByRequest, !automaticExhausted, !isFailingOver, !isReloadingStream, !isSwitchingSource else { return }
             let recoveredPlayback = (c.hasFirstFrameReadyForDisplay || c.isTransportPlaying)
                 && c.isPlayerPlaying
                 && !c.isPlayerLoading
@@ -4919,7 +5213,7 @@ class PlayerViewModel: ObservableObject {
                     let concurrency = await PlaybackStreamCacheManager.shared.activeConcurrencyMetrics()
                     let throughputMbps = await PlaybackStreamCacheManager.shared.activeThroughputMbps()
                     let lowSpace = await PlaybackStreamCacheManager.shared.activeDiskCacheLowSpace()
-                    guard let self else { return }
+                    guard let self, !Task.isCancelled else { return }
                     self.diskCachedAheadBytes = forward.bytesAhead
                     self.diskCachedAheadFraction = forward.fractionAhead
                     self.diskCacheLowSpace = lowSpace
@@ -4965,7 +5259,12 @@ class PlayerViewModel: ObservableObject {
         // selecting its native/software route. Prewarm only the software
         // extractor here; focused idle time must not publish a current-frame
         // thumbnail or create a visible preview card.
-        if isTimelineFocused,
+        // Reserve the connection for the current picture during startup,
+        // a thin buffer and reconnects. A deliberate scrub still runs on demand.
+        let protectPlayback = isAwaitingStreamStart || isReloadingStream || c.isPlayerLoading
+            || status == .buffering || (status == .playing && c.bufferedMs > 0
+                && Double(c.bufferedMs) / 1000 - rawCurrent < 5)
+        if !protectPlayback, isTimelineFocused,
            pendingSeekDelta == 0,
            isSeekPreviewEnabled,
            scrubThumbnailProvider?.supportsScrubThumbnails == true {
@@ -4973,8 +5272,10 @@ class PlayerViewModel: ObservableObject {
             sessionCoordinator.mpvController.prepareScrubThumbnailExtractor()
         }
 
-        if !isSeekPreviewEnabled {
+        if !isSeekPreviewEnabled || protectPlayback {
             suspendCoarseThumbnailWork()
+            speculativePrefetchTask?.cancel()
+            speculativePrefetchTask = nil
         } else if !isScrubbing,
            pendingSeekDelta == 0,
            (status == .playing || status == .paused),
@@ -5000,6 +5301,7 @@ class PlayerViewModel: ObservableObject {
         )
         // mpv hard-failed this source — try the next one before surfacing UI.
         if !c.currentErrorMessage.isEmpty,
+           !pausedByRequest,
            !isRecoverableAetherLoading,
            !skipRenderedStartupResyncError,
            !isFailingOver,
@@ -5040,7 +5342,7 @@ class PlayerViewModel: ObservableObject {
         let previousStatus = status
 
         if isLiveStream {
-            if c.isPlayerPlaying, !c.isPlayerLoading {
+            if c.isPlayerPlaying, !c.isPlayerLoading, c.hasFirstFrameReadyForDisplay {
                 livePlaybackHasStarted = true
                 if liveStreamStartedAt == nil {
                     liveStreamStartedAt = Date()
@@ -5053,7 +5355,12 @@ class PlayerViewModel: ObservableObject {
                 let livePos = latestTime.current.isFinite ? max(0, latestTime.current) : 0
                 let liveDur = latestTime.duration.isFinite ? max(0, latestTime.duration) : 0
                 let liveBuf = max(livePos, Double(max(0, c.bufferedMs)) / 1000.0)
-                if clock.livePosition != livePos { clock.livePosition = livePos }
+                if let pendingLiveSeek, abs(livePos - pendingLiveSeek.target) <= 2
+                    || Date().timeIntervalSince(pendingLiveSeek.createdAt) >= Self.explicitSeekSettleWindow {
+                    self.pendingLiveSeek = nil
+                }
+                let displayedPosition = pendingLiveSeek?.target ?? livePos
+                if clock.livePosition != displayedPosition { clock.livePosition = displayedPosition }
                 if clock.liveDuration != liveDur { clock.liveDuration = liveDur }
                 if clock.liveBuffered != liveBuf { clock.liveBuffered = liveBuf }
             }
@@ -5064,7 +5371,7 @@ class PlayerViewModel: ObservableObject {
         let isPresentingFrames = !isReplacementSlate
             && hasDispatchedCurrentLoad
             && (hasPresentedCurrentLoad || c.isPlayerPlaying || hasRenderedFirstFrame || time.current > 0.5)
-            && (c.hasFirstFrameReadyForDisplay || (c.isPlayerPlaying && !c.isPlayerLoading && positionAdvanced
+            && (c.hasFirstFrameReadyForDisplay || (!isLiveStream && c.isPlayerPlaying && !c.isPlayerLoading && positionAdvanced
                 && (c.videoFrameSize != .zero || c.durationMs > 0)))
         if isPresentingFrames {
             if !hasRenderedFirstFrame {
@@ -5102,8 +5409,70 @@ class PlayerViewModel: ObservableObject {
             && reloadCurrentStream != nil
             && reloadAttempts < Self.maxReloadAttempts
 
+        let canRecover = hasDispatchedCurrentLoad && !isStandalonePlaybackSession
+            && reloadCurrentStream != nil && watchPartyPlayerBridge == nil
+            && !isFailingOver && !isReloadingStream && !isSwitchingSource && !isAdvanceInFlight
+            && !pausedByRequest && !isScrubbing && !isHoldingSeek && pendingSeekDelta == 0
+            && seekDebounceTask == nil && !isPreSeekSettlingSample && !c.isAwaitingDisplaySwitch
+            && UIApplication.shared.applicationState == .active
+        if canRecover, isLiveStream, livePlaybackHasStarted, c.isPlayerEnded {
+            attemptFailover(reason: "The live connection ended unexpectedly.", toast: nil)
+            return
+        }
+        // A radio stream has no picture. For TV, wait for this load's own
+        // video signal, even when the engine already reports playing audio.
+        let missingVideo = isLiveStream && activeMeta?.type.lowercased() != "radio"
+            && !c.hasFirstFrameReadyForDisplay
+            && (livePlaybackHasStarted || (c.isPlayerPlaying && !c.isPlayerLoading))
+        // A truncated HTTP response can be reported as normal EOF. Do not
+        // complete the episode or advance when the last good sample is mid-file.
+        if canRecover, !isLiveStream, hasRenderedFirstFrame, !isReplacementSlate,
+           c.isPlayerEnded, !c.isPlayerLoading, let stable = lastStablePlaybackTime,
+           stable.duration >= 60, max(rawCurrent, stable.current) < stable.duration * 0.85 {
+            recordRecovery("early end", controller: c)
+            attemptFailover(reason: "The stream ended before playback finished.", toast: nil)
+            return
+        }
+        let nativeRetry = sampledEngineKind == .aether && c === engine
+            && aetherController?.isReconnectingForRecovery == true
+        if nativeRetry && !wasRetryingNatively { beginAudioVerification() }
+        wasRetryingNatively = nativeRetry
+        let httpVOD = !isLiveStream && (activeStreamURL?.hasPrefix("https://") == true
+            || activeStreamURL?.hasPrefix("http://") == true)
+        let bufferedEnd = Double(c.bufferedMs) / 1000
+        let stall = stallMonitor.observe(
+            generation: sampledLoadGeneration, position: rawCurrent, uptime: stallUptime ?? ProcessInfo.processInfo.systemUptime,
+            eligible: canRecover && (hasRenderedFirstFrame || missingVideo) && !c.isPlayerEnded
+                && (c.isTransportPlaying || c.isPlayerPlaying || c.isPlayerLoading || missingVideo || nativeRetry
+                    || (c.isAtEndOfFile && latestTime.duration > 0 && rawCurrent < latestTime.duration * 0.85)),
+            live: isLiveStream, missingVideo: missingVideo, engineReconnecting: nativeRetry,
+            waitingForHTTP: httpVOD && (c.isPlayerLoading || bufferedEnd <= rawCurrent + 1),
+            bufferedEnd: bufferedEnd
+        )
+        let now = ProcessInfo.processInfo.systemUptime
+        if stall == .buffering || stall == .reconnect {
+            if interruptionBegan == nil { interruptionBegan = now }
+            if now - lastRecoverySample >= 2 || stall == .reconnect {
+                recordRecovery(nativeRetry ? "native reconnect" : (missingVideo ? "waiting for video" : "clock stalled"), controller: c)
+                lastRecoverySample = now
+            }
+        } else if interruptionBegan != nil, canRecover, positionAdvanced, !missingVideo,
+                  c.isPlayerPlaying, !c.isPlayerLoading {
+            recordRecovery("motion resumed", controller: c)
+            interruptionBegan = nil
+            recoveringInPlace = false
+        }
+        if stall == .reconnect {
+            attemptFailover(reason: "The stream stopped responding.", toast: nil)
+            return
+        }
+        if stall == .stable { resetRecoveryBudget() }
         let engineStatus: PlayerStatus
-        if isFailingOver || isReloadingStream || isSwitchingSource {
+        if pausedByRequest && !isSwitchingSource && !isReloadingStream {
+            // Polls during a pause can still report playing, loading or EOF.
+            // Keep the remote usable and deal with transport errors on Play.
+            engineStatus = .paused
+        } else if isFailingOver || isReloadingStream || isSwitchingSource || stall == .buffering || missingVideo {
             engineStatus = .buffering
         } else if !c.currentErrorMessage.isEmpty, !isRecoverableAetherLoading, !skipRenderedStartupResyncError {
             let isEngineUnavailable = c.currentErrorMessage.contains("unavailable on this device") || c.currentErrorMessage.contains("AetherEngine is unavailable")
@@ -5145,6 +5514,7 @@ class PlayerViewModel: ObservableObject {
             positionAdvanced: positionAdvanced,
             pausedWithDuration: engineStatus == .paused && time.duration > 0 && !c.isPlayerLoading)
         if hasDispatchedCurrentLoad
+            && (!isLiveStream || c.hasFirstFrameReadyForDisplay || hasRenderedFirstFrame)
             && (hasPresentedCurrentLoad || hasRenderedFirstFrame || engineStatus == .playing || time.current > 0.5)
             && engineHasStarted {
             if isAwaitingStreamStart { isAwaitingStreamStart = false }
@@ -5165,6 +5535,9 @@ class PlayerViewModel: ObservableObject {
             && (engineStatus == .paused || isAwaitingCurrentLoadDispatch || isAwaitingAetherPresentation))
             ? .buffering
             : engineStatus
+        if latestStatus == .paused, hasDispatchedCurrentLoad {
+            refreshPausedSeekAvailability(using: c)
+        }
         let scenePollTransition = Self.scenePlaybackPollTransition(
             from: previousStatus,
             to: latestStatus,
@@ -5359,16 +5732,6 @@ class PlayerViewModel: ObservableObject {
             )
         }
 
-        // A genuine stream is playing: reset failover budget for the next
-        // independent failure later in the session.
-        if status == .playing,
-           !isLiveStream,
-           time.duration >= 60,
-           !didDetectReplacementStream {
-            reloadAttempts = 0
-            failedStreamURLs.removeAll()
-        }
-
         let displayedRate = watchPartyPlayerBridge == nil ? c.currentSpeed : watchPartyControls?.canonicalRate
         if let displayedRate, let latestSpeed = PlaybackSpeed(rawValue: displayedRate),
            latestSpeed.rawValue != playbackSpeed.rawValue {
@@ -5466,6 +5829,7 @@ class PlayerViewModel: ObservableObject {
         applySavedTrackSelectionsIfNeeded()
         guard c === engine else { return }
         applyAudioPreferenceIfNeeded()
+        verifyAudioAfterRecovery(observed: latestAudioTracks)
         applySubtitlePreferenceIfNeeded()
     }
 
@@ -5478,6 +5842,13 @@ class PlayerViewModel: ObservableObject {
         }
         recordWatchPartyTransportIntent()
         if routeWatchPartyControl(status == .ended ? .seekAndPlay(0) : .play) { return }
+        // Play can arrive inside the 450 ms tap debounce. Submit the seek first
+        // so Aether can defer resume until the selected frame has been reached.
+        if status == .paused && (isHoldingSeek || pendingSeekDelta != 0) {
+            stopRepeatingNudge(commit: true)
+        }
+        pausedLiveSeekRange = nil
+        pausedByRequest = false
         let shouldNotifySceneResume = showScenePanel && status == .paused
         scenePauseIntentPending = false
         scenePauseAlreadyNotified = false
@@ -5533,6 +5904,11 @@ class PlayerViewModel: ObservableObject {
             watchPartyLifecycle.suspend(engineWillPark: false)
             watchPartyControls?.setSuspended(true)
         } else if routeWatchPartyControl(.pause) { return }
+        pausedByRequest = true
+        if isFailingOver {
+            cancelPendingRecovery()
+            cancelStartupBenchmark()
+        }
         if !forBackground { recordWatchPartyTransportIntent() }
         let shouldNotifyScenePause = !forBackground && showScenePanel && status == .playing
         scenePauseIntentPending = true
@@ -5544,6 +5920,7 @@ class PlayerViewModel: ObservableObject {
         isAwaitingStreamStart = false
         hasRenderedFirstFrame = true
         status = .paused
+        refreshPausedSeekAvailability(using: engine)
         saveProgress(force: true, eventAction: .pause)
         cancelPauseOverlaySchedule()
         guard !forBackground else {
@@ -5553,7 +5930,7 @@ class PlayerViewModel: ObservableObject {
         showPauseOverlay = false
         // Show progress bar and transport controls when paused
         showControls = true
-        isTimelineFocused = true
+        isTimelineFocused = hasSeekTimeline
         schedulePauseOverlay()
         if shouldNotifyScenePause {
             sceneCoordinator.handlePlaybackPaused()
@@ -6251,7 +6628,8 @@ class PlayerViewModel: ObservableObject {
             _ = routeWatchPartyControl(engine.isTransportPlaying ? .pause : .play)
             return
         }
-        let dir = PlaybackToggleDirection(isTransportPlaying: engine.isTransportPlaying)
+        // MPV's playing sample can predate the pause by one polling interval.
+        let dir = PlaybackToggleDirection(isTransportPlaying: !pausedByRequest && engine.isTransportPlaying)
         transportTrace("source=PlayerViewModel.toggle outcome=normal direction=\(dir)")
         screensaverDebugLog("[ScreensaverDebug][PlayerVM] togglePlayPause() called: isTransportPlaying=\(engine.isTransportPlaying), direction=\(dir), status=\(status), time=\(time.current)")
         switch dir {
@@ -6642,8 +7020,8 @@ class PlayerViewModel: ObservableObject {
         if surfLiveChannelIfEligible(direction: direction) {
             return
         }
-        guard !isLiveStream else {
-            revealControls()
+        guard canSeekFromRemote else {
+            if isLiveStream { revealControls() }
             return
         }
         guard hasStartedPlayback, !isScrubbing, !showSettingsPanel, !showScenePanel, !isSceneDetailVisible else { return }
@@ -6706,26 +7084,18 @@ class PlayerViewModel: ObservableObject {
         let tickDelta = seekHoldDirection * (ratePerSecond * Self.seekRepeatInterval)
         pendingSeekDelta += tickDelta
 
-        let duration = playbackDuration
         let position = playbackPosition
-        if duration > 0 {
-            let target = min(max(position + pendingSeekDelta, 0), duration - 1)
-            pendingSeekDelta = target - position
-        }
+        pendingSeekDelta = clampedRemoteTarget(position + pendingSeekDelta) - position
 
         let targetPosition = position + pendingSeekDelta
         requestScrubThumbnail(at: targetPosition)
 
-        if showPauseOverlay {
+        if status == .paused {
             dismissPauseOverlay()
-            showControls = false
+            showControls = true
+            isTimelineFocused = true
         } else if showControls {
             scheduleControlsHide()
-            if status == .paused,
-               !isStandalonePlaybackSession,
-               !showSettingsPanel {
-                schedulePauseOverlay()
-            }
         }
     }
 
@@ -6754,6 +7124,53 @@ class PlayerViewModel: ObservableObject {
 
     // MARK: - Infuse-style scrubbing + D-pad seek accumulation
 
+    private func refreshPausedSeekAvailability(using controller: PlaybackEngineControlling) {
+        if !isLiveStream {
+            pausedVODIsSeekable = controller.canSeekOnDemand
+            return
+        }
+        let range = controller.seekableLiveRange.flatMap { range -> ClosedRange<Double>? in
+            guard range.lowerBound.isFinite, range.upperBound.isFinite,
+                  range.lowerBound >= 0, range.upperBound > range.lowerBound,
+                  range.upperBound < Double(Int64.max) / 1000 else { return nil }
+            return range
+        }
+        guard range != pausedLiveSeekRange else { return }
+        pausedLiveSeekRange = range
+        if range == nil {
+            stopRepeatingNudge(commit: false)
+            seekDebounceTask?.cancel()
+            seekDebounceTask = nil
+            pendingSeekDelta = 0
+            if isScrubbing { cancelScrub() }
+        }
+    }
+
+    private var canSeekFromRemote: Bool {
+        if isLiveStream { return hasSeekTimeline }
+        return status != .paused || !hasLoaded || pausedVODIsSeekable
+    }
+
+    private func clampedRemoteTarget(_ proposed: Double) -> Double {
+        if let range = pausedLiveSeekRange, isLiveStream {
+            return min(max(proposed, range.lowerBound), range.upperBound)
+        }
+        return max(0, playbackDuration > 0 ? min(proposed, playbackDuration - 1) : proposed)
+    }
+
+    private func seekFromRemote(to seconds: Double) {
+        guard canSeekFromRemote, seconds.isFinite else { return }
+        guard isLiveStream else {
+            seek(to: seconds, exact: status == .paused)
+            return
+        }
+        // Live DVR uses the session clock, never VOD progress or watched state.
+        let target = clampedRemoteTarget(seconds)
+        engine.seekToMs(Int64(target * 1000), exact: true)
+        pendingLiveSeek = (target, Date())
+        clock.livePosition = target
+    }
+
     private var hasStartedPlayback: Bool {
         status == .playing || status == .paused || time.duration > 0 || clock.duration > 0
     }
@@ -6773,11 +7190,13 @@ class PlayerViewModel: ObservableObject {
     }
 
     private var playbackPosition: Double {
-        clock.duration > 0 ? clock.position : time.current
+        if isLiveStream { return clock.livePosition }
+        return clock.duration > 0 ? clock.position : time.current
     }
 
     private var playbackDuration: Double {
-        clock.duration > 0 ? clock.duration : time.duration
+        if isLiveStream { return pausedLiveSeekRange?.upperBound ?? 0 }
+        return clock.duration > 0 ? clock.duration : time.duration
     }
 
     /// Computes velocity-aware scrub delta seconds from a pan movement increment.
@@ -6941,6 +7360,28 @@ class PlayerViewModel: ObservableObject {
     /// Coalesces high-frequency scrub updates into one decode at a time while
     /// showing fast feedback while moving, then refining the settled target.
     func requestScrubThumbnail(at seconds: Double) {
+        if isLiveStream {
+            // Aether reads the retained DVR segments. Never open a second
+            // connection to a live channel to manufacture a preview.
+            guard isSeekPreviewEnabled, activeEngineKind == .aether,
+                  let controller = aetherController, pausedLiveSeekRange != nil else { return }
+            pendingScrubThumbnailSeconds = seconds
+            guard scrubThumbnailTask == nil else { return }
+            let generation = scrubThumbnailGeneration
+            scrubThumbnailTask = Task { @MainActor [weak self] in
+                defer {
+                    if self?.scrubThumbnailGeneration == generation { self?.scrubThumbnailTask = nil }
+                }
+                while !Task.isCancelled, let self, let target = self.pendingScrubThumbnailSeconds {
+                    self.pendingScrubThumbnailSeconds = nil
+                    let image = await controller.engine.liveScrubThumbnail(atSessionSeconds: target)
+                    guard !Task.isCancelled, self.scrubThumbnailGeneration == generation,
+                          self.pausedLiveSeekRange != nil else { return }
+                    self.showMovingScrubThumbnail(image, for: target)
+                }
+            }
+            return
+        }
         let selectedBackend = activeEngineKind
         guard let selectedProvider = scrubThumbnailProvider,
               (isScrubbing || isHoldingSeek || pendingSeekDelta != 0 || isTimelineFocused),
@@ -7263,7 +7704,7 @@ class PlayerViewModel: ObservableObject {
 
     func beginScrub() {
         guard !isHoldingSeek, pendingSeekDelta == 0 else { return }
-        guard !isLiveStream, hasStartedPlayback, !showSettingsPanel, !showScenePanel, !isSceneDetailVisible else { return }
+        guard canSeekFromRemote, hasStartedPlayback, !showSettingsPanel, !showScenePanel, !isSceneDetailVisible else { return }
         guard status == .paused else { return }
         recordWatchPartyTransportIntent()
         hidePeek()
@@ -7276,9 +7717,9 @@ class PlayerViewModel: ObservableObject {
         scrubThumbnailInteractionToken &+= 1
         scrubThumbnail = nil
         scrubThumbnailTargetSeconds = nil
-        let position = playbackPosition
+        let position = clampedRemoteTarget(playbackPosition)
         scrubValue = position
-        scrubSnap = makeScrubSnap(from: position)
+        scrubSnap = isLiveStream ? nil : makeScrubSnap(from: position)
         clock.scrubTarget = position
         isScrubbing = true
         resetWheel()
@@ -7294,7 +7735,7 @@ class PlayerViewModel: ObservableObject {
         }
     }
 
-    func commitScrub(andPlay: Bool = true) {
+    func commitScrub(andPlay: Bool = false) {
         guard let target = scrubValue else {
             resetScrubSession()
             return
@@ -7306,7 +7747,7 @@ class PlayerViewModel: ObservableObject {
             return
         }
         let shouldPlay = andPlay || status == .playing
-        seek(to: target)
+        seekFromRemote(to: target)
         resetScrubSession()
         if shouldPlay {
             play()
@@ -7334,9 +7775,7 @@ class PlayerViewModel: ObservableObject {
     /// Coarse left/right jump while scrubbing.
     func scrubJump(_ seconds: Double) {
         guard isScrubbing, let target = scrubValue else { return }
-        let duration = playbackDuration
-        let proposed = target + seconds
-        let clamped = max(0, min(proposed, duration > 0 ? duration - 1 : proposed))
+        let clamped = clampedRemoteTarget(target + seconds)
         scrubSnap?.reset(to: clamped)
         publishScrub(clamped)
         restartScrubTimeout()
@@ -7545,9 +7984,7 @@ class PlayerViewModel: ObservableObject {
             scrubSnap = snap
             publishScrub(next)
         } else {
-            let proposed = target + delta
-            let clamped = max(0, min(proposed, duration > 0 ? duration - 1 : proposed))
-            publishScrub(clamped)
+            publishScrub(clampedRemoteTarget(target + delta))
         }
         restartScrubTimeout()
     }
@@ -7590,9 +8027,7 @@ class PlayerViewModel: ObservableObject {
         if delta < -.pi { delta += 2 * .pi }
         guard abs(delta) < 1.0 else { return }
         let seconds = -delta / (2 * .pi) * wheelSecondsPerRevolution
-        let duration = playbackDuration
-        let proposed = target + seconds
-        let clamped = max(0, min(proposed, duration > 0 ? duration - 1 : proposed))
+        let clamped = clampedRemoteTarget(target + seconds)
         // Fine-tuning goes to the exact second: no snapping, and the next swipe starts here.
         scrubSnap?.reset(to: clamped)
         publishScrub(clamped)
@@ -7688,9 +8123,9 @@ class PlayerViewModel: ObservableObject {
 
     /// Whether discrete directional seek (10s skip / hold-to-seek) can be performed from remote input.
     var canPerformDiscreteSeek: Bool {
-        status == .playing
+        (status == .playing || status == .paused)
             && hasStartedPlayback
-            && !isLiveStream
+            && canSeekFromRemote
             && !isScrubbing
             && !showSettingsPanel
             && !showScenePanel
@@ -7916,17 +8351,17 @@ class PlayerViewModel: ObservableObject {
     // MARK: D-pad discrete skip
 
     /// Discrete left/right press: skips a fixed increment (e.g. 10s) linearly per tap,
-    /// previewed in SeekHUD without thumbnail popup, debounced before committing.
+    /// previewed on the timeline, debounced before committing.
     func nudgeSeek(_ base: Double) {
         let direction: MoveCommandDirection = base < 0 ? .left : .right
         if surfLiveChannelIfEligible(direction: direction) {
             return
         }
-        guard !isLiveStream else {
-            revealControls()
+        guard canSeekFromRemote else {
+            if isLiveStream { revealControls() }
             return
         }
-        guard status == .playing else { return }
+        guard status == .playing || status == .paused else { return }
         guard hasStartedPlayback, !isScrubbing, !showSettingsPanel, !showScenePanel, !isSceneDetailVisible else { return }
         // Discrete tap: do not interrupt an active hold-to-seek session
         guard !isHoldingSeek else { return }
@@ -7944,16 +8379,15 @@ class PlayerViewModel: ObservableObject {
         // Linear accumulation: strictly 10s per tap, no runaway streak multiplier
         pendingSeekDelta += base
 
-        let duration = playbackDuration
         let position = playbackPosition
-        if duration > 0 {
-            let target = min(max(position + pendingSeekDelta, 0), duration - 1)
-            pendingSeekDelta = target - position
-        }
+        pendingSeekDelta = clampedRemoteTarget(position + pendingSeekDelta) - position
 
-        // Discrete skip does not show thumbnails
-        scrubThumbnail = nil
-        scrubThumbnailTargetSeconds = nil
+        if status == .paused, pendingSeekDelta != 0 {
+            requestScrubThumbnail(at: position + pendingSeekDelta)
+        } else {
+            scrubThumbnail = nil
+            scrubThumbnailTargetSeconds = nil
+        }
 
         // Left/right skip always dismisses the pause metadata sheet so SeekHUD /
         // transport can take over (same idea as Android onUserInteraction).
@@ -7994,7 +8428,7 @@ class PlayerViewModel: ObservableObject {
             dismissPauseOverlay()
         }
         let wasPlaying = status == .playing
-        seek(to: playbackPosition + delta)
+        seekFromRemote(to: playbackPosition + delta)
         if wasPlaying {
             play()
         }
@@ -8017,17 +8451,7 @@ class PlayerViewModel: ObservableObject {
     /// Handles a directional move command (left / right):
     /// Performs discrete linear skips (e.g. +10s, +20s, +30s) per tap/move event.
     func handleMoveSeek(direction: MoveCommandDirection) {
-        if surfLiveChannelIfEligible(direction: direction) {
-            return
-        }
-        guard !isLiveStream else {
-            revealControls()
-            return
-        }
-        guard status == .playing else { return }
-        guard hasStartedPlayback, !isScrubbing, !showSettingsPanel, !showScenePanel, !isSceneDetailVisible else { return }
-        guard !isHoldingSeek else { return }
-
+        guard direction == .left || direction == .right else { return }
         let delta = direction == .left ? -Double(seekStepSeconds) : Double(seekStepSeconds)
         nudgeSeek(delta)
     }
@@ -8843,11 +9267,11 @@ class PlayerViewModel: ObservableObject {
     private func applySavedTrackSelectionsIfNeeded() {
         guard let selection = pendingTrackSelection else { return }
 
-        if !didApplySavedAudioSelection, let audio = selection.audio {
+        if !didApplySavedAudioSelection, let audio = selection.audio, !audioTracks.isEmpty {
             let showLanguageOverride = activeMeta.flatMap { ShowAudioLanguageStore.canonicalKey(meta: $0) }
                 .flatMap { ShowAudioLanguageStore.getLanguage(for: $0) }
             let showPrefersDifferentLanguage: Bool
-            if showLanguageOverride != nil,
+            if !verifyRenewedAudio, showLanguageOverride != nil,
                let target = SubtitleLanguagePreferences.preferredAudioLanguage(meta: activeMeta) {
                 showPrefersDifferentLanguage = !audioTrackMatches(audio, language: target)
             } else {
@@ -8894,7 +9318,8 @@ class PlayerViewModel: ObservableObject {
     }
 
     private func applyAudioPreferenceIfNeeded() {
-        guard !didApplyAudioPreference, !didApplySavedAudioSelection, pendingTrackSelection?.audio == nil else { return }
+        guard !didApplyAudioPreference, !didApplySavedAudioSelection, pendingTrackSelection?.audio == nil,
+              !isStandalonePlaybackSession, !audioTracks.isEmpty else { return }
         guard let preferred = SubtitleLanguagePreferences.preferredAudioLanguage(meta: activeMeta) else {
             didApplyAudioPreference = true
             return
@@ -8902,7 +9327,8 @@ class PlayerViewModel: ObservableObject {
         guard let matchingTrack = audioTracks
             .enumerated()
             .compactMap({ offset, track -> (offset: Int, rank: Int, track: AudioTrack)? in
-                guard let rank = Self.audioTrackMatchRank(track, matches: preferred) else { return nil }
+                guard Self.audioRole(track.name) == .main,
+                      let rank = Self.audioTrackMatchRank(track, matches: preferred) else { return nil }
                 return (offset, rank, track)
             })
             .min(by: { ($0.rank, $0.offset) < ($1.rank, $1.offset) })?
@@ -8971,7 +9397,12 @@ class PlayerViewModel: ObservableObject {
     }
 
     private static func audioTrackMatchRank(_ track: AudioTrack, matches language: String) -> Int? {
-        SubtitleLanguagePreferences.trackMatchRank([track.language, track.languageName, track.name], target: language)
+        // An explicit track language outranks a conflicting title.
+        if !SubtitleLanguagePreferences.matches(track.language, target: language),
+           let declared = SubtitleLanguagePreferences.detectedTrackLanguage(from: [track.language]),
+           !SubtitleLanguagePreferences.matches(declared, target: language),
+           !declared.hasPrefix("Portuguese") { return nil }
+        return SubtitleLanguagePreferences.trackMatchRank([track.language, track.languageName, track.name], target: language)
     }
 
     private func selectFallbackTrackWhileWaitingForExternal(
@@ -9264,6 +9695,8 @@ class PlayerViewModel: ObservableObject {
         audioTracks = audioTracks.map { var t = $0; t.isSelected = (t.id == track.id); return t }
         handleAudioTrackChangedForGeneratedSubtitles()
         if persist {
+            verifyRenewedAudio = false
+            audioChoiceRequired = false
             saveAudioSelection(track)
             didApplySavedAudioSelection = true
             didApplyAudioPreference = true
@@ -9349,7 +9782,8 @@ class PlayerViewModel: ObservableObject {
                 kind: .embedded,
                 id: track.id,
                 name: track.name,
-                language: track.language
+                language: track.language,
+                forced: isForcedSubtitle(track)
             )
         }
     }
@@ -9523,70 +9957,102 @@ class PlayerViewModel: ObservableObject {
         return nil
     }
 
+    private enum AudioRole { case main, commentary, description }
+
+    private static func audioRole(_ name: String) -> AudioRole {
+        let title = name.lowercased()
+        if title.contains("commentary") || title.contains("commentaire") || title.contains("comentario") { return .commentary }
+        if title.contains("audio description") || title.contains("descriptive") || title.contains("described")
+            || title.contains("audiodes") || title.components(separatedBy: CharacterSet.alphanumerics.inverted).contains("ad") {
+            return .description
+        }
+        return .main
+    }
+
+    static func recoveryAudio(in tracks: [AudioTrack], name: String, language: String, languageName: String) -> AudioTrack? {
+        let role = audioRole(name)
+        guard let target = SubtitleLanguagePreferences.detectedTrackLanguage(from: [language, languageName, name]) else {
+            return nil
+        }
+        let eligible = tracks.filter { audioRole($0.name) == role && audioTrackMatchRank($0, matches: target) != nil }
+        return eligible.first { sameTrackText($0.name, name) }
+            ?? eligible.min { (audioTrackMatchRank($0, matches: target) ?? 2) < (audioTrackMatchRank($1, matches: target) ?? 2) }
+    }
+
     private func matchingAudioTrack(for saved: PlayerTrackSelection.Audio) -> AudioTrack? {
-        if let track = audioTracks.first(where: {
-            Self.sameTrackText($0.name, saved.name) &&
-            (Self.sameTrackText($0.language, saved.language) ||
-             SubtitleLanguagePreferences.matches($0.language, target: saved.language) ||
-             Self.sameTrackText($0.languageName, saved.languageName))
-        }) { return track }
-        if !saved.name.isEmpty,
-           let track = audioTracks.first(where: { Self.sameTrackText($0.name, saved.name) }) {
-            return track
+        Self.recoveryAudio(in: audioTracks, name: saved.name, language: saved.language, languageName: saved.languageName)
+    }
+
+    private var verifyRenewedAudio = false
+    private var wasRetryingNatively = false
+    private var audioMismatchSince: TimeInterval?
+    @Published var audioChoiceRequired = false
+
+    private func beginAudioVerification() {
+        verifyRenewedAudio = true
+        audioMismatchSince = nil
+        didApplySavedAudioSelection = false
+        didApplyAudioPreference = false
+        didApplySavedSubtitleSelection = false
+        didApplySubtitlePreference = false
+    }
+
+    static func canInspectRecoveryAudio(hasVideoFrame: Bool, isRadio: Bool,
+                                        isMPV: Bool, currentAudioTracksReady: Bool) -> Bool {
+        hasVideoFrame || (isRadio && isMPV && currentAudioTracksReady)
+    }
+
+    private func verifyAudioAfterRecovery(observed: [AudioTrack]) {
+        let canInspectTracks = Self.canInspectRecoveryAudio(
+            hasVideoFrame: hasRenderedFirstFrame, isRadio: activeMeta?.type.lowercased() == "radio",
+            isMPV: activeEngineKind == .mpv, currentAudioTracksReady: playerController.hasCurrentLoadAudioTracksReady
+        )
+        guard verifyRenewedAudio, !isStandalonePlaybackSession, watchPartyPlayerBridge == nil,
+              !wasRetryingNatively, !isSwitchingSource, !isReloadingStream, !isFailingOver,
+              !pausedByRequest, canInspectTracks,
+              !engine.isPlayerLoading, engine.isPlayerPlaying,
+              !externalAudioState.isActive else { return }
+        // Read the backend's observed selection, not selectAudio's optimistic UI update.
+        let selected = observed.filter { $0.isSelected }
+        let verified: Bool
+        if let saved = pendingTrackSelection?.audio {
+            verified = Self.recoveryAudio(in: selected, name: saved.name, language: saved.language,
+                                          languageName: saved.languageName) != nil
+        } else if let preferred = SubtitleLanguagePreferences.preferredAudioLanguage(meta: activeMeta) {
+            verified = selected.contains { Self.audioRole($0.name) == .main && Self.audioTrackMatchRank($0, matches: preferred) != nil }
+        } else {
+            verified = true
         }
-        if !saved.language.isEmpty,
-           let track = audioTracks.first(where: {
-               Self.sameTrackText($0.language, saved.language) ||
-               SubtitleLanguagePreferences.matches($0.language, target: saved.language) ||
-               SubtitleLanguagePreferences.matches($0.name, target: saved.language)
-           }) {
-            return track
+        if verified {
+            verifyRenewedAudio = false
+            return
         }
-        if !saved.languageName.isEmpty,
-           let track = audioTracks.first(where: { Self.sameTrackText($0.languageName, saved.languageName) }) {
-            return track
-        }
-        let hasMetadata = !saved.name.isEmpty || !saved.language.isEmpty || !saved.languageName.isEmpty
-        if let track = audioTracks.first(where: { track in
-            guard track.id == saved.id else { return false }
-            return !hasMetadata ||
-                Self.sameTrackText(track.name, saved.name) ||
-                Self.sameTrackText(track.language, saved.language) ||
-                Self.sameTrackText(track.languageName, saved.languageName)
-        }) { return track }
-        return nil
+        // Allow asynchronous selection and delayed metadata to settle first.
+        let now = ProcessInfo.processInfo.systemUptime
+        guard let since = audioMismatchSince else { audioMismatchSince = now; return }
+        guard now - since >= 1.5 else { return }
+        verifyRenewedAudio = false
+        pause()
+        audioChoiceRequired = true
+    }
+
+    func acceptReplacementAudio() {
+        if let track = audioTracks.first(where: { $0.isSelected }) { selectAudio(track) }
+        play()
     }
 
     private func matchingEmbeddedSubtitleTrack(for saved: PlayerTrackSelection.Subtitle) -> SubtitleTrack? {
-        let candidates = subtitles.filter { $0.id != "off" && $0.externalFilename.isEmpty }
-        if let track = candidates.first(where: {
-            Self.sameTrackText($0.name, saved.name) &&
-            (Self.sameTrackText($0.language, saved.language) ||
-             (saved.language != nil && SubtitleLanguagePreferences.matches($0.language, target: saved.language!)))
-        }) { return track }
-        if let name = saved.name, !name.isEmpty,
-           let track = candidates.first(where: { Self.sameTrackText($0.name, name) }) {
-            return track
+        let forced = saved.forced ?? Self.isForcedSubtitleLabel(saved.name ?? "")
+        let candidates = subtitles.filter {
+            $0.id != "off" && $0.externalFilename.isEmpty && Self.isForcedSubtitle($0) == forced
         }
-        if let language = saved.language, !language.isEmpty,
-           let track = candidates.first(where: {
-               Self.sameTrackText($0.language, language) ||
-               SubtitleLanguagePreferences.matches($0.language, target: language) ||
-               SubtitleLanguagePreferences.matches($0.name, target: language)
-           }) {
-            return track
+        guard let target = SubtitleLanguagePreferences.detectedTrackLanguage(from: [saved.language ?? "", saved.name ?? ""]) else {
+            return candidates.first { Self.sameTrackText($0.name, saved.name) }
         }
-        let hasMetadata = !(saved.name ?? "").isEmpty || !(saved.language ?? "").isEmpty
-        if let id = saved.id,
-           let track = candidates.first(where: { track in
-               guard track.id == id else { return false }
-               return !hasMetadata ||
-                   Self.sameTrackText(track.name, saved.name) ||
-                   Self.sameTrackText(track.language, saved.language)
-           }) {
-            return track
+        let matches = candidates.filter {
+            SubtitleLanguagePreferences.trackMatchRank([$0.language, $0.name], target: target) != nil
         }
-        return nil
+        return matches.first { Self.sameTrackText($0.name, saved.name) } ?? matches.first
     }
 
     private func audioTrack(_ track: AudioTrack, matches language: String) -> Bool {
@@ -10011,9 +10477,8 @@ class PlayerViewModel: ObservableObject {
         self.title = resolved.channel.name
         self.liveProgrammes = resolved.programmes
         self.liveStreamStartedAt = Date()
-        self.reloadAttempts = 0
-        self.retriedLiveURLs = []
-        self.failedStreamURLs = []
+        cancelPendingRecovery()
+        resetRecoveryBudget()
         IPTVLivePreviewHandoffStore.shared.beginFullscreenSession(channelID: resolved.channel.id)
         let prepared = PreparedNextStream(
             url: resolved.url,
@@ -10022,7 +10487,7 @@ class PlayerViewModel: ObservableObject {
             subtitles: [],
             filename: resolved.channel.name
         )
-        replaceStream(prepared: prepared, episode: nil, resumeFrom: nil)
+        replaceStream(prepared: prepared, episode: nil, resumeFrom: nil, selection: "Manual")
         presentLiveZapBanner(
             channel: resolved.channel,
             subtitle: resolved.backupLabel,
@@ -10195,7 +10660,7 @@ class PlayerViewModel: ObservableObject {
             if let meta = self.activeMeta {
                 BingeGroupStore.save(seriesId: meta.id, stream: stream)
             }
-            self.replaceStream(prepared: prepared, episode: nil, resumeFrom: resume)
+            self.replaceStream(prepared: prepared, episode: nil, resumeFrom: resume, selection: "Manual")
             if self.watchPartyPlayerBridge != nil {
                 await self.onWatchPartySourceChanged?()
             }
@@ -10208,7 +10673,19 @@ class PlayerViewModel: ObservableObject {
     /// Shared entry for a user-initiated switch: park the engine and put the
     /// player into a labelled loading state that stays up until the new stream
     /// actually starts.
+    private func cancelPendingRecovery() {
+        recoveringInPlace = false
+        interruptionBegan = nil
+        failoverTask?.cancel()
+        failoverTask = nil
+        isFailingOver = false
+        isReloadingStream = false
+        isSwitchingSource = false
+    }
+
     private func beginSourceSwitch(message: String) -> UUID {
+        cancelPendingRecovery()
+        resetRecoveryBudget()
         cancelPendingAdvanceResolution()
         let token = beginStartupBenchmark(title: activeMeta?.name ?? "")
         isSwitchingSource = true
@@ -11792,6 +12269,7 @@ private struct PlayerTrackSelection: Codable {
         var name: String?
         var language: String?
         var externalURL: String?
+        var forced: Bool?
     }
 
     struct AudioSync: Codable, Equatable {

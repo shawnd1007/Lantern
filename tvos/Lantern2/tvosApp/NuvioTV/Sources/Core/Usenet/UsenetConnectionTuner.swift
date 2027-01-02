@@ -374,7 +374,7 @@ actor UsenetConnectionTuner {
         var request = URLRequest(url: testNZBURL)
         request.timeoutInterval = 30
         do {
-            let (data, response) = try await URLSession.shared.data(for: request)
+            let (data, response) = try await UsenetSettings.download(request)
             guard (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty, data.count <= maxNZBBytes else {
                 throw UsenetTuneFailure.testData
             }

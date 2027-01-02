@@ -74,6 +74,13 @@ private final class QueueOwnershipFixture {
     }
 
     func restore() {
+        // The exercise can finish with a different profile on screen.
+        let original = ProfileSettings.store(for: profile)
+        ProviderCredentialStore.set(nil, forKey: SettingsKey.mdbListApiKey, in: original,
+                                    profileScope: profile, keychain: SystemProviderCredentialKeychain.shared,
+                                    notifyChange: false)
+        forgetClearedProviderCredentials(profileScope: profile)
+        TraktKeychainStorage.shared.removeSession(for: profile)
         LibraryStore.setActiveProfile(previousLibrary)
         if let previousSettings {
             ProfileSettings.setActiveProfile(previousSettings, isPrimary: previousPrimary)
@@ -120,10 +127,16 @@ private final class QueueOwnershipFixture {
                                                 store: store, tokenStorage: tokens)
             }
         case .mdbAPIKey:
-            // Activating a secondary profile marks its MDBList key as cleared, and the store
-            // ignores the legacy mirror seeded here for as long as the marker stays.
-            forgetClearedProviderCredentials(profileScope: profile)
-            store.set("api-key-\(suffix)", forKey: SettingsKey.mdbListApiKey)
+            // A legacy defaults mirror cannot supersede an already migrated
+            // Keychain value. Relink through the same store used by settings.
+            let key = "api-key-\(suffix)"
+            if !ProviderCredentialStore.set(key, forKey: SettingsKey.mdbListApiKey, in: store, profileScope: profile) {
+                // Unsigned test hosts cannot write Keychain items.
+                forgetClearedProviderCredentials(profileScope: profile)
+                store.set(key, forKey: SettingsKey.mdbListApiKey)
+            }
+            XCTAssertEqual(ProviderCredentialStore.string(forKey: SettingsKey.mdbListApiKey,
+                                                          in: store, profileScope: profile), key)
         }
         store.set(mode.source.rawValue, forKey: SettingsKey.traktLibrarySourceMode)
     }
@@ -138,7 +151,9 @@ private final class QueueOwnershipFixture {
         case .mdbOAuth:
             MdbListAuthStore.clearAuth(profileScope: profile, store: store, tokenStorage: tokens)
         case .mdbAPIKey:
-            store.removeObject(forKey: SettingsKey.mdbListApiKey)
+            ProviderCredentialStore.set(nil, forKey: SettingsKey.mdbListApiKey, in: store, profileScope: profile)
+            XCTAssertNil(ProviderCredentialStore.string(forKey: SettingsKey.mdbListApiKey,
+                                                        in: store, profileScope: profile))
         }
     }
 }

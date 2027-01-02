@@ -1,5 +1,70 @@
 import Foundation
 import SwiftUI
+import Security
+
+/// The curated guide is shared by profiles on this TV. Watch history stays per profile.
+/// Keep the complete snapshot together because stream and logo URLs can include account data.
+struct LanternGuideStore: Sendable {
+    let service: String
+    static let device = Self(service: "org.lanternplayer.tvos.live-guide.v1")
+
+    private func query(_ account: String) -> [String: Any] {
+        [kSecClass as String: kSecClassGenericPassword,
+         kSecAttrService as String: service,
+         kSecAttrAccount as String: account,
+         kSecAttrSynchronizable as String: false]
+    }
+
+    private func read(_ account: String) throws -> Data? {
+        var request = query(account)
+        request[kSecReturnData as String] = true
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(request as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = result as? Data else { throw CocoaError(.fileReadUnknown) }
+        return data
+    }
+
+    private func write(_ data: Data, to account: String) throws {
+        let key = query(account)
+        let fields: [String: Any] = [kSecValueData as String: data,
+                                    kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
+        var status = SecItemAdd(key.merging(fields) { _, new in new } as CFDictionary, nil)
+        if status == errSecDuplicateItem {
+            status = SecItemUpdate(key as CFDictionary, fields as CFDictionary)
+        }
+        guard status == errSecSuccess else { throw CocoaError(.fileWriteUnknown) }
+    }
+
+    func restore() throws -> LanternLineup? {
+        guard let manifest = try read("count") else { return nil }
+        guard let count = Int(String(decoding: manifest, as: UTF8.self)), (1...256).contains(count) else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        var bytes = Data()
+        for i in 0..<count {
+            guard let piece = try read("guide-\(i)") else { throw CocoaError(.fileReadCorruptFile) }
+            bytes.append(piece)
+        }
+        return try LanternLineup.decode((bytes as NSData).decompressed(using: .lzfse) as Data)
+    }
+
+    /// Only seed an empty store. A failed or interrupted write leaves no published manifest.
+    func seedIfMissing(_ lineup: LanternLineup) throws {
+        guard try read("count") == nil else { return }
+        guard lineup.isValid else { throw CocoaError(.fileReadCorruptFile) }
+        let bytes = try (JSONEncoder().encode(lineup) as NSData).compressed(using: .lzfse) as Data
+        let size = 3000
+        let count = (bytes.count + size - 1) / size
+        guard (1...256).contains(count) else { throw CocoaError(.fileWriteOutOfSpace) }
+        for i in 0..<count {
+            let piece = bytes.subdata(in: (i * size)..<min(bytes.count, (i + 1) * size))
+            try write(piece, to: "guide-\(i)")
+            guard try read("guide-\(i)") == piece else { throw CocoaError(.fileWriteUnknown) }
+        }
+        try write(Data(String(count).utf8), to: "count")
+    }
+}
 
 struct LanternStation: Identifiable, Codable, Hashable, Sendable {
     let id: String
@@ -36,9 +101,17 @@ struct LanternLineup: Codable, Sendable {
         return channels.filter { allowed.contains($0.id) } + (eventStations ?? [])
     }
 
-    // This target ships with no preset. Use the standard IPTV setup flow.
-    static let bundled: LanternLineup? = nil
-    static var installed: Bool { bundled != nil }
+    static let bundled: LanternLineup? = try? HouseholdBundle.current?.lineup()
+    static let current: LanternLineup? = {
+        if let bundled {
+            Task.detached(priority: .utility) {
+                try? LanternGuideStore.device.seedIfMissing(bundled)
+            }
+            return bundled
+        }
+        return try? LanternGuideStore.device.restore()
+    }()
+    static var installed: Bool { current != nil }
 
     static func decode(_ data: Data) throws -> LanternLineup {
         let lineup = try JSONDecoder().decode(Self.self, from: data)
@@ -79,11 +152,13 @@ final class LanternLiveTV {
     let guide = LanternChannelGuide()
     private var renewed: [String:URL] = [:]
     private var lastRenewal: Date?
+    private var lastRetryRefresh: TimeInterval?
+    private var refreshRevision: UInt64 = 0
     private var recent: [String] = []
     private var currentProfile = ""
 
     func start(profile: String) async {
-        guard let lineup = LanternLineup.bundled else { return }
+        guard let lineup = LanternLineup.current else { return }
         if currentProfile != profile {
             currentProfile = profile
             recent = []
@@ -95,30 +170,45 @@ final class LanternLiveTV {
     }
 
     private func refreshLinks(_ lineup: LanternLineup) async {
-        guard let playlist = lineup.refreshPlaylist else { return }
-        let allowed = Set(lineup.channels.compactMap(\.playlistID))
-        let config = URLSessionConfiguration.ephemeral
-        config.urlCache = nil
-        config.timeoutIntervalForResource = 30
-        let session = URLSession(configuration: config)
-        defer { session.invalidateAndCancel() }
+        guard lineup.refreshPlaylist != nil else { return }
         while !Task.isCancelled {
             if lastRenewal.map({ Date().timeIntervalSince($0) > 1800 }) ?? true {
-                do {
-                    let (data,response) = try await session.data(from: playlist)
-                    guard (response as? HTTPURLResponse)?.statusCode == 200, data.count < 8 * 1024 * 1024 else {
-                        throw URLError(.badServerResponse)
-                    }
-                    let next = try await Task.detached(priority: .utility) {
-                        try LanternLineup.renewedStreams(data, allowed: allowed)
-                    }.value
-                    guard !Task.isCancelled else { return }
-                    renewed.merge(next) { _, new in new }
-                    if next.count == allowed.count { lastRenewal = Date() }
-                } catch { /* Keep the last verified links, including the bundled first launch. */ }
+                await renewLinks(lineup, reconnecting: false)
             }
             try? await Task.sleep(for: .seconds(300))
         }
+    }
+
+    /// Recheck an expiring link on a playback failure, without delaying ordinary channel changes.
+    /// One playlist updates every eligible channel, so simultaneous failures share the cooldown.
+    private func renewLinks(_ lineup: LanternLineup, reconnecting: Bool) async {
+        guard let playlist = lineup.refreshPlaylist else { return }
+        if reconnecting {
+            let now = ProcessInfo.processInfo.systemUptime
+            if let lastRetryRefresh, now - lastRetryRefresh < 15 { return }
+            lastRetryRefresh = now
+        }
+        refreshRevision &+= 1
+        let revision = refreshRevision
+        let allowed = Set(lineup.channels.compactMap(\.playlistID))
+        let config = URLSessionConfiguration.ephemeral
+        config.urlCache = nil
+        config.timeoutIntervalForResource = reconnecting ? 5 : 30
+        let session = URLSession(configuration: config)
+        defer { session.invalidateAndCancel() }
+        do {
+            let response = try await IPTVBoundedDataDownloader.download(
+                URLRequest(url: playlist, cachePolicy: .reloadIgnoringLocalCacheData),
+                in: session, maximumBytes: 8 * 1024 * 1024
+            )
+            guard response.httpResponse.statusCode == 200 else { return }
+            let next = try await Task.detached(priority: .utility) {
+                try LanternLineup.renewedStreams(response.data, allowed: allowed)
+            }.value
+            guard !Task.isCancelled, revision == refreshRevision else { return }
+            renewed.merge(next) { _, new in new }
+            if next.count == allowed.count { lastRenewal = Date() }
+        } catch { /* Keep the last verified links, including the bundled first launch. */ }
     }
 
     private func url(for station: LanternStation) -> URL {
@@ -132,7 +222,7 @@ final class LanternLiveTV {
     }
 
     func play(_ id: String, using present: (URL, NuvioMeta, [String:String], [IPTVProgramme]) -> Void) {
-        guard let lineup = LanternLineup.bundled, let station = lineup.channels.first(where: { $0.id == id }) else { return }
+        guard let lineup = LanternLineup.current, let station = lineup.channels.first(where: { $0.id == id }) else { return }
         play(station, among: lineup.channels, eventOnly: false, using: present)
     }
 
@@ -140,7 +230,7 @@ final class LanternLiveTV {
                        using present: (URL, NuvioMeta, [String:String], [IPTVProgramme]) -> Void) {
         guard let event = guide.event(eventID), event.isLive, event.end > Date(),
               event.broadcasts.contains(where: { $0.id == id }),
-              let lineup = LanternLineup.bundled else { return }
+              let lineup = LanternLineup.current else { return }
         let allowed = Set(event.broadcasts.map(\.id))
         let choices = lineup.sportStations.filter { allowed.contains($0.id) }
         guard let station = choices.first(where: { $0.id == id }) else { return }
@@ -153,9 +243,13 @@ final class LanternLiveTV {
         let byID = Dictionary(uniqueKeysWithValues: stations.map { ($0.id, $0) })
         if !eventOnly { remember(id) }
         IPTVLivePlaybackBridge.shared.configure(
-            channels: stations.map(\.channel), favoriteChannelIDs: [], recentChannelIDs: eventOnly ? [] : recent,
+            channels: stations.map(\.channel), favoriteChannelIDs: eventOnly ? [] : Set(stations.map(\.id)), recentChannelIDs: eventOnly ? [] : recent,
             currentChannelID: id,
             guideProvider: { [weak self] in self?.guide.programmes(for: $0.id) ?? [] },
+            refreshForRetry: { [weak self] channel in
+                guard byID[channel.id]?.playlistID != nil, let lineup = LanternLineup.current else { return }
+                await self?.renewLinks(lineup, reconnecting: true)
+            },
             resolveStream: { [weak self] channel, backup, attempt in
                 guard let self, backup == 0, attempt == 0, let item = byID[channel.id] else { return nil }
                 return IPTVResolvedLiveStream(url: self.url(for: item), headers: [:], channel: channel,
@@ -200,7 +294,7 @@ struct LanternLiveScreen: View {
     let onPlay: (URL, NuvioMeta, [String:String], [IPTVProgramme]) -> Void
 
     var body: some View {
-        if let lineup = LanternLineup.bundled {
+        if let lineup = LanternLineup.current {
             LanternChannelGrid(channels: lineup.channels, groups: lineup.groups, nowPlaying: guide.nowPlaying,
                                onPlay: { LanternLiveTV.shared.play($0.id, using: onPlay) }, isActive: active)
         } else {

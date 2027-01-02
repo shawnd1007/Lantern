@@ -172,8 +172,9 @@ enum TraktConfig {
         if let scope = store.string(forKey: "nuvio.tv.profile.settings.profileID")?.trimmingCharacters(in: .whitespacesAndNewlines), !scope.isEmpty {
             return scope
         }
-        let active = ProfileSettings.activeProfileScope
-        return active.isEmpty ? "default" : active
+        // A profile suite may not yet have its identity marker during migration.
+        // The displayed profile does not own a different profile's store.
+        return ProfileSettings.credentialScope(for: store)
     }
 
     static func candidateScopes(for scope: String) -> [String] {
@@ -200,7 +201,7 @@ enum TraktConfig {
             }
         }
 
-        if store != .standard,
+        if store != .standard, ProfileSettings.isPrimaryProfileStore(store),
            let standardVal = UserDefaults.standard.string(forKey: SettingsKey.traktRedirectURI)?
             .trimmingCharacters(in: .whitespacesAndNewlines), !standardVal.isEmpty {
             store.set(standardVal, forKey: SettingsKey.traktRedirectURI)
@@ -274,7 +275,7 @@ enum TraktConfig {
             }
         }
 
-        if store != .standard,
+        if store != .standard, ProfileSettings.isPrimaryProfileStore(store),
            let standardVal = UserDefaults.standard.string(forKey: SettingsKey.traktClientID)?
             .trimmingCharacters(in: .whitespacesAndNewlines), !standardVal.isEmpty {
             store.set(standardVal, forKey: SettingsKey.traktClientID)
@@ -297,7 +298,7 @@ enum TraktConfig {
             }
         }
 
-        if store != .standard,
+        if store != .standard, ProfileSettings.isPrimaryProfileStore(store),
            let standardVal = UserDefaults.standard.string(forKey: SettingsKey.traktClientSecret)?
             .trimmingCharacters(in: .whitespacesAndNewlines), !standardVal.isEmpty {
             store.set(standardVal, forKey: SettingsKey.traktClientSecret)
@@ -746,7 +747,7 @@ enum TraktAuthStore {
             if scope != "default" { TraktKeychainStorage.shared.removeSession(for: "default") }
             if scope != "1" { TraktKeychainStorage.shared.removeSession(for: "1") }
         }
-        RemoteLibraryStore.clear(source: .trakt, profileId: ProfileSettings.activeProfileID)
+        RemoteLibraryStore.clear(source: .trakt, profileId: scope)
         TraktRatingsService.invalidateCache()
         NotificationCenter.default.post(name: changedNotification, object: nil)
         RemoteTrackingState.normalizeWatchProgressSource(in: defaults)

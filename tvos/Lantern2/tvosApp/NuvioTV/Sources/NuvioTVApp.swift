@@ -53,7 +53,7 @@ struct NuvioTVApp: App {
         // Schedule AetherEngine prewarming on its required main actor before
         // player appearance.
         Task(priority: .utility) { @MainActor in
-            _ = try? AetherEngine()
+            _ = AetherEngine()
         }
         if ProfileSettings.current.bool(forKey: SettingsKey.preferDualLayerDolbyVision) {
             Task(priority: .utility) {
@@ -1006,6 +1006,14 @@ struct ContentView: View {
     @StateObject private var netflixSearchViewModel = NetflixSearchViewModel()
     @StateObject private var libraryViewModel = LibraryViewModel()
     @StateObject private var releaseUpdateService = ReleaseUpdateService()
+    @AppStorage(LanternChanges.seenKey, store: .standard) private var seenLanternChanges = ""
+    @State private var showingLanternChanges = false
+    @State private var activatedProfile: String?
+    private var needsHouseholdSetup: Bool {
+        guard HouseholdBundle.url != nil else { return false }
+        let profile = ProfileSettings.activeProfileScope
+        return activatedProfile != profile && !ProfileSettings.current.bool(forKey: "lantern.household.installed.v1")
+    }
     @EnvironmentObject private var atvloadlyService: AtvloadlyService
     @StateObject private var announcementService = AnnouncementService()
     // Owned here (not inside TVHomeView) so the Home catalog + focused card
@@ -1067,8 +1075,19 @@ struct ContentView: View {
                 // Home exactly as the user left it -- same scroll, same focused
                 // card (tvOS focus memory) -- instead of rebuilding it from
                 // scratch and snapping back to the first card.
-                appContainer
-                    .transition(.opacity)
+                if needsHouseholdSetup {
+                    let profile = ProfileSettings.activeProfileScope
+                    HouseholdSetupView(profile: profile) {
+                        ProfileSettings.current.set(true, forKey: "lantern.household.installed.v1")
+                        activatedProfile = profile
+                        beginProfileGate()
+                    }
+                    .id(profile)
+                    .onAppear { liftProfileGate(generation: profileGateGeneration) }
+                } else {
+                    appContainer
+                        .transition(.opacity)
+                }
             }
 
             // The adaptive tab sidebar is briefly expanded while its first
@@ -1143,6 +1162,15 @@ struct ContentView: View {
         // The card settings, read once here for every card below (inside the
         // profile store that follows).
         .modifier(CardAppearanceProvider())
+        .onChange(of: canPresentLanternChanges, initial: true) { _, ready in
+            showingLanternChanges = ready
+        }
+        .fullScreenCover(isPresented: $showingLanternChanges) {
+            LanternChangesView {
+                seenLanternChanges = LanternChanges.version
+                showingLanternChanges = false
+            }
+        }
         // Resolve every @AppStorage in the app against the active profile's
         // settings suite, so each profile keeps its own theme, layout, playback
         // preferences, etc. Falls back to the shared store before a profile is picked.
@@ -1505,8 +1533,15 @@ struct ContentView: View {
         )
     }
 
+    private var canPresentLanternChanges: Bool {
+        !needsHouseholdSetup && LanternChanges.shouldPresent(lastSeen: seenLanternChanges)
+            && resolvedInitialScreen && activeScreen == .main && selectedTab == .home
+            && !isPreparingProfile && !isOverlayPresented && partyLaunchTask == nil
+            && presentedAppNoticeDetails == nil && scenePhase == .active
+    }
+
     private var visibleAppNotice: AppNotice? {
-        guard resolvedInitialScreen,
+        guard !showingLanternChanges, !canPresentLanternChanges, resolvedInitialScreen,
               activeScreen == .main,
               !isPreparingProfile,
               !isOverlayPresented,
@@ -3382,8 +3417,8 @@ struct ContentView: View {
                 collectionContext: provenance,
                 startPosition: resumeFrom
             )
-            successCallback = URL(string: "emberdeck-tv://external-playback/\(id)")
-            errorCallback = URL(string: "emberdeck-tv://external-playback/error/\(id)")
+            successCallback = ExternalPlaybackCallback.returnURL(sessionID: id)
+            errorCallback = ExternalPlaybackCallback.returnURL(sessionID: id, isError: true)
         } else {
             externalSession = nil
             successCallback = nil
@@ -4891,6 +4926,7 @@ struct ContentView: View {
             cachedOnly: cachedOnly,
             preserveAddonStreams: preserveAddonOrder,
             episodeTarget: resolvedEpisodeTarget,
+            providerOrder: StreamPickerListBuilder.providerOrder(in: store),
             preferredTags: preferredTags,
             subtitleLanguages: subtitleLanguages,
             preferAV1Sources: preferAV1Sources
@@ -4975,9 +5011,11 @@ struct ContentView: View {
                 sourceID: candidate.id
             ))
         }
-        guard let prepared, let stream = queue.currentStream else { return nil }
-        LastStreamQualityStore.save(metaId: queue.metaID, stream: stream, profileId: queue.profileID)
-        BingeGroupStore.save(seriesId: queue.metaID, stream: stream, profileId: queue.profileID)
+        guard let prepared else { return nil }
+        if let stream = queue.selectionToRemember {
+            LastStreamQualityStore.save(metaId: queue.metaID, stream: stream, profileId: queue.profileID)
+            BingeGroupStore.save(seriesId: queue.metaID, stream: stream, profileId: queue.profileID)
+        }
         PlaybackStartupTiming.stage(queue, token: token)
         return prepared
     }
@@ -8340,7 +8378,7 @@ enum TVHomePrefetchPlanner {
                 // Today's cards are drawn at the Continue Watching size too.
                 isContinueOrUpcomingCard: TVAppHome.usesContinueCardSize(section.id),
                 continueEpisodeText: continueItem?.episodeLabel,
-                continueEpisodeArtworkURL: continueItem?.episodeThumbnailOverride,
+                continueEpisodeArtworkURL: section.id == TVHomeSection.upcomingId ? continueItem?.episodeThumbnailOverride : nil,
                 customPosterURLPattern: customPosterURLPattern,
                 customPosterScreen: customPosterScreen,
                 customPosterEnabledScreens: customPosterEnabledScreens,
@@ -15754,7 +15792,7 @@ struct TVHomeView: View {
                 showUnairedNextUp: showUnairedNextUp
             )
         }
-        let rawItems = preparedPlex.merged
+        let rawItems = ContinueWatchingBuilder.deduplicatingResolvedIdentities(preparedPlex.merged)
         let origins = computeContinueWatchingOrigins(
             for: rawItems,
             profileID: originProfileID,

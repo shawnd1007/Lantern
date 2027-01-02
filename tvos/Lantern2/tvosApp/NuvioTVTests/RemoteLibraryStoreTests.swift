@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import NuvioTV
 
@@ -224,6 +225,180 @@ final class RemoteLibraryStoreTests: XCTestCase {
 
         XCTAssertEqual(viewModel.displayedWatchedContext?.source, .local)
         XCTAssertEqual(viewModel.items.map(\.id), [localItem.meta.id])
+    }
+
+    @MainActor
+    func testLibrarySortSurvivesModelRecreationAndRefreshWithPopulatedGrid() async {
+        ProfileSettings.setActiveProfile(testProfileA, isPrimary: false)
+        LibraryStore.setActiveProfile(testProfileA)
+        TraktSettingsStore.librarySourceMode = .local
+        let titles = [
+            NuvioMeta(id: "z", name: "Zulu", type: "movie", year: 2020),
+            NuvioMeta(id: "a", name: "alpha", type: "movie", year: 2020),
+            NuvioMeta(id: "b", name: "Bravo", type: "movie", year: 2025)
+        ]
+        LibraryStore.replaceAll(titles.enumerated().map { index, meta in
+            LibraryStoreItem(meta: meta, addedAt: Date(timeIntervalSince1970: Double(100 - index)))
+        })
+
+        let first = LibraryViewModel()
+        await first.loadLibraryAndWait()
+        XCTAssertEqual(first.sortedAndGroupedItems["All"]?.map(\.id), ["z", "a", "b"])
+        first.sortOption = .title
+        XCTAssertEqual(first.sortedAndGroupedItems["All"]?.map(\.id), ["a", "b", "z"])
+
+        let reopened = LibraryViewModel()
+        XCTAssertEqual(reopened.sortOption, .title)
+        await reopened.refreshSelectedLibrary(force: true)
+        XCTAssertEqual(reopened.sortedAndGroupedItems["All"]?.map(\.id), ["a", "b", "z"])
+        reopened.sortOption = .year
+        reopened.groupOption = .type
+
+        let refreshed = LibraryViewModel()
+        await refreshed.loadLibraryAndWait(forceReload: true)
+        XCTAssertEqual(refreshed.sortOption, .year)
+        XCTAssertEqual(refreshed.groupOption, .type)
+        XCTAssertEqual(refreshed.sortedAndGroupedItems["movie"]?.map(\.id), ["b", "a", "z"])
+        refreshed.items.reverse()
+        XCTAssertEqual(refreshed.sortedAndGroupedItems["movie"]?.map(\.id), ["b", "a", "z"])
+    }
+
+    @MainActor
+    func testLibraryRestoresProfileSortBeforeLoadingAndKeepsServerSortSeparate() {
+        ProfileSettings.setActiveProfile(testProfileA, isPrimary: false)
+        LibraryStore.setActiveProfile(testProfileA)
+        // A choice saved by the old menu must survive an upgrade.
+        ProfileSettings.current.set("Title", forKey: "nuvio.library.savedSort")
+        let model = LibraryViewModel()
+        XCTAssertEqual(model.sortOption, .title)
+        model.groupOption = .type
+        let serverA = ServerLibraryViewModel()
+        serverA.sortOption = .newest
+
+        ProfileSettings.setActiveProfile(testProfileB, isPrimary: false)
+        LibraryStore.setActiveProfile(testProfileB)
+        model.loadLibrary()
+        XCTAssertEqual(model.sortOption, .dateAdded)
+        XCTAssertEqual(model.groupOption, .none)
+        XCTAssertEqual(ServerLibraryViewModel().sortOption, .title)
+        model.sortOption = .year
+
+        ProfileSettings.setActiveProfile(testProfileA, isPrimary: false)
+        LibraryStore.setActiveProfile(testProfileA)
+        model.loadLibrary()
+        XCTAssertEqual(model.sortOption, .title)
+        XCTAssertEqual(model.groupOption, .type)
+        let server = ServerLibraryViewModel()
+        XCTAssertEqual(server.sortOption, .newest)
+        let titles = [
+            NuvioMeta(id: "a", name: "Alpha", type: "movie", year: 2020),
+            NuvioMeta(id: "z", name: "Zulu", type: "movie", year: 2025)
+        ]
+        XCTAssertEqual(ServerLibraryViewModel.sorted(titles, by: server.sortOption).map(\.id), ["z", "a"])
+        XCTAssertEqual(ProfileSettings.store(for: testProfileB).string(forKey: "nuvio.library.savedSort"), "Year")
+    }
+
+    @MainActor
+    func testSavedGridRestoresEachProfilesOrderAndStatusOnSwitchAndReload() async {
+        let alpha = NuvioMeta(id: "a", name: "Alpha", type: "movie", year: 2020)
+        let zulu = NuvioMeta(id: "z", name: "Zulu", type: "movie", year: 2025)
+        for profile in [testProfileB, testProfileA] {
+            ProfileSettings.setActiveProfile(profile, isPrimary: false)
+            LibraryStore.setActiveProfile(profile)
+            TraktSettingsStore.librarySourceMode = .local
+            LibraryStore.replaceAll([
+                LibraryStoreItem(meta: alpha, addedAt: .distantPast,
+                                 status: profile == testProfileA ? .completed : .planToWatch),
+                LibraryStoreItem(meta: zulu, addedAt: Date(),
+                                 status: profile == testProfileA ? .planToWatch : .completed)
+            ])
+        }
+        let model = LibraryViewModel()
+        await model.loadLibraryAndWait()
+        model.sortOption = .title
+        model.statusFilter = .completed
+        XCTAssertEqual(model.sortedAndGroupedItems["All"]?.map(\.id), ["a"])
+
+        // The app retains the Saved model across changes of viewer.
+        func switchTo(_ profile: String) async {
+            let loaded = expectation(description: "Both titles loaded for \(profile)")
+            let subscription = model.$items.dropFirst().filter { $0.count == 2 }.first().sink { _ in
+                loaded.fulfill()
+            }
+            ProfileSettings.setActiveProfile(profile, isPrimary: false)
+            LibraryStore.setActiveProfile(profile)
+            await fulfillment(of: [loaded], timeout: 3)
+            withExtendedLifetime(subscription) {}
+        }
+
+        await switchTo(testProfileB)
+        XCTAssertNil(model.statusFilter)
+        model.sortOption = .year
+        XCTAssertEqual(model.sortedAndGroupedItems["All"]?.map(\.id), ["z", "a"])
+        model.statusFilter = .completed
+        await model.refreshSelectedLibrary(force: true)
+        XCTAssertEqual(model.sortedAndGroupedItems["All"]?.map(\.id), ["z"])
+
+        await switchTo(testProfileA)
+        XCTAssertNil(model.statusFilter)
+        XCTAssertEqual(model.sortOption, .title)
+        XCTAssertEqual(model.sortedAndGroupedItems["All"]?.map(\.id), ["a", "z"])
+        model.statusFilter = .completed
+        XCTAssertEqual(model.sortedAndGroupedItems["All"]?.map(\.id), ["a"])
+
+        await switchTo(testProfileB)
+        let reopened = LibraryViewModel()
+        await reopened.loadLibraryAndWait()
+        XCTAssertEqual(reopened.sortOption, .year)
+        XCTAssertEqual(reopened.sortedAndGroupedItems["All"]?.map(\.id), ["z", "a"])
+    }
+
+    @MainActor
+    func testPopulatedServerGridKeepsSortAcrossRefreshAndProfileChanges() async {
+        let titles = [
+            NuvioMeta(id: "z", name: "Zulu", type: "movie", releaseInfo: "2025-03-01"),
+            NuvioMeta(id: "a", name: "Alpha", type: "movie", year: 2020),
+            NuvioMeta(id: "b", name: "Bravo", type: "movie")
+        ]
+        let index = SMBLibraryIndex.shared
+        defer {
+            for profile in [testProfileA, testProfileB] {
+                LargePayloadStore.remove(key: "smbLibraryIndex.\(profile)", directory: "smbLibraryIndex")
+            }
+            index.reload()
+        }
+        for profile in [testProfileB, testProfileA] {
+            ProfileSettings.setActiveProfile(profile, isPrimary: false)
+            index.replace(titles: titles.map {
+                SMBIndexedTitle(contentId: $0.id, type: $0.type, year: $0.year, files: [])
+            }, forServerID: "local")
+        }
+        func makeServer() -> ServerLibraryViewModel {
+            ServerLibraryViewModel(resolveSMBMeta: { id, _ in titles.first { $0.id == id } })
+        }
+        let first = makeServer()
+        first.sortOption = .newest
+        first.sourceFilter = .plex // The old server is no longer present.
+        await first.load()
+        XCTAssertNil(first.sourceFilter)
+        XCTAssertEqual(first.visibleGroups.first?.items.map(\.id), ["z", "a", "b"])
+        first.sourceFilter = .smb
+        await first.load()
+        XCTAssertEqual(first.sourceFilter, .smb)
+        XCTAssertEqual(first.visibleGroups.first?.items.map(\.id), ["z", "a", "b"])
+
+        ProfileSettings.setActiveProfile(testProfileB, isPrimary: false)
+        let other = makeServer()
+        await other.load()
+        XCTAssertEqual(other.sortOption, .title)
+        XCTAssertEqual(other.visibleGroups.first?.items.map(\.id), ["a", "b", "z"])
+
+        ProfileSettings.setActiveProfile(testProfileA, isPrimary: false)
+        index.reload()
+        let reopened = makeServer()
+        await reopened.load()
+        XCTAssertEqual(reopened.sortOption, .newest)
+        XCTAssertEqual(reopened.visibleGroups.first?.items.map(\.id), ["z", "a", "b"])
     }
 
     @MainActor

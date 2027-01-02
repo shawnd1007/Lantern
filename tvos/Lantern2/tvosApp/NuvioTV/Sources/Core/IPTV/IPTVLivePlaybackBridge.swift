@@ -32,6 +32,8 @@ final class IPTVLivePlaybackBridge: ObservableObject {
     @Published private(set) var currentAddonAttempt: Int = 0
 
     private var pendingZapChannelID: String?
+    private var tuneRevision: UInt64 = 0
+    private var refreshForRetry: (@MainActor (IPTVBaseChannel) async -> Void)?
     /// The last failover found nothing: the player shows its error and asks again only on Retry.
     private var failoverExhausted = false
     private var guideProvider: ((IPTVBaseChannel) -> [IPTVProgramme])?
@@ -51,9 +53,12 @@ final class IPTVLivePlaybackBridge: ObservableObject {
         recentChannelIDs: [String],
         currentChannelID: String,
         guideProvider: @escaping (IPTVBaseChannel) -> [IPTVProgramme],
+        refreshForRetry: (@MainActor (IPTVBaseChannel) async -> Void)? = nil,
         resolveStream: @escaping StreamResolver,
         onChannelTuned: @escaping (IPTVBaseChannel) -> Void
     ) {
+        tuneRevision &+= 1
+        self.refreshForRetry = refreshForRetry
         self.channels = channels
         self.favoriteChannelIDs = favoriteChannelIDs
         self.recentChannelIDs = recentChannelIDs
@@ -80,6 +85,8 @@ final class IPTVLivePlaybackBridge: ObservableObject {
     }
 
     func clear() {
+        tuneRevision &+= 1
+        refreshForRetry = nil
         isActive = false
         channels = []
         favoriteChannelIDs = []
@@ -112,6 +119,7 @@ final class IPTVLivePlaybackBridge: ObservableObject {
         backupIndex: Int = 0,
         addonAttempt: Int = 0
     ) {
+        tuneRevision &+= 1
         currentChannelID = channel.id
         currentBackupIndex = backupIndex
         currentAddonAttempt = addonAttempt
@@ -153,11 +161,15 @@ final class IPTVLivePlaybackBridge: ObservableObject {
         backupIndex: Int = 0,
         addonAttempt: Int = 0
     ) async -> IPTVResolvedLiveStream? {
-        guard isActive, let resolveStream else { return nil }
+        guard isActive, !Task.isCancelled, let resolveStream else { return nil }
+        // Reserve this tune before awaiting. A slow earlier request must
+        // never win against a later click or an in-flight backup selection.
+        tuneRevision &+= 1
+        let revision = tuneRevision
         guard let resolved = try? await resolveStream(channel, backupIndex, addonAttempt) else {
             return nil
         }
-        guard !Task.isCancelled else { return nil }
+        guard !Task.isCancelled, revision == tuneRevision else { return nil }
         markChannelTuned(
             resolved.channel,
             backupIndex: resolved.backupIndex,
@@ -169,9 +181,15 @@ final class IPTVLivePlaybackBridge: ObservableObject {
     /// Tries the next alternative add-on stream link or grouped backup channel
     /// whenever the current live stream fails or drops before playback stabilizes.
     func nextBackupStream(excluding failedURLs: Set<String>) async -> IPTVResolvedLiveStream? {
-        guard isActive, let channel = currentChannel, let resolveStream else { return nil }
+        guard isActive, !Task.isCancelled, let channel = currentChannel, let resolveStream else { return nil }
+        // A pending resolution must never bring back a previous channel, even after A → B → A.
+        let revision = tuneRevision
+        func isCurrent() -> Bool {
+            !Task.isCancelled && revision == tuneRevision && currentChannelID == channel.id
+        }
         // Retry arrives with every URL of the channel excluded: give them one more chance.
-        let failedURLs = failoverExhausted ? [] : failedURLs
+        let manualRetry = failoverExhausted
+        let failedURLs = manualRetry ? [] : failedURLs
         failoverExhausted = false
 
         let currentScheme = activeTargetURL(for: channel, backupIndex: currentBackupIndex)?.scheme?.lowercased()
@@ -179,8 +197,9 @@ final class IPTVLivePlaybackBridge: ObservableObject {
             let maxAttempts = 4
             var attempt = currentAddonAttempt + 1
             while attempt < maxAttempts {
-                if let resolved = try? await resolveStream(channel, currentBackupIndex, attempt),
-                   !failedURLs.contains(resolved.url.absoluteString) {
+                let resolved = try? await resolveStream(channel, currentBackupIndex, attempt)
+                guard isCurrent() else { return nil }
+                if let resolved, !failedURLs.contains(resolved.url.absoluteString) {
                     currentAddonAttempt = attempt
                     return resolved
                 }
@@ -195,8 +214,9 @@ final class IPTVLivePlaybackBridge: ObservableObject {
             let scheme = activeTargetURL(for: channel, backupIndex: candidateIndex)?.scheme?.lowercased()
             let attemptsToTry = (scheme == IPTVAddonProtocol.channelURLScheme) ? [0, 1, 2] : [0]
             for attempt in attemptsToTry {
-                if let resolved = try? await resolveStream(channel, candidateIndex, attempt),
-                   !failedURLs.contains(resolved.url.absoluteString) {
+                let resolved = try? await resolveStream(channel, candidateIndex, attempt)
+                guard isCurrent() else { return nil }
+                if let resolved, !failedURLs.contains(resolved.url.absoluteString) {
                     currentBackupIndex = candidateIndex
                     currentAddonAttempt = attempt
                     return resolved
@@ -205,9 +225,18 @@ final class IPTVLivePlaybackBridge: ObservableObject {
         }
         // Nothing else is left. The player excludes nothing when the current target deserves one
         // more request (a new portal link, a second connection), and its URL after that.
-        if failedURLs.isEmpty,
-           let resolved = try? await resolveStream(channel, currentBackupIndex, currentAddonAttempt) {
-            return resolved
+        if failedURLs.isEmpty {
+            // Give the previous connection a chance to close on single-connection accounts.
+            // PlayerViewModel caps replacement loads even if every refresh rotates the URL.
+            if !manualRetry {
+                try? await Task.sleep(for: .milliseconds(750))
+                guard isCurrent() else { return nil }
+            }
+            await refreshForRetry?(channel)
+            guard isCurrent() else { return nil }
+            let resolved = try? await resolveStream(channel, currentBackupIndex, currentAddonAttempt)
+            guard isCurrent() else { return nil }
+            if let resolved { return resolved }
         }
         failoverExhausted = true
         return nil

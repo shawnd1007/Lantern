@@ -229,6 +229,21 @@ enum PlaybackStartupTiming {
     // Carry the remaining candidates through the existing one-shot startup token.
     // No links or identifiers are written to defaults, history, or logs.
     private static var stagedQueue: AutomaticPlaybackQueue?
+    // A manual pick has no automatic queue. Carry its card only until this exact
+    // playback request consumes it, including a different Usenet fallback.
+    private static var stagedPick: (profile: String?, stream: NuvioStream, fallback: Bool)?
+
+    static func stagePick(_ stream: NuvioStream, token: UUID?, fallback: Bool = false) {
+        guard isActive(token: token) else { return }
+        stagedPick = (ProfileSettings.activeProfileID, stream, fallback)
+    }
+
+    static func takePick(token: UUID?, sourceID: String?) -> (stream: NuvioStream, fallback: Bool)? {
+        guard isActive(token: token), let pick = stagedPick,
+              pick.profile == ProfileSettings.activeProfileID, pick.stream.id == sourceID else { return nil }
+        stagedPick = nil
+        return (pick.stream, pick.fallback)
+    }
 
     static func stage(_ queue: AutomaticPlaybackQueue, token: UUID?) {
         if isActive(token: token) { stagedQueue = queue }
@@ -265,6 +280,7 @@ enum PlaybackStartupTiming {
     @discardableResult
     static func start(title: String = "") -> UUID {
         stagedQueue = nil
+        stagedPick = nil
         return PlaybackStartupBenchmark.shared.start(title: title)
     }
 
@@ -278,12 +294,12 @@ enum PlaybackStartupTiming {
 
     @discardableResult
     static func complete(token: UUID?) -> TimeInterval? {
-        if isActive(token: token) { stagedQueue = nil }
+        if isActive(token: token) { stagedQueue = nil; stagedPick = nil }
         return PlaybackStartupBenchmark.shared.markPlaybackStarted(token: token)
     }
 
     static func cancel(token: UUID?) {
-        if isActive(token: token) { stagedQueue = nil }
+        if isActive(token: token) { stagedQueue = nil; stagedPick = nil }
         PlaybackStartupBenchmark.shared.cancel(token: token)
     }
 }

@@ -9,11 +9,11 @@ Where: Settings › Integrations › Plugins (the Manage button on its card). Pl
 
 2. Settings › Integrations › Plugins › [Repository URL](setting:tvos_settings_plugin_repository_url): enter it and add it. An iPhone near the Apple TV offers to type for it, so you can paste.
 3. Turn on [Use Plugins](setting:tvos_settings_plugins_enabled) (one switch for all plugins). Its providers appear under the repository; each can be turned on or off.
-The repository list syncs with your Nuvio account (also with Nuvio on Android and nuvio.tv).
+Keep the repository address so you can add it again after a reinstall.
 
 ## Each provider
 Select a provider for its buttons:
-- **Settings**: the provider's own form (API keys, logins, options), with **Save** and, when the plugin has it, **Verify** to check the key or login. Saved on this Apple TV for the active profile, unless Save to Nuvio Account is on.
+- Open **Settings** to enter provider details. Choose **Save** and, where available, **Verify** to check the credentials for this profile.
 - **Test**: one search for a sample movie or episode: the streams and subtitles it found, the time and its log lines.
 - **Logs**: the provider's latest output (keys hidden).
 - **Through AIOStreams** (off): see below.
@@ -25,7 +25,6 @@ Select a provider for its buttons:
 - [Update Repository](setting:tvos_settings_plugin_update): download its newest version now. [Update Automatically](setting:tvos_settings_plugins_auto_update): at most once a day, when Nuvio starts.
 - [Developer Mode](setting:tvos_settings_plugin_developer_mode) (per repository): downloads the providers' code again before every search, so changes show without updating.
 - [Providers](setting:tvos_settings_plugin_providers): with many providers, the list folds; select to show them all.
-- [Save to Nuvio Account](setting:tvos_settings_plugins_sync): the providers' settings, API keys and passwords included, kept in this profile of the Nuvio account, so a reinstall or another Apple TV gets them back once the repositories are back. Turning it off removes them from the account.
 
 ![Settings › Integrations › Plugins › Set Up from a Computer › Keep the Same Address](images/integrations-plugins-set-up-from-a-computer-keep-the-same-address.jpg)
 

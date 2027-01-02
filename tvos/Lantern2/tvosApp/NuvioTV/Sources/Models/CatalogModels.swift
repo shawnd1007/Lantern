@@ -2343,7 +2343,11 @@ struct NuvioStream: Identifiable, Codable, Equatable, Sendable {
     let releaseInfo: String?
 
     var isNotPlayable: Bool {
-        notPlayable == true
+        // A saved last-played row can outlive discovery and the master setting.
+        if UsenetStreamSpec.isUsenetURL(url) || (url?.contains("/usenet/") == true && UsenetStreamServer.isStreamURL(url.flatMap(URL.init(string:)))) {
+            return notPlayable == true || !UsenetSettings.isEnabled()
+        }
+        return notPlayable == true
     }
 
     init(
@@ -14595,8 +14599,13 @@ enum ProfileSettings {
     /// Clone the current profile's settings into a freshly created profile, then
     /// mark it seeded so the global migration never overwrites the copy.
     static func seedNewProfile(_ profileId: String, copyingFrom source: UserDefaults? = nil) {
+        guard !profileId.isEmpty else { return }
         let destination = store(for: profileId)
         let sourceStore = source ?? current
+        // Auth cleanup can read and remove Keychain sessions and library data.
+        // Bind it to the new profile before any cleanup or source normalization.
+        destination.set(profileId, forKey: profileScopeKey)
+        destination.set(false, forKey: primaryProfileKey)
         copySettings(from: sourceStore, to: destination, includeProfileLocalIntegrationSettings: false)
         if destination.object(forKey: SettingsKey.trailerSound) == nil,
            sourceStore.bool(forKey: previousTrailerSoundMigrationKey)
@@ -14619,7 +14628,6 @@ enum ProfileSettings {
         destination.set(false, forKey: SettingsKey.aiSubtitlesEnabled)
         destination.removeObject(forKey: SettingsKey.aiSubtitlesGeminiAPIKey)
         destination.set(true, forKey: seededFlag)
-        destination.set(false, forKey: primaryProfileKey)
         destination.set(true, forKey: traktIsolationMigrationKey)
         destination.set(true, forKey: simklIsolationMigrationKey)
         destination.set(true, forKey: mdbListIsolationMigrationKey)

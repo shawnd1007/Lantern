@@ -15,6 +15,7 @@ enum PlayerControlFocus: Hashable {
     case audio
     case speed
     case engine
+    case statistics
     case settings
     case timeline
     case firstTransportButton
@@ -191,7 +192,7 @@ struct PlayerControls: View {
                 let resolvedTarget: PlayerControlFocus
                 if target == .firstTransportButton {
                     resolvedTarget = transportFocusOrder.first ?? .settings
-                } else if target == .timeline && (!didReportPlaybackStarted || viewModel.isLiveStream) {
+                } else if target == .timeline && (!didReportPlaybackStarted || !viewModel.hasSeekTimeline) {
                     resolvedTarget = viewModel.isLiveStream ? (transportFocusOrder.first ?? .settings) : .settings
                 } else {
                     resolvedTarget = target
@@ -273,7 +274,7 @@ struct PlayerControls: View {
             DispatchQueue.main.async {
                 guard let target = PlayerControlsStartupFocusPolicy.focusAfterPlaybackStarts(
                     currentFocus: focusedControl,
-                    isLiveStream: viewModel.isLiveStream,
+                    isLiveStream: !viewModel.hasSeekTimeline,
                     transportFocusOrder: transportFocusOrder,
                     canMoveFocus: canMoveFocusAfterPlaybackStarts
                 ) else { return }
@@ -354,8 +355,11 @@ struct PlayerControls: View {
                 }
             }
         }
-        .onChange(of: viewModel.isLiveStream) { _, isLive in
-            if isLive, focusedControl == .timeline, activeQuickMenu == nil {
+        .onChange(of: viewModel.hasSeekTimeline) { _, hasTimeline in
+            if !hasTimeline, focusedControl == .timeline, activeQuickMenu == nil {
+                DispatchQueue.main.async { focusedControl = initialFocusControl }
+            } else if hasTimeline, viewModel.status == .paused, controlsInteractable,
+                      activeQuickMenu == nil, !isSkipSegmentFocused, !isNextEpisodeFocused {
                 DispatchQueue.main.async { focusedControl = initialFocusControl }
             }
         }
@@ -1383,7 +1387,7 @@ struct PlayerControls: View {
     private var initialFocusControl: PlayerControlFocus {
         guard didReportPlaybackStarted else { return .settings }
         return PlayerControlsStartupFocusPolicy.initialFocus(
-            isLiveStream: viewModel.isLiveStream,
+            isLiveStream: !viewModel.hasSeekTimeline,
             transportFocusOrder: transportFocusOrder
         )
     }
@@ -1428,7 +1432,7 @@ struct PlayerControls: View {
         let liveButtons: [PlayerControlFocus] = viewModel.canShowLiveChannelsPanel
             ? [.liveMultiview, .livePrevChannel, .liveNextChannel, .liveChannels]
             : []
-        return liveButtons + availableTransportButtons.map(\.focusKey) + [.settings]
+        return liveButtons + availableTransportButtons.map(\.focusKey) + [.statistics, .settings]
     }
 
     private var availableTransportButtons: [TVPlayerButton] {
@@ -1541,7 +1545,7 @@ struct PlayerControls: View {
             }
         case .down:
             viewModel.cancelMoveSeekTracking()
-            if origin != .timeline, !viewModel.isLiveStream {
+            if origin != .timeline, viewModel.hasSeekTimeline {
                 if didReportPlaybackStarted {
                     viewModel.suppressTimelineDownBriefly()
                     moveFocus(to: .timeline)
@@ -1565,7 +1569,7 @@ struct PlayerControls: View {
                 }
             }
         case .left:
-            if origin == .timeline, !viewModel.isLiveStream {
+            if origin == .timeline, viewModel.hasSeekTimeline {
                 if viewModel.isScrubbing {
                     viewModel.scrubJump(-Double(max(viewModel.seekStepSeconds * 4, 60)))
                 }
@@ -1577,7 +1581,7 @@ struct PlayerControls: View {
                 onFocusSkipSegment()
             }
         case .right:
-            if origin == .timeline, !viewModel.isLiveStream {
+            if origin == .timeline, viewModel.hasSeekTimeline {
                 if viewModel.isScrubbing {
                     viewModel.scrubJump(Double(max(viewModel.seekStepSeconds * 4, 60)))
                 }
@@ -1703,6 +1707,8 @@ struct PlayerControls: View {
             ForEach(availableTransportButtons) { button in
                 transportButton(button)
             }
+
+            statisticsButton
 
             glassIconButton(
                 size: 70,
@@ -1830,6 +1836,34 @@ struct PlayerControls: View {
             .accessibilityLabel(L10n.string("player_engine_title", fallback: "Playback Engine"))
             .id("engine_button")
         }
+    }
+
+    private var statisticsButton: some View {
+        let enabled = viewModel.isPlaybackStatisticsEnabled
+        let focused = focusedControl == .statistics
+        return glassIconButton(
+            size: 70, iconSize: 28, focusKey: .statistics, isFocused: focused,
+            isMenuPresented: enabled, action: { viewModel.togglePlaybackStatistics() }
+        ) {
+            Image(systemName: enabled ? "chart.bar.fill" : "chart.bar")
+        }
+        .overlay(alignment: .top) {
+            if focused {
+                Text("Playback Statistics")
+                    .font(.system(size: 23, weight: .semibold))
+                    .foregroundStyle(.white)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(.black.opacity(0.85), in: Capsule())
+                    .fixedSize()
+                    .offset(y: -58)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .accessibilityLabel("Playback Statistics")
+        .accessibilityValue(enabled ? "On" : "Off")
+        .accessibilityIdentifier("playback_statistics_button")
     }
 
     private func glassIconButton<Icon: View>(
@@ -1965,10 +1999,10 @@ struct PlayerControls: View {
 
     @ViewBuilder
     private var timelineBar: some View {
-        if viewModel.isLiveStream {
+        if !viewModel.hasSeekTimeline {
             liveStatusBar
         } else {
-            finiteTimelineBar
+            seekableTimelineBar
         }
     }
 
@@ -1977,7 +2011,10 @@ struct PlayerControls: View {
             clock: viewModel.clock,
             programmes: viewModel.liveProgrammes,
             startedAt: viewModel.liveStreamStartedAt,
-            isActive: viewModel.showControls
+            isActive: viewModel.showControls,
+            seekWindow: viewModel.pausedLiveSeekRange,
+            pendingSeekDelta: viewModel.pendingSeekDelta,
+            isTimelineFocused: isTimelineFocused
         )
     }
 
@@ -1993,6 +2030,16 @@ struct PlayerControls: View {
             chapters: viewModel.chapters,
             skipSegments: viewModel.skipSegments
         )
+    }
+
+    private var seekableTimelineBar: some View {
+        Group {
+            if viewModel.isLiveStream {
+                liveStatusBar
+            } else {
+                finiteTimelineBar
+            }
+        }
         .overlay(alignment: .top) {
             // Keep the geometry mounted even while a still is unavailable so
             // its first frame is positioned directly over the target. The
@@ -2002,12 +2049,13 @@ struct PlayerControls: View {
                 isScrubbing: viewModel.isScrubbing,
                 isHoldingSeek: viewModel.isHoldingSeek,
                 pendingSeekDelta: viewModel.pendingSeekDelta,
-                image: ((viewModel.isHoldingSeek || viewModel.isScrubbing) && viewModel.isSeekPreviewEnabled) ? viewModel.scrubThumbnail : nil,
+                image: viewModel.isSeekPreviewEnabled ? viewModel.scrubThumbnail : nil,
                 isStale: viewModel.scrubThumbnailIsStale,
                 naturalSize: viewModel.videoNaturalSize,
                 speedMultiplier: viewModel.seekSpeedMultiplier,
                 wheelEngaged: viewModel.wheelEngaged,
-                showsCard: viewModel.shouldShowSeekPreviewCard
+                showsCard: viewModel.isLiveStream ? viewModel.scrubThumbnail != nil : viewModel.shouldShowSeekPreviewCard,
+                liveWindow: viewModel.pausedLiveSeekRange
             )
             .offset(y: -(270 + 16))
             .allowsHitTesting(false)
@@ -2952,8 +3000,13 @@ private struct SeekPreviewTimelineCard: View {
     var speedMultiplier: Int? = nil
     var wheelEngaged: Bool = false
     var showsCard: Bool = true
+    var liveWindow: ClosedRange<Double>?
 
     private var target: Double {
+        if let liveWindow {
+            let seconds = clock.scrubTarget ?? (clock.livePosition + pendingSeekDelta)
+            return seconds - liveWindow.lowerBound
+        }
         if isScrubbing {
             return clock.scrubTarget ?? clock.position
         }
@@ -2962,7 +3015,7 @@ private struct SeekPreviewTimelineCard: View {
 
     var body: some View {
         GeometryReader { geo in
-            let duration = max(clock.duration, 0.001)
+            let duration = max(liveWindow.map { $0.upperBound - $0.lowerBound } ?? clock.duration, 0.001)
             let fraction = CGFloat(min(max(target / duration, 0), 1))
             let width = min(CGFloat(480), max(CGFloat(1), geo.size.width - 32))
             let cardSize = AppCardStyle.seekCardSize(
@@ -2974,7 +3027,7 @@ private struct SeekPreviewTimelineCard: View {
             let targetX = geo.size.width * fraction
             let cardX = min(max(targetX, cardHalfW + 16), geo.size.width - cardHalfW - 16)
 
-            if showsCard && (isScrubbing || isHoldingSeek) {
+            if showsCard && (isScrubbing || isHoldingSeek || (pendingSeekDelta != 0 && image != nil)) {
                 SeekPreviewCard(image: image, width: width, naturalSize: naturalSize, isStale: isStale)
                     .position(x: cardX, y: 270 - cardSize.height / 2)
             }
@@ -3131,6 +3184,9 @@ struct PlayerLiveTimelineBar: View {
     let programmes: [IPTVProgramme]
     let startedAt: Date?
     let isActive: Bool
+    var seekWindow: ClosedRange<Double>?
+    var pendingSeekDelta: Double = 0
+    var isTimelineFocused: Bool = false
 
     private static let clockFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -3151,11 +3207,15 @@ struct PlayerLiveTimelineBar: View {
 
     @ViewBuilder
     private func content(at now: Date) -> some View {
+        // The programme guide follows wall time. While paused, show the
+        // player's actual rewind window and target relative to its moving start.
+        let start = seekWindow?.lowerBound ?? 0
+        let target = clock.scrubTarget ?? (clock.livePosition + pendingSeekDelta)
         let state = LiveTimelineProgressResolver.resolve(
-            programmes: programmes,
-            livePosition: clock.livePosition,
-            liveDuration: clock.liveDuration,
-            liveBuffered: clock.liveBuffered,
+            programmes: seekWindow == nil ? programmes : [],
+            livePosition: target - start,
+            liveDuration: seekWindow.map { $0.upperBound - start } ?? clock.liveDuration,
+            liveBuffered: clock.liveBuffered - start,
             startedAt: startedAt,
             now: now
         )
@@ -3165,8 +3225,8 @@ struct PlayerLiveTimelineBar: View {
                 played: playedFraction(for: state),
                 buffered: bufferedFraction(for: state),
                 height: 10,
-                showThumb: false,
-                emphasized: false,
+                showThumb: seekWindow != nil,
+                emphasized: isTimelineFocused,
                 glassTrack: true
             )
             .frame(height: 16)

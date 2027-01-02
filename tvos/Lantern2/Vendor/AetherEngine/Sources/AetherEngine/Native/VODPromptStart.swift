@@ -125,7 +125,8 @@ struct VODPromptStart: Sendable, Equatable {
         isHolding: Bool,
         engineHoldInFlight: Bool,
         playhead: Double,
-        bufferedEnd: Double
+        bufferedEnd: Double,
+        now: Double? = nil
     ) -> Bool {
         guard isEnabled, hostWantsToPlay, isHolding, !engineHoldInFlight else { return false }
         guard playbackRate.isFinite, playbackRate > 0 else { return false }
@@ -133,6 +134,27 @@ struct VODPromptStart: Sendable, Equatable {
               abs(playhead - landing) <= Self.landingToleranceSeconds,
               bufferedEnd - playhead >= NativeAVPlayerHost.minimumLiveJoinBufferAhead * max(1, playbackRate),
               let fillRate else { return false }
-        return fillRate >= Self.minimumFillRate * playbackRate
+        // Measure through the decision, not merely through the last growth. A fast
+        // burst followed by silence must not be mistaken for sustained delivery.
+        let minimum = Self.minimumFillRate * playbackRate
+        if let now, let latest {
+            guard now.isFinite, now >= latest.at else { return false }
+            let deliveredEnd = min(latest.end, bufferedEnd)
+            let measured: Double
+            let elapsed: Double
+            if let first, deliveredEnd - first.end >= Self.minimumMeasuredSeconds {
+                measured = deliveredEnd - first.end
+                elapsed = now - first.at
+            } else if let base, let openedAt,
+                      deliveredEnd - base >= Self.minimumMeasuredSeconds {
+                measured = deliveredEnd - base
+                elapsed = now - openedAt
+            } else {
+                return false
+            }
+            guard elapsed >= 0 else { return false }
+            return elapsed == 0 || measured / elapsed >= minimum
+        }
+        return fillRate >= minimum
     }
 }

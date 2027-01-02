@@ -258,15 +258,12 @@ struct LibraryWatchedContext {
 }
 
 public struct LibraryView: View {
-    @StateObject private var viewModel: LibraryViewModel
+    @ObservedObject private var viewModel: LibraryViewModel
+    private let preferenceStore: UserDefaults
     @StateObject private var cloudViewModel: CloudLibraryViewModel
-    @StateObject private var serverViewModel = ServerLibraryViewModel()
+    @StateObject private var serverViewModel: ServerLibraryViewModel
     @Environment(\.cardAppearance) private var cardAppearance
     private var cardSizeScale: CGFloat { cardAppearance.sizeScale }
-    private let preferenceStore: UserDefaults
-    private static let savedSortKey = "nuvio.library.savedSort"
-    private static let savedGroupKey = "nuvio.library.savedGroup"
-    private static let serverSortKey = "nuvio.library.serverSort"
     let onResume: (ContinueWatchingItem) -> Void
     let onWatchingDetails: (String, String) -> Void
     let onPlayManually: ((ContinueWatchingItem) -> Void)?
@@ -330,9 +327,10 @@ public struct LibraryView: View {
         detailsClosedGeneration: UInt = 0,
         isActive: Bool = true
     ) {
-        _viewModel = StateObject(wrappedValue: viewModel)
-        _cloudViewModel = StateObject(wrappedValue: CloudLibraryViewModel(store: store))
+        self.viewModel = viewModel
         self.preferenceStore = store
+        _cloudViewModel = StateObject(wrappedValue: CloudLibraryViewModel(store: store))
+        _serverViewModel = StateObject(wrappedValue: ServerLibraryViewModel(store: store))
         self.onResume = onResume
         self.onWatchingDetails = onWatchingDetails
         self.onPlayManually = onPlayManually
@@ -412,14 +410,6 @@ public struct LibraryView: View {
             .padding(.horizontal, LibraryGridMetrics.pageInset)
             .padding(.top, 56)
             .ignoresSafeArea(edges: .bottom)
-        }
-        .onAppear {
-            viewModel.sortOption = preferenceStore.string(forKey: Self.savedSortKey)
-                .flatMap(LibraryViewModel.SortOption.init(rawValue:)) ?? .dateAdded
-            viewModel.groupOption = preferenceStore.string(forKey: Self.savedGroupKey)
-                .flatMap(LibraryViewModel.GroupOption.init(rawValue:)) ?? .none
-            serverViewModel.sortOption = preferenceStore.string(forKey: Self.serverSortKey)
-                .flatMap(ServerLibraryViewModel.SortOption.init(rawValue:)) ?? .title
         }
         .onExitCommand(perform: openCloudItem == nil ? nil : closeCloudItem)
         .onChange(of: focusedItemID) { _, newValue in
@@ -507,7 +497,6 @@ public struct LibraryView: View {
                     ForEach(LibraryViewModel.SortOption.allCases) { option in
                         Button {
                             viewModel.sortOption = option
-                            preferenceStore.set(option.rawValue, forKey: Self.savedSortKey)
                         } label: {
                             menuItem(option.localizedTitle, selected: viewModel.sortOption == option)
                         }
@@ -520,7 +509,6 @@ public struct LibraryView: View {
                     ForEach(LibraryViewModel.GroupOption.allCases) { option in
                         Button {
                             viewModel.groupOption = option
-                            preferenceStore.set(option.rawValue, forKey: Self.savedGroupKey)
                         } label: {
                             menuItem(option.localizedTitle, selected: viewModel.groupOption == option)
                         }
@@ -724,11 +712,11 @@ public struct LibraryView: View {
                 meta: item.meta.persistenceSnapshot,
                 customPosterScreen: .library,
                 isLandscape: true, isAlwaysLandscape: true, tileShape: .landscape,
+                resumeCard: TVResumeCard(item),
                 continueProgress: item.progress,
                 continueRemainingText: labels.remaining,
                 continueEpisodeText: item.episodeLabel,
                 continueEpisodeTitleText: item.episodeDisplayTitle,
-                continueEpisodeArtworkURL: item.episodeArtworkURL,
                 continueIsUpNext: item.isUpNextEntry,
                 continueUpNextBadgeText: labels.badge,
                 showsWatchedBadge: false,
@@ -800,7 +788,7 @@ public struct LibraryView: View {
             ).merged
             // A new release can promote a show on Home. Here the last viewing always wins.
             var seen = Set<String>()
-            return merged.sorted {
+            return ContinueWatchingBuilder.deduplicatingResolvedIdentities(merged).sorted {
                 $0.lastWatchedAt == $1.lastWatchedAt ? $0.id < $1.id : $0.lastWatchedAt > $1.lastWatchedAt
             }.filter { seen.insert($0.id).inserted }
         }.value
@@ -838,7 +826,6 @@ public struct LibraryView: View {
             ForEach(ServerLibraryViewModel.SortOption.allCases) { option in
                 Button {
                     serverViewModel.sortOption = option
-                    preferenceStore.set(option.rawValue, forKey: Self.serverSortKey)
                 } label: {
                     menuItem(option.localizedTitle, selected: serverViewModel.sortOption == option)
                 }

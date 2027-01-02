@@ -8,7 +8,7 @@ AIOStreams puts many stream add-ons (Torrentio, Comet, MediaFusion, debrid store
 ## Why built in is better
 - **One address for everything**: searches, debrid calls, NZB downloads and Usenet downloads all come from your home connection, as with a program at home. Indexers that punish a search from one address and an NZB download from another, or that block data-centre addresses, see nothing unusual. Users got indexer warnings with public instances, not with the built-in one. More in the usenet guide (Why running it on the Apple TV is better).
 - **No limits of a shared instance**: no rate limits, up to 1000 add-ons in one configuration (public instances: often 15), regex filters and filters synced from a link allowed, so full templates such as Tamtaro's work.
-- **Your keys stay on the Apple TV** (and in your Nuvio account only with Save to Nuvio Account).
+- **Settings** are stored on this Apple TV. Keep a separate backup of your configuration.
 - **Nothing to pay for or keep running**, and no public instance that goes down or turns Usenet off.
 
 ## Built into Nuvio
@@ -77,7 +77,6 @@ Then, while AIOStreams runs with its add-on on, those plugins show only inside A
 - [Keep the configuration page address](setting:tvos_settings_aiostreams_keep_address_title): the address and QR code stay the same while the Apple TV keeps its network address, so a bookmark keeps working (a fixed address for the Apple TV in the router keeps it so). Off: a new address each time.
 - Version: [Check for updates](setting:tvos_settings_check_updates) looks for a newer AIOStreams; [Update AIOStreams](setting:tvos_settings_aiostreams_update_title) installs it while the current one keeps running, and it takes over at the next start of Nuvio. [Use the previous version](setting:tvos_settings_aiostreams_previous_version_title) goes back to the one before, from the next start. Updates happen only when you ask, never by themselves.
 - [Source](setting:tvos_settings_aiostreams_source_title): where AIOStreams is installed from: AIOStreams' official image (default), another image or tag, or the address of a package (aio.tar.gz); from the next start. [Restore the default source](setting:tvos_settings_aiostreams_restore_source_title) goes back to the official image.
-- [Save to Nuvio Account](setting:tvos_settings_aiostreams_save_account_title): keeps these settings and the configuration with its password in this profile of the Nuvio account, so a reinstall or another Apple TV gets them back. Each Apple TV still runs its own AIOStreams.
 - [Anime searches](setting:tvos_settings_aiostreams_anime_searches_title) (with the AniList integration): which ids Nuvio sends AIOStreams for an anime (the AniList id, the IMDb/Kitsu id, or both).
 - [Node.js memory limit](setting:tvos_settings_aiostreams_memory_limit_title) (By Apple TV, or a fixed 1024, 768 or 512 MB): how far AIOStreams' memory may grow before Node.js frees it, from the next start. tvOS closes Nuvio when Nuvio and AIOStreams together pass its limit. By Apple TV uses half of what tvOS still allows Nuvio when AIOStreams starts (384–1024 MB).
 - [Detailed AIOStreams log](setting:tvos_settings_aiostreams_detailed_log_title): every request in the log, not only warnings and errors (from the next start). The window also shows the status, start times, memory and the log, and **Last run**: how the previous run ended.
@@ -94,10 +93,8 @@ AIOStreams 2.39 and newer: on **Home**, the templates' **Import a template** but
 
 ### Reinstall, another Apple TV
 
-![Settings › Integrations › AIOStreams › Save to Nuvio Account](images/integrations-aiostreams-save-to-nuvio-account.jpg)
 
-- With [Save to Nuvio Account](setting:tvos_settings_aiostreams_save_account_title) on, a reinstalled Nuvio (or another Apple TV) signed in to the same account and profile gets the settings and the configuration back; AIOStreams installs itself again and the add-on reappears.
-- Without it, the configuration is gone with the app: import a backup you exported on the configuration page (Manage › Configuration), or set it up again (a template makes it quick). Turn the switch on before a reinstall (for example before the signing certificate expires).
+- Before reinstalling, export a backup from **Manage › Configuration**. On your new installation, import the backup or set up the configuration again.
 - If tvOS clears AIOStreams' data, Nuvio restores the configuration from its own backup on the Apple TV.
 
 ### Problems

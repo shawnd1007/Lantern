@@ -262,6 +262,37 @@ final class SceneNavigationTests: XCTestCase {
         XCTAssertFalse(viewModel.isScrubbing)
     }
     
+    func testInfoCardsFitSafeAreaAndScrollAtNarrowWidths() {
+        func rowWidth(_ viewport: CGFloat) -> CGFloat {
+            let gaps = CGFloat(SceneInfoCard.allCases.count - 1) * SceneInfoCard.spacing
+            return SceneInfoCard.allCases.reduce(gaps) { $0 + $1.width(in: viewport) }
+        }
+
+        for viewport in [CGFloat(1920), 1728, 1608, 1536] {
+            XCTAssertLessThanOrEqual(rowWidth(viewport), viewport)
+        }
+        XCTAssertGreaterThan(rowWidth(1200), 1200)
+        XCTAssertEqual(rowWidth(1200), rowWidth(960))
+        XCTAssertEqual(rowWidth(2000), rowWidth(3840))
+        for card in SceneInfoCard.allCases {
+            XCTAssertLessThan(card.width(in: 960), 960)
+            XCTAssertGreaterThan(card.width(in: 960) - card.labelWidth - 46, 140)
+        }
+    }
+
+    func testInfoFocusCanReachAndLeaveAudioWithoutWrapping() {
+        let cards: [SceneInfoCard] = [.engine, .live, .video, .audio]
+        XCTAssertEqual(SceneInfoCard.anchors, cards.map(\.rawValue))
+        for (left, right) in zip(cards, cards.dropFirst()) {
+            XCTAssertEqual(left.neighbor(.right), right)
+            XCTAssertEqual(right.neighbor(.left), left)
+        }
+        XCTAssertNil(SceneInfoCard.engine.neighbor(.left))
+        XCTAssertNil(SceneInfoCard.audio.neighbor(.right))
+        XCTAssertNil(SceneInfoCard.audio.neighbor(.up))
+        XCTAssertNil(SceneInfoCard.audio.neighbor(.down))
+    }
+
     func testSceneInfoTabPlaybackTelemetryPopulated() {
         let viewModel = PlayerViewModel()
         viewModel.status = .playing
@@ -624,7 +655,7 @@ final class SceneNavigationTests: XCTestCase {
     }
 
     func testSceneInfoUsesAetherDeliveryAndSyncGapThenClearsThemOnHandoff() throws {
-        let engine = try AetherEngine()
+        let engine = AetherEngine()
         let outgoingPipeline = "TrueHD Atmos → APAC 9.1.6"
         engine.audioDelivery = .bridged
         engine.activeAudioDecoder = outgoingPipeline

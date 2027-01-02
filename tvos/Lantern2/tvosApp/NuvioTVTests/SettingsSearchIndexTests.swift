@@ -60,10 +60,37 @@ final class SettingsSearchIndexTests: XCTestCase {
         let aio = try bundledIndex().entries.filter { $0.pages == [.aioStreams] }
         let titles = Set(aio.map(\.titleText))
         for title in ["Start AIOStreams", "Start with Nuvio", "Use the AIOStreams Addon", "Update AIOStreams",
-                      "Keep the configuration page address", "Save to Nuvio Account", "Node.js memory limit"] {
+                      "Keep the configuration page address", "Anime searches", "Node.js memory limit"] {
             XCTAssertTrue(titles.contains(title), "\(title) isn't in AIOStreams' page")
         }
         XCTAssertFalse(titles.contains("Done"), "a dialog's own button isn't a setting")
+    }
+
+    @MainActor
+    func testLocalProfileAndRemoteResultsUseExistingDestinations() throws {
+        let index = try bundledIndex()
+        XCTAssertFalse(index.entries.contains { $0.titleText == "Save to Nuvio Account" })
+        XCTAssertFalse(index.entries.contains { $0.valueKey == SettingsKey.accountSyncWatchState })
+        let localGroup = try XCTUnwrap(index.entries.first { $0.titleText == "On this Apple TV" })
+        XCTAssertEqual(localGroup.settingsLeaf, .acc)
+        XCTAssertEqual(localGroup.section, "Account")
+
+        let navigator = SettingsSearchNavigator.shared
+        defer { navigator.cancel() }
+        let history = try XCTUnwrap(SettingsSearchEngine.results(for: "local history", in: index).first?.entry)
+        XCTAssertEqual(history.settingsCategory, .integrations)
+        XCTAssertEqual(history.settingsLeaf, .trk)
+        XCTAssertEqual(history.section, "Sources")
+        navigator.go(to: history)
+        XCTAssertTrue(navigator.rowShown(title: "Local history", group: history.localizedGroup))
+
+        let remote = try XCTUnwrap(SettingsSearchEngine.results(for: "click only", in: index).first?.entry)
+        XCTAssertEqual(remote.valueKey, SettingsKey.clickOnlyRemote)
+        XCTAssertEqual(remote.settingsCategory, .appearance)
+        XCTAssertEqual(remote.settingsLeaf, .lay)
+        XCTAssertEqual(remote.section, "Remote Navigation")
+        navigator.go(to: remote)
+        XCTAssertTrue(navigator.rowShown(title: remote.localizedTitle, group: remote.localizedGroup))
     }
 
     func testAServerEditorsSettingsAreListedOncePerSection() throws {
@@ -71,7 +98,7 @@ final class SettingsSearchIndexTests: XCTestCase {
         let connections = index.entries.filter { $0.title == "usenet_connections" }
         XCTAssertEqual(connections.count, 1)
         XCTAssertEqual(connections.first?.focus?.titleText, "Add Server")
-        XCTAssertEqual(connections.first.map(index.path(of:)), ["Media", "Content & Discovery", "Usenet", "Edit Server", "Connection"])
+        XCTAssertEqual(connections.first.map(index.path(of:)), ["Services", "Integrations", "Usenet", "Edit Server", "Connection"])
         let serverURL = index.entries.filter { $0.title == "jellyfin_server_url" }
         XCTAssertEqual(Set(serverURL.compactMap(\.focus?.groupText)), ["Jellyfin", "Emby"])
     }

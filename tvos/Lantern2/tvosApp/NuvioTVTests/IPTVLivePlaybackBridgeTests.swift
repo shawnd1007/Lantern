@@ -1,3 +1,4 @@
+import Combine
 import XCTest
 @testable import NuvioTV
 
@@ -101,6 +102,159 @@ final class IPTVLivePlaybackBridgeTests: XCTestCase {
         XCTAssertNil(afterThatFails, "One press buys one attempt, not a loop")
     }
 
+    func testRetryRefreshesOnlyTheFailedStationAndUsesItsRenewedLink() async throws {
+        let bridge = IPTVLivePlaybackBridge.shared
+        let channel = makeChannel(id: "expires")
+        let original = try XCTUnwrap(channel.streamURL)
+        let renewed = original.appending(path: "renewed")
+        var link = original
+        var refreshes = [String]()
+        bridge.configure(
+            channels: [channel], favoriteChannelIDs: [], recentChannelIDs: [],
+            currentChannelID: channel.id, guideProvider: { _ in [] },
+            refreshForRetry: { station in
+                refreshes.append(station.id)
+                link = renewed
+            },
+            resolveStream: { station, index, attempt in
+                IPTVResolvedLiveStream(url: link, headers: [:], channel: station, backupIndex: index,
+                                       addonAttempt: attempt, backupLabel: nil, programmes: [])
+            }, onChannelTuned: { _ in }
+        )
+        let initial = await bridge.tune(to: channel)
+        XCTAssertEqual(initial?.url, original)
+        XCTAssertTrue(refreshes.isEmpty)
+        let retry = await failover(from: original)
+        XCTAssertEqual(retry, renewed)
+        XCTAssertEqual(refreshes, [channel.id])
+    }
+
+    func testSwitchingChannelsWhileResolvingDropsStaleBackup() async throws {
+        let bridge = IPTVLivePlaybackBridge.shared
+        let first = makeChannel(id: "one", backupIDs: ["alternate"])
+        let second = makeChannel(id: "two")
+        bridge.configure(
+            channels: [first, second], favoriteChannelIDs: [], recentChannelIDs: [],
+            currentChannelID: first.id, guideProvider: { _ in [] },
+            resolveStream: { station, index, attempt in
+                bridge.markChannelTuned(second)
+                return IPTVResolvedLiveStream(
+                    url: try XCTUnwrap(station.backups[0].streamURL), headers: [:], channel: station,
+                    backupIndex: index, addonAttempt: attempt, backupLabel: nil, programmes: []
+                )
+            }, onChannelTuned: { _ in }
+        )
+        let stale = await failover(from: try XCTUnwrap(first.streamURL))
+        XCTAssertNil(stale)
+        XCTAssertEqual(bridge.currentChannelID, second.id)
+        XCTAssertEqual(bridge.currentBackupIndex, 0)
+    }
+
+    func testCancellationStopsRetryWithoutExhaustingChannel() async throws {
+        let channel = makeChannel(id: "cancel")
+        let feed = try XCTUnwrap(channel.streamURL)
+        configureBridge(channels: [channel])
+        let retry = Task { @MainActor in
+            await IPTVLivePlaybackBridge.shared.nextBackupStream(excluding: [])
+        }
+        await Task.yield()
+        retry.cancel()
+        let cancelled = await retry.value
+        XCTAssertNil(cancelled)
+        let excluded = await IPTVLivePlaybackBridge.shared.nextBackupStream(excluding: [feed.absoluteString])
+        XCTAssertNil(excluded)
+    }
+
+    func testLiveResolverTimeoutAllowsRetryAndRejectsLateBackup() async throws {
+        let bridge = IPTVLivePlaybackBridge.shared
+        let station = makeChannel(id: "slow", backupIDs: ["late"])
+        let initial = try XCTUnwrap(station.streamURL)
+        let stale = try XCTUnwrap(station.backups[0].streamURL)
+        let fresh = initial.appending(path: "renewed")
+        let timedOut = expectation(description: "Retry is available while the old provider is still suspended")
+        let retried = expectation(description: "New stream loaded")
+        let returned = expectation(description: "Cancelled provider finally returned")
+        var pending: CheckedContinuation<Void, Never>?
+        bridge.configure(channels: [station], favoriteChannelIDs: [], recentChannelIDs: [],
+                         currentChannelID: station.id, guideProvider: { _ in [] }, resolveStream: { channel, index, attempt in
+            // Simulate a provider that does not stop when cancellation is requested.
+            await withCheckedContinuation { pending = $0 }
+            return IPTVResolvedLiveStream(url: stale, headers: [:], channel: channel,
+                                          backupIndex: index, addonAttempt: attempt, backupLabel: nil, programmes: [])
+        }, onChannelTuned: { _ in })
+        var loads = [URL]()
+        let coordinator = PlaybackSessionCoordinator(engineSettingProvider: { "MPVKit" }, loadDispatcher: { request, _, _ in
+            loads.append(request.videoURL)
+            if request.videoURL == fresh { retried.fulfill() }
+        })
+        let model = PlayerViewModel(sessionCoordinator: coordinator)
+        let observer = model.$status.first { if case .error = $0 { return true }; return false }
+            .sink { _ in timedOut.fulfill() }
+        defer {
+            observer.cancel()
+            model.cancelStartupBenchmark()
+            model.shutdown()
+            pending?.resume()
+        }
+        model.liveResolverTimeout = .milliseconds(150)
+        model.reloadCurrentStream = { _, exclusions in
+            let backup = await bridge.nextBackupStream(excluding: Set(exclusions))
+            XCTAssertNil(backup)
+            XCTAssertTrue(Task.isCancelled)
+            returned.fulfill()
+            return PreparedNextStream(url: stale, subtitleLine: "", subtitles: [])
+        }
+        model.load(url: initial, meta: NuvioMeta(id: "iptv:slow", name: station.name, type: "channel"),
+                   subtitle: "", resumeFrom: nil, playbackOrigin: .liveTV)
+        model.retryCurrentPlayback()
+        await fulfillment(of: [timedOut], timeout: 3)
+        XCTAssertFalse(model.isReloadingStream)
+        XCTAssertFalse(model.isSwitchingSource)
+        XCTAssertEqual(loads, [initial])
+        let delayed = try XCTUnwrap(pending)
+        model.reloadCurrentStream = { _, exclusions in
+            XCTAssertTrue(exclusions.isEmpty)
+            return PreparedNextStream(url: fresh, subtitleLine: "", subtitles: [])
+        }
+        model.retryCurrentPlayback()
+        await fulfillment(of: [retried], timeout: 3)
+        pending = nil
+        delayed.resume()
+        await fulfillment(of: [returned], timeout: 3)
+        XCTAssertEqual(bridge.currentBackupIndex, 0)
+        XCTAssertEqual(loads, [initial, fresh])
+    }
+
+    func testPauseCancelsLiveResolverBeforeDeadline() async throws {
+        let station = makeChannel(id: "pause")
+        let initial = try XCTUnwrap(station.streamURL)
+        let started = expectation(description: "Looking up the next live stream")
+        let cancelled = expectation(description: "Pause stopped the lookup")
+        var loads = [URL]()
+        let coordinator = PlaybackSessionCoordinator(engineSettingProvider: { "MPVKit" }, loadDispatcher: { request, _, _ in
+            loads.append(request.videoURL)
+        })
+        let model = PlayerViewModel(sessionCoordinator: coordinator)
+        defer { model.cancelStartupBenchmark(); model.shutdown() }
+        model.reloadCurrentStream = { _, _ in
+            started.fulfill()
+            try? await Task.sleep(for: .seconds(60))
+            XCTAssertTrue(Task.isCancelled)
+            cancelled.fulfill()
+            return PreparedNextStream(url: initial.appending(path: "late"), subtitleLine: "", subtitles: [])
+        }
+        model.load(url: initial, meta: NuvioMeta(id: "iptv:pause", name: station.name, type: "channel"),
+                   subtitle: "", resumeFrom: nil, playbackOrigin: .liveTV)
+        model.retryCurrentPlayback()
+        await fulfillment(of: [started], timeout: 3)
+        model.pause()
+        await fulfillment(of: [cancelled], timeout: 3)
+        XCTAssertEqual(model.status, .paused)
+        XCTAssertFalse(model.isReloadingStream)
+        XCTAssertFalse(model.isSwitchingSource)
+        XCTAssertEqual(loads, [initial])
+    }
+
     func testUnsupportedFormatIsNotRetriedOnItsOwn() async throws {
         let first = makeChannel(id: "first")
         let second = makeChannel(id: "second")
@@ -133,5 +287,35 @@ final class IPTVLivePlaybackBridgeTests: XCTestCase {
             current = next ?? current
         }
         XCTAssertEqual(loaded, [backup, primary, backup, nil])
+    }
+}
+
+extension IPTVLivePlaybackBridgeTests {
+    func testRapidChannelClicksKeepLatestRequestEvenIfEarlierOneReturnsFirst() async {
+        let bridge = IPTVLivePlaybackBridge.shared
+        let channels = ["A", "B", "C"].map { makeChannel(id: $0) }
+        var pending: [String: CheckedContinuation<Void, Never>] = [:]
+        let firstStarted = expectation(description: "B started")
+        let secondStarted = expectation(description: "C started")
+        bridge.configure(channels: channels, favoriteChannelIDs: [], recentChannelIDs: [],
+                         currentChannelID: "A", guideProvider: { _ in [] }, resolveStream: { channel, _, _ in
+            await withCheckedContinuation { continuation in
+                pending[channel.id] = continuation
+                (channel.id == "B" ? firstStarted : secondStarted).fulfill()
+            }
+            return IPTVResolvedLiveStream(url: try XCTUnwrap(channel.streamURL), headers: [:], channel: channel,
+                                          backupIndex: 0, addonAttempt: 0, backupLabel: nil, programmes: [])
+        }, onChannelTuned: { _ in })
+        let first = Task { await bridge.zap(delta: 1) }
+        await fulfillment(of: [firstStarted], timeout: 3)
+        let second = Task { await bridge.zap(delta: 1) }
+        await fulfillment(of: [secondStarted], timeout: 3)
+        pending["B"]?.resume()
+        let stale = await first.value
+        XCTAssertNil(stale)
+        pending["C"]?.resume()
+        let selected = await second.value
+        XCTAssertEqual(selected?.channel.id, "C")
+        XCTAssertEqual(bridge.currentChannelID, "C")
     }
 }

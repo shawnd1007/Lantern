@@ -681,6 +681,12 @@ enum LastPlaybackStreamStore {
         let cleanUrl = url.trimmingCharacters(in: .whitespacesAndNewlines)
         let trimmedMetaId = metaId.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedMetaId.isEmpty, !cleanUrl.isEmpty, URL(string: cleanUrl) != nil else { return }
+        // The resolver exists only in this process and can be cleared on setup
+        // changes. Retire any older link instead of persisting a dead ticket.
+        if LocalPlaybackLink.isTicket(cleanUrl) || LocalPlaybackLink.isTicket(sourceID) {
+            remove(metaId: trimmedMetaId, season: season, episode: episode, meta: meta, profileId: profileId)
+            return
+        }
 
         let record = Record(
             url: cleanUrl,
@@ -749,6 +755,11 @@ enum LastPlaybackStreamStore {
         for key in keys {
             if let record = records[key],
                matchesEpisode(recordSeason: record.season, recordEpisode: record.episode, requestedSeason: season, requestedEpisode: episode) {
+                if LocalPlaybackLink.isTicket(record.url) || LocalPlaybackLink.isTicket(record.sourceID) {
+                    records.removeValue(forKey: key)
+                    persistRecords(records, profileId: profileId)
+                    return nil
+                }
                 if isRemoteExpiringURL(record.url) {
                     if let savedAt = record.savedAt {
                         if now.timeIntervalSince(savedAt) > ttl {
@@ -776,6 +787,7 @@ enum LastPlaybackStreamStore {
                let record = try? JSONDecoder().decode(Record.self, from: data) {
                 store.removeObject(forKey: legacyKey)
                 if matchesEpisode(recordSeason: record.season, recordEpisode: record.episode, requestedSeason: season, requestedEpisode: episode) {
+                    guard !LocalPlaybackLink.isTicket(record.url), !LocalPlaybackLink.isTicket(record.sourceID) else { return nil }
                     if isRemoteExpiringURL(record.url) {
                         if let savedAt = record.savedAt, now.timeIntervalSince(savedAt) <= ttl {
                             var updated = records

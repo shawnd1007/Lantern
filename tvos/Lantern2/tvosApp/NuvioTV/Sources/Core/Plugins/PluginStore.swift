@@ -82,8 +82,10 @@ final class PluginStore: ObservableObject {
         ensureLoaded()
         guard state.pluginsEnabled else { return [] }
         let order = Dictionary(state.repositories.enumerated().map { ($1.manifestURL, $0) }, uniquingKeysWith: { first, _ in first })
+        let allowUsenet = resource != PluginResources.stream || UsenetSettings.isEnabled()
         return state.scrapers
             .filter { $0.enabled && $0.manifestEnabled && $0.supports(type: type) && $0.provides(resource) }
+            .filter { allowUsenet || !UsenetSettings.isIndexerPlugin(id: $0.id, name: $0.name) }
             .sorted { (order[$0.repositoryURL] ?? .max) < (order[$1.repositoryURL] ?? .max) }
     }
 

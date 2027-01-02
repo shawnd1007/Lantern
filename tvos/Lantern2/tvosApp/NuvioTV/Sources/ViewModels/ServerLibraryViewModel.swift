@@ -47,15 +47,24 @@ final class ServerLibraryViewModel: ObservableObject {
     @Published var sourceFilter: Source?
     /// `movie` or `series`; nil shows both.
     @Published var contentTypeFilter: String?
-    @Published var sortOption: SortOption = .title
+    private static let sortKey = "nuvio.library.serverSort"
+    private let store: UserDefaults
+    @Published var sortOption: SortOption {
+        didSet { store.set(sortOption.rawValue, forKey: Self.sortKey) }
+    }
 
     private let resolveSMBMeta: (String, String) async -> NuvioMeta?
     private var observers: [NSObjectProtocol] = []
     private var loadGeneration = 0
 
-    init(resolveSMBMeta: @escaping (String, String) async -> NuvioMeta? = { id, type in
-        try? await CinemetaCatalogRepository().getMetadata(id: id, type: type)
-    }) {
+    init(
+        store: UserDefaults = ProfileSettings.current,
+        resolveSMBMeta: @escaping (String, String) async -> NuvioMeta? = { id, type in
+            try? await CinemetaCatalogRepository().getMetadata(id: id, type: type)
+        }
+    ) {
+        self.store = store
+        self.sortOption = store.string(forKey: Self.sortKey).flatMap(SortOption.init(rawValue:)) ?? .title
         self.resolveSMBMeta = resolveSMBMeta
         let names = [
             PlexLibraryIndex.changedNotification,
@@ -111,7 +120,13 @@ final class ServerLibraryViewModel: ObservableObject {
             loaded.append(smb)
             groups = loaded
         }
-        if generation == loadGeneration { isLoading = false }
+        guard generation == loadGeneration else { return }
+        // The source menu disappears when only one provider remains. Wait
+        // for SMB metadata too before deciding a selection is unavailable.
+        if let sourceFilter, !loaded.contains(where: { $0.source == sourceFilter }) {
+            self.sourceFilter = nil
+        }
+        isLoading = false
     }
 
     // MARK: - Sources
@@ -207,9 +222,13 @@ final class ServerLibraryViewModel: ObservableObject {
     }
 
     static func sorted(_ items: [NuvioMeta], by option: SortOption) -> [NuvioMeta] {
-        items.sorted { lhs, rhs in
-            if option == .newest, lhs.year != rhs.year {
-                return (lhs.year ?? Int.min) > (rhs.year ?? Int.min)
+        func year(_ item: NuvioMeta) -> Int {
+            item.year ?? item.releaseInfo.flatMap { Int($0.prefix(4)) } ?? .min
+        }
+        return items.sorted { lhs, rhs in
+            if option == .newest {
+                let left = year(lhs), right = year(rhs)
+                if left != right { return left > right }
             }
             let order = lhs.name.localizedCaseInsensitiveCompare(rhs.name)
             if order != .orderedSame { return order == .orderedAscending }

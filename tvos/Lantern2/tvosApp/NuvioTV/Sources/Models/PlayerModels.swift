@@ -772,6 +772,15 @@ enum ExternalPlayer: String, CaseIterable, Identifiable {
 /// The return link an external player (Infuse, SenPlayer, Native Player)
 /// opens when its player closes after a handoff.
 struct ExternalPlaybackCallback: Equatable {
+    // Both apps can be installed on the same Apple TV. Route new returns to
+    // Lantern alone, while accepting in-flight handoffs from earlier builds.
+    private static let scheme = "org.lanternplayer.tvos"
+
+    static func returnURL(sessionID: String, isError: Bool = false) -> URL? {
+        let path = isError ? "error/\(sessionID)" : sessionID
+        return URL(string: "\(scheme)://external-playback/\(path)")
+    }
+
     let id: String
     let isError: Bool
     let progress: Double?
@@ -779,7 +788,8 @@ struct ExternalPlaybackCallback: Equatable {
     let duration: Double?
 
     static func parse(_ url: URL) -> ExternalPlaybackCallback? {
-        guard url.scheme?.lowercased() == "emberdeck-tv",
+        guard let incomingScheme = url.scheme?.lowercased(),
+              incomingScheme == scheme || incomingScheme == "emberdeck-tv",
               url.host?.lowercased() == "external-playback" else { return nil }
         let parts = url.path.split(separator: "/").map(String.init)
         let isError = parts.first?.lowercased() == "error"
@@ -1316,6 +1326,7 @@ extension NuvioStream {
     /// Only fixed labels belong in status and diagnostics. Add-on titles may contain URLs.
     var playbackSourceKind: String {
         if UsenetStreamSpec.isUsenetURL(directURL) { return "Usenet" }
+        if addonName == ManagedSource.torboxTorrent.rawValue || addonName == ManagedSource.torboxLibrary.rawValue { return "TorBox" }
         if isDebridResolvable || addonName == ManagedSource.torrent.rawValue
             || addonName == ManagedSource.library.rawValue { return "Debrid" }
         return "Direct"
@@ -1338,6 +1349,7 @@ final class AutomaticPlaybackQueue {
     let target: StreamEpisodeTarget?
     private let candidates: [NuvioStream]
     private var cursor = 0
+    private let isRecovery: Bool
     private var grabs: Int
     private var resolverLimited = false
     private(set) var excluded: Set<String>
@@ -1354,6 +1366,7 @@ final class AutomaticPlaybackQueue {
         self.subtitle = subtitle
         self.target = target
         self.excluded = excluded
+        self.isRecovery = !excluded.isEmpty
         self.grabs = excluded.filter { UsenetEngineManager.includesUsenet([$0]) }.count
         var seen = Set<String>()
         self.candidates = streams.filter { stream in
@@ -1362,6 +1375,14 @@ final class AutomaticPlaybackQueue {
             let key = UsenetAvailabilityChecker.spec(for: stream)?.nzbURL.absoluteString ?? stream.id
             return seen.insert(key).inserted
         }
+    }
+
+    /// A replacement after startup failure or a mid-episode retry belongs to
+    /// this request alone. A newly discovered queue can also be a retry if it
+    /// inherited failed URLs from a manual source.
+    var selectionToRemember: NuvioStream? {
+        guard !isRecovery, cursor == 1 else { return nil }
+        return currentStream
     }
 
     func next(token: UUID?, timeout: Duration = .seconds(45),
@@ -1415,7 +1436,7 @@ final class AutomaticPlaybackQueue {
 
     /// AsyncStream lets Back or a timeout end the wait even if a provider is
     /// slow to acknowledge cancellation. A late result never reaches the player.
-    private static func bounded(_ timeout: Duration, operation: @escaping @MainActor () async -> Result) async -> Result {
+    static func bounded(_ timeout: Duration, operation: @escaping @MainActor () async -> Result) async -> Result {
         let (events, continuation) = AsyncStream<Result>.makeStream(bufferingPolicy: .bufferingOldest(1))
         let job = Task { @MainActor in
             guard !Task.isCancelled else { return }

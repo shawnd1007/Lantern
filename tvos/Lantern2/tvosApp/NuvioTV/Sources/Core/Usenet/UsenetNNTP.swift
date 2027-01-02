@@ -173,6 +173,9 @@ actor UsenetNNTPConnection {
     /// taken down (DMCA), often on BODY only, after STAT still said 223.
     static let missingArticleCodes: Set<Int> = [420, 423, 430, 451]
 
+    #if os(tvOS)
+    private var networkLifetime: UsenetNetworkLifetime?
+    #endif
     private var connection: NWConnection?
     private var framer = UsenetLineFramer()
     private var lineQueue: [Data] = []
@@ -226,6 +229,9 @@ actor UsenetNNTPConnection {
             : NWParameters(tls: nil, tcp: tcp)
 
         let connection = NWConnection(host: NWEndpoint.Host(config.host), port: port, using: params)
+        #if os(tvOS)
+        networkLifetime = try UsenetNetworkLifetime { connection.cancel() }
+        #endif
         self.connection = connection
 
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in

@@ -2,6 +2,25 @@
 
 User-visible changes by platform. See the [downloads table](README.md#downloads) for the current builds.
 
+## [Lantern 2.0 for Apple TV · Build 51](tvos/Lantern2)
+
+- **Playback Info** fits the four cards to the screen. Press Down from Info and use Left and Right to reach Audio on narrower layouts.
+- **Next episodes** retry the preferred source after a one-episode fallback. This applies to automatic playback and manual episode selection.
+- **Quick Setup** opens a separate form for each provider combination. Back discards unfinished edits.
+- Internal builds can prompt for a setup code when a profile first opens. The public project includes no household accounts, setup codes or private channels.
+
+## Build 50
+
+Playback now prioritizes active video reads and gives slow connections time to recover. Add-on order is saved per profile. Quick Setup checks discovery before switching an existing hosted connection.
+
+## [Lantern 2.0 for Apple TV · Build 47](tvos/Lantern2)
+
+- **Continue Watching** shows the series name, episode title and progress together on Home and in Library. A series has one card even when more than one service reports it.
+- **Playback recovery** gives brief interruptions time to clear. If a stream stops, Lantern tries to resume and keeps your audio language when it can find a matching track.
+- **Live TV** saves the included channel list and its private links in this Apple TV’s Keychain. Open build 47 on each TV before moving to a future build that omits the guide. A new TV still needs the lineup supplied once.
+- **Live TV and movies** use AetherEngine 8.0.0. Open Playback Statistics from the player controls to check the active engine, source and buffer.
+- **Settings → Integrations → Usenet → Enable Usenet** lets you pause Usenet for one profile without deleting providers or indexers. It starts on for existing profiles. Update in place to keep your saved settings. New installations need their own Usenet setup.
+
 ## [Lantern 2.0 for iPhone · Build 44](Mobile)
 
 - Build and install directly from Xcode on iOS 17 or newer. This version starts from Emberdeck Mobile and uses the Lantern Apple TV catalogs and guide.

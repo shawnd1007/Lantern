@@ -318,7 +318,7 @@ final class ExternalAudioFeatureTests: XCTestCase {
 
     @MainActor
     func testSetExternalAudioRefusesRemoteBypassRoute() async throws {
-        let engine = try AetherEngine()
+        let engine = AetherEngine()
         engine._testSetLiveRoute(isLive: false, route: .remoteBypass)
         let source = ExternalAudioSource(url: URL(string: "https://example.com/dub.mkv")!)
         do {

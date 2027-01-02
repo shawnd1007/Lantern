@@ -281,6 +281,7 @@ struct NativeSearchView: View {
     @State private var discoverOverlayTransitionActive = false
     /// Controls the native `.searchable` keyboard visibility in Linear mode.
     @State private var searchPresented = true
+    @State private var keyboardFocusPending = false
     @State private var linearKeyboardExpandedHeight: CGFloat = 220
     @State private var resultFocusGeneration = 0
     /// The results without unreleased titles, worked out once per results list.
@@ -338,6 +339,11 @@ struct NativeSearchView: View {
         }
         .background {
             #if os(tvOS)
+            if keyboardFocusPending, clickOnlyRemote, isActive, isEnabled, !isFullScreenOverlayPresented {
+                SearchKeyboardFocusRequest(isRequested: true) {
+                    keyboardFocusPending = false
+                }
+            }
             TVRemoteLeftPressMonitor(
                 snapshotProvider: { overlayRestoreLeftPressSnapshot() },
                 onRecognized: handleOverlayRestoreLeftPress
@@ -352,6 +358,7 @@ struct NativeSearchView: View {
         }
         .onChange(of: focusedResultID) { _, newValue in
             resultFocusGeneration &+= 1
+            guard !keyboardFocusPending else { return }
             if let newValue {
                 restoreArmTask?.cancel()
                 lastFocusedResultID = newValue
@@ -367,6 +374,7 @@ struct NativeSearchView: View {
         }
         .onChange(of: isEnabled) { _, enabled in
             if !enabled {
+                keyboardFocusPending = false
                 overlayRestoreGeneration &+= 1
                 overlayRestoreResultID = focusedResultID ?? lastFocusedResultID
             } else if !isFullScreenOverlayPresented {
@@ -374,7 +382,10 @@ struct NativeSearchView: View {
             }
         }
         .onChange(of: isActive) { _, active in
-            if !active { clearOverlayRestoreLeftPressState() }
+            if !active {
+                keyboardFocusPending = false
+                clearOverlayRestoreLeftPressState()
+            }
         }
         .onChange(of: visibleResultIDs) { _, resultIDs in
             if let overlayRestoreResultsSnapshot,
@@ -384,6 +395,7 @@ struct NativeSearchView: View {
         }
         .onChange(of: isFullScreenOverlayPresented) { wasPresented, presented in
             if presented {
+                keyboardFocusPending = false
                 guard isActive,
                       let sourceID = overlayRestoreLeftPressSourceID,
                       overlayRestoreResultID == sourceID,
@@ -437,7 +449,7 @@ struct NativeSearchView: View {
                 if viewModel.hasQuery {
                     typeFilter(width: NativeSearchGridMetrics.linearCardRowWidth, isGridMode: false)
                         .padding(.horizontal, NativeSearchGridMetrics.gridContentInset)
-                        .disabled(overlayRestoreResultID != nil)
+                        .disabled(overlayRestoreResultID != nil || keyboardFocusPending)
                         .zIndex(1)
                     resultsContainer(isGridMode: false)
                         .zIndex(0)
@@ -534,7 +546,7 @@ struct NativeSearchView: View {
                     GridSearchSuggestionChips(
                         query: $viewModel.searchText,
                         suggestions: gridSuggestionTitles,
-                        isDisabled: overlayRestoreResultID != nil,
+                        isDisabled: overlayRestoreResultID != nil || keyboardFocusPending,
                         onSubmit: {
                             viewModel.performSearch(query: viewModel.searchText)
                         },
@@ -545,7 +557,7 @@ struct NativeSearchView: View {
                     .padding(.horizontal, NativeSearchGridMetrics.gridContentInset)
                     typeFilter(width: NativeSearchGridMetrics.gridCardRowWidth, isGridMode: true)
                         .padding(.horizontal, NativeSearchGridMetrics.gridContentInset)
-                        .disabled(overlayRestoreResultID != nil)
+                        .disabled(overlayRestoreResultID != nil || keyboardFocusPending)
                         .zIndex(1)
                     resultsContainer(isGridMode: true)
                         .zIndex(0)
@@ -709,7 +721,7 @@ struct NativeSearchView: View {
     }
 
     private var canHandleExitCommand: Bool {
-        guard isEnabled,
+        guard isActive, isEnabled, !isFullScreenOverlayPresented, !keyboardFocusPending,
               overlayRestoreResultID == nil,
               !discoverOverlayTransitionActive,
               viewModel.hasQuery else { return false }
@@ -723,19 +735,16 @@ struct NativeSearchView: View {
             return
         }
         if clickOnlyRemote {
-            if effectiveLayoutMode == .grid {
-                transferFocusToGridKeyboard()
-            } else if focusedFilterID != nil {
-                transferFilterFocusToKeyboard()
-            } else {
-                transferFirstRowFocusToKeyboard()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                    guard clickOnlyRemote, isActive, isEnabled,
-                          !isFullScreenOverlayPresented,
-                          focusedFilterID == "type:\(SearchContentType.all.rawValue)" else { return }
-                    transferFilterFocusToKeyboard()
-                }
-            }
+            // A nil card focus lets tvOS choose the first filter or poster.
+            // Ask the same search controller used by Settings to take focus
+            // while the keyboard expands and its neighbors stay out of the way.
+            restoreArmTask?.cancel()
+            resultFocusGeneration &+= 1
+            shouldRestoreResultFocus = false
+            keyboardFocusPending = true
+            searchPresented = true
+            focusedResultID = nil
+            focusedFilterID = nil
             clearRecentFocused = false
             return
         }
@@ -974,7 +983,7 @@ struct NativeSearchView: View {
                 }
             } else {
                 if direction == .up {
-                    transferFirstRowFocusToKeyboard()
+                    transferFilterFocusToKeyboard()
                 }
             }
         }
@@ -1035,6 +1044,7 @@ struct NativeSearchView: View {
             }
         } else {
             resultsGrid(isGridMode: isGridMode)
+                .disabled(keyboardFocusPending)
         }
     }
 

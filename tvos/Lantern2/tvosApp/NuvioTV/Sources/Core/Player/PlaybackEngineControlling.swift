@@ -99,7 +99,7 @@ struct PlaybackDebugInfo: Equatable {
     var aJitter: String = "drift avg 0 ms/s · max 0 · 0 ev"
 
     // NETWORK section
-    var buffer: String = "0.0 s ahead"
+    var buffer: String = "--"
     var bufferSeconds: Double = 0
     var readerRunway: String? = nil
     var diskBuffer: String = ""
@@ -166,7 +166,7 @@ struct PlaybackDebugInfo: Equatable {
         underrunsCount: Int = 0,
         route: String = "HDMI · 0 changes",
         aJitter: String = "drift avg 0 ms/s · max 0 · 0 ev",
-        buffer: String = "0.0 s ahead",
+        buffer: String = "--",
         bufferSeconds: Double = 0,
         readerRunway: String? = nil,
         diskBuffer: String = "",
@@ -284,6 +284,10 @@ protocol PlaybackEngineControlling: AnyObject {
     var isAtEndOfFile: Bool { get }
     var hasCoherentTimeSample: Bool { get }
     var isConfirmedVODPlaylist: Bool { get }
+    /// A finite duration alone does not mean a stream accepts a seek.
+    var canSeekOnDemand: Bool { get }
+    /// Absolute playback seconds, restricted to the current, contiguous DVR window.
+    var seekableLiveRange: ClosedRange<Double>? { get }
     var hasFirstFrameReadyForDisplay: Bool { get }
     var durationMs: Int64 { get }
     var positionMs: Int64 { get }
@@ -332,6 +336,8 @@ extension PlaybackEngineControlling {
     var selectedDiscTitleId: Int? { nil }
     var isAwaitingDisplaySwitch: Bool { false }
     var isConfirmedVODPlaylist: Bool { false }
+    var canSeekOnDemand: Bool { false }
+    var seekableLiveRange: ClosedRange<Double>? { nil }
     var isSubtitleLoading: Bool { false }
     var rebufferProgress: PlaybackRebufferProgress? { nil }
     var onRebufferProgressChanged: ((PlaybackRebufferProgress?) -> Void)? {

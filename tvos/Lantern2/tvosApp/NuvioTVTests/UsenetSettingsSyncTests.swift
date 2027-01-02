@@ -24,6 +24,46 @@ final class UsenetSettingsSyncTests: XCTestCase {
                           username: "user-\(id)", connections: 20, isEnabled: true)
     }
 
+    @MainActor
+    func testMasterSwitchPreservesConfigurationAcrossProfilesAndRelaunch() throws {
+        let otherName = suiteName + "-other"
+        let other = try XCTUnwrap(UserDefaults(suiteName: otherName))
+        defer { other.removePersistentDomain(forName: otherName) }
+        var backup = server("b")
+        backup.isEnabled = false
+        backup.priority = 4
+        UsenetSettings.setServers([server("a"), backup], store: store)
+        UsenetSettings.setSpeedLimitMbps(50, store: store)
+        UsenetSettings.setAutoFallback(true, store: store)
+        let original = store.data(forKey: UsenetSettings.serversKey)
+        XCTAssertTrue(UsenetSettings.isEnabled(store: store))
+        UsenetSettings.setEnabled(false, store: store)
+        let reopened = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        XCTAssertFalse(UsenetSettings.isEnabled(store: reopened))
+        XCTAssertTrue(UsenetSettings.isEnabled(store: other))
+        XCTAssertEqual(reopened.data(forKey: UsenetSettings.serversKey), original)
+        let spec = UsenetStreamSpec(nzbURL: URL(string: "https://example.test/movie.nzb")!,
+                                    servers: [server("addon").config(password: "")])
+        XCTAssertTrue(UsenetSettings.servers(for: spec, store: reopened).isEmpty)
+        UsenetSettings.setEnabled(true, store: reopened)
+        XCTAssertEqual(UsenetSettings.servers(store: reopened).last, backup)
+        XCTAssertEqual(UsenetSettings.speedLimitMbps(store: reopened), 50)
+        XCTAssertTrue(UsenetSettings.autoFallback(store: reopened))
+        XCTAssertFalse(UsenetSettings.syncObservedKeys.contains(UsenetSettings.enabledKey))
+    }
+
+    func testMasterSwitchFiltersCachedAndLocalUsenetOnly() {
+        let rows = [UsenetStreamSpec(nzbURL: URL(string: "https://example.test/movie.nzb")!).url.absoluteString,
+                    "http://127.0.0.1:4567/usenet/token/video.mkv", "https://example.test/movie.mp4"]
+            .map { NuvioStream(url: $0, name: nil, description: nil, addonName: "Mixed") }
+        let groups = [AddonStreamGroup(addonId: "mixed", displayName: "Mixed", streams: rows)]
+        XCTAssertEqual(StreamsRepository.visibleGroups(groups, usenetEnabled: false).first?.streams.map(\.url),
+                       [rows[2].url])
+        XCTAssertEqual(StreamsRepository.visibleGroups(groups, usenetEnabled: true).first?.streams.count, 3)
+        XCTAssertTrue(UsenetSettings.isIndexerPlugin(id: "example", name: "Usenet Direct"))
+        XCTAssertFalse(UsenetSettings.isIndexerPlugin(id: "debrid", name: "Debrid"))
+    }
+
     // MARK: Export
 
     func testNeverChosenLeavesTheAccountCopyAlone() {
@@ -288,11 +328,6 @@ extension UsenetSettingsSyncTests {
     @MainActor
     func testFamilyServiceProvisioning() async throws {
         // Exercise a fresh profile without logging credentials or requesting an NZB.
-        guard NewsAccount.familyPreset != nil else {
-            XCTAssertFalse(LanternLineup.installed)
-            return
-        }
-        XCTAssertTrue(LanternLineup.installed)
         let previous = ProfileSettings.activeProfileID
         let profile = UUID().uuidString
         ProfileSettings.setActiveProfile(profile)
@@ -303,6 +338,26 @@ extension UsenetSettingsSyncTests {
             store.removePersistentDomain(forName: "nuvio.tv.profile.settings.\(profile)")
             if let previous { ProfileSettings.setActiveProfile(previous) } else { ProfileSettings.clearActiveProfile() }
         }
+        // A saved Live TV guide is independent of automatic Usenet provisioning.
+        guard NewsAccount.familyPreset != nil else {
+            XCTAssertTrue(try NewsAccount.indexers(profile).isEmpty)
+            XCTAssertTrue(UsenetSettings.configuredServers(store: store).isEmpty)
+            let fixture = NewsAccount(user: "fixture", password: "fixture-pass", apiKey: "fixture-key")
+            try NewsAccount.save(fixture, profile)
+            let entries = try NewsAccount.indexers(profile)
+            XCTAssertEqual(entries.count, 1)
+            let server = try XCTUnwrap(UsenetSettings.configuredServers(store: store).first)
+            UsenetSettings.setEnabled(false, store: store)
+            ProfileSettings.clearActiveProfile()
+            ProfileSettings.setActiveProfile(profile)
+            XCTAssertFalse(UsenetSettings.isEnabled())
+            UsenetSettings.setEnabled(true)
+            XCTAssertTrue(try NewsAccount.indexers(profile) == entries)
+            XCTAssertTrue(UsenetSettings.configuredServers().first == server)
+            XCTAssertTrue(server.password == fixture.password)
+            return
+        }
+        XCTAssertTrue(LanternLineup.installed)
         XCTAssertTrue(ManagedSource.enabled(for: profile) == [.news])
         let first = try NewsAccount.indexers(profile)
         XCTAssertEqual(first.count, 1)

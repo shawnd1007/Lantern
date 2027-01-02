@@ -8,14 +8,18 @@ final class DebridStreamPresentationTests: XCTestCase {
     override func setUp() async throws {
         try await super.setUp()
         suiteName = "test.debrid.presentation.\(UUID().uuidString)"
-        testStore = UserDefaults(suiteName: suiteName)!
+        // An arbitrary UserDefaults suite still uses the shared "default"
+        // Keychain account. Give every test a distinct profile as well.
+        testStore = ProfileSettings.store(for: suiteName)
         LocalDebridTestURLProtocol.handler = nil
         LocalDebridTestURLProtocol.firstBatchHashes = []
         await LocalDebridService.resetRealDebridAvailabilityCacheForTesting()
     }
 
     override func tearDown() async throws {
-        testStore.removePersistentDomain(forName: suiteName)
+        _ = ProviderCredentialStore.removeAll(in: testStore, profileScope: suiteName)
+        forgetClearedProviderCredentials(profileScope: suiteName)
+        testStore.removePersistentDomain(forName: "nuvio.tv.profile.settings.\(suiteName!)")
         LocalDebridTestURLProtocol.handler = nil
         LocalDebridTestURLProtocol.firstBatchHashes = []
         await LocalDebridService.resetRealDebridAvailabilityCacheForTesting()
@@ -36,7 +40,7 @@ final class DebridStreamPresentationTests: XCTestCase {
         testStore.set(DebridProviderKind.torbox.rawValue, forKey: SettingsKey.debridProvider)
         testStore.set("test-token", forKey: SettingsKey.torboxAccessToken)
 
-        let presentation = DebridStreamPresentation(store: testStore)
+        let presentation = DebridStreamPresentation(store: testStore, localDebridService: LocalDebridService(session: Self.mockSession()))
         XCTAssertFalse(presentation.isDebridEnabled)
 
         let rawStream = NuvioStream(
@@ -58,7 +62,7 @@ final class DebridStreamPresentationTests: XCTestCase {
         testStore.set(DebridProviderKind.torbox.rawValue, forKey: SettingsKey.debridProvider)
         testStore.set("", forKey: SettingsKey.torboxAccessToken)
 
-        let presentation = DebridStreamPresentation(store: testStore)
+        let presentation = DebridStreamPresentation(store: testStore, localDebridService: LocalDebridService(session: Self.mockSession()))
         XCTAssertFalse(presentation.isDebridEnabled)
 
         let rawStream = NuvioStream(

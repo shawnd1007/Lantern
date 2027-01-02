@@ -3394,9 +3394,26 @@ final class NuvioAPIClient {
 
     private let session: URLSession
 
+    // A mock transport has its own endpoint. Never re-enable account
+    // sync or send a production publishable key for an offline fixture.
+    private let fixture: Bool
+
     init(session: URLSession = .shared) {
         self.session = session
+        self.fixture = false
     }
+
+    init(fixtureSession: URLSession) {
+        precondition(fixtureSession.configuration.protocolClasses?.isEmpty == false)
+        self.session = fixtureSession
+        self.fixture = true
+    }
+
+    private var baseURL: String {
+        fixture ? "https://sync.example.invalid" : AuthConfig.normalizedAPIBaseURL
+    }
+    private var apiKey: String { fixture ? "fixture" : AuthConfig.apiKey }
+
     private static func makeDecoder() -> JSONDecoder {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
@@ -4686,15 +4703,15 @@ final class NuvioAPIClient {
         _ path: String,
         session authSession: AuthSession
     ) async throws -> T {
-        guard AuthConfig.isConfigured else {
+        guard fixture || AuthConfig.isConfigured else {
             throw AuthError(message: "Account backend is not configured.")
         }
-        guard let url = URL(string: "\(AuthConfig.normalizedAPIBaseURL)/rest/v1/\(path)") else {
+        guard let url = URL(string: "\(baseURL)/rest/v1/\(path)") else {
             throw AuthError(message: "Invalid backend URL")
         }
         var request = URLRequest(url: url)
         request.httpMethod = "GET"
-        request.setValue(AuthConfig.apiKey, forHTTPHeaderField: "apikey")
+        request.setValue(apiKey, forHTTPHeaderField: "apikey")
         request.setValue("Bearer \(authSession.accessToken)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
 
@@ -4725,15 +4742,15 @@ final class NuvioAPIClient {
         session authSession: AuthSession,
         encodedBody: Data
     ) async throws -> Data {
-        guard AuthConfig.isConfigured else {
+        guard fixture || AuthConfig.isConfigured else {
             throw AuthError(message: "Account backend is not configured.")
         }
-        guard let url = URL(string: "\(AuthConfig.normalizedAPIBaseURL)/rest/v1/rpc/\(name)") else {
+        guard let url = URL(string: "\(baseURL)/rest/v1/rpc/\(name)") else {
             throw AuthError(message: "Invalid backend URL")
         }
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.setValue(AuthConfig.apiKey, forHTTPHeaderField: "apikey")
+        request.setValue(apiKey, forHTTPHeaderField: "apikey")
         request.setValue("Bearer \(authSession.accessToken)", forHTTPHeaderField: "Authorization")
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")

@@ -153,6 +153,7 @@ final class UsenetEngineManager: ObservableObject {
     /// `skippingFailedUploads` (automatic failover): an upload that failed already, from any
     /// indexer, fails at once once its NZB is read, without connecting to a server.
     func startStream(_ spec: UsenetStreamSpec, skippingFailedUploads: Bool = false) async throws -> URL {
+        guard UsenetSettings.isEnabled() else { throw UsenetError.noServers }
         generation &+= 1
         let current = generation
         await stopCurrent()
@@ -428,6 +429,8 @@ final class UsenetEngineManager: ObservableObject {
     /// connections than the plan allows), else opens two of its own. `startStream(spec)` then
     /// skips all that. Throws what a start would (an incomplete release, say).
     func prepare(_ spec: UsenetStreamSpec, skippingFailedUploads: Bool = false) async throws {
+        guard UsenetSettings.isEnabled() else { throw UsenetError.noServers }
+        let preparingGeneration = generation
         if let preparedStart, preparedStart.url == spec.url,
            Date().timeIntervalSince(preparedStart.at) < Self.preparedLifetime { return }
         let servers = UsenetSettings.servers(for: spec)
@@ -446,6 +449,7 @@ final class UsenetEngineManager: ObservableObject {
                 failedUploads: failedUploads
             )
             if shared == nil { await preparationPool.shutdown() }
+            guard generation == preparingGeneration, UsenetSettings.isEnabled() else { throw CancellationError() }
             preparedStart = PreparedStart(url: spec.url, source: ready.source, uploadIDs: ready.uploadIDs, at: Date())
         } catch let failure as ReleaseCheckFailure {
             if shared == nil { await preparationPool.shutdown() }
@@ -471,6 +475,20 @@ final class UsenetEngineManager: ObservableObject {
         guard activeStreamURL == sourceURL else { return }
         generation &+= 1
         await stopCurrent()
+    }
+
+    func disable() {
+        generation &+= 1
+        let disabledGeneration = generation
+        preparedStart = nil
+        connectedAheadKeeper?.cancel()
+        connectedAheadKeeper = nil
+        let ahead = connectedAhead
+        connectedAhead = nil
+        Task {
+            if generation == disabledGeneration { await stopCurrent() }
+            await ahead?.pool.shutdown()
+        }
     }
 
     func stopAll() async {
@@ -737,6 +755,7 @@ final class UsenetEngineManager: ObservableObject {
     /// The NZB from the disk cache, else from the indexer (then cached). An NZB the indexer
     /// refused with HTTP 429 isn't asked for again until its Retry-After (`UsenetNZBCache`).
     nonisolated static func loadNZB(_ url: URL) async throws -> UsenetNZB {
+        guard UsenetSettings.isEnabled() else { throw CancellationError() }
         if url.scheme == "ember-nzb" {
             let data = try await NewsAccount.download(url.lastPathComponent, profile: ProfileSettings.activeProfileScope)
             return try UsenetNZB.parse(data)
@@ -752,7 +771,7 @@ final class UsenetEngineManager: ObservableObject {
         }
         var request = URLRequest(url: url, timeoutInterval: 20)
         request.setValue("application/x-nzb, */*", forHTTPHeaderField: "Accept")
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await UsenetSettings.download(request)
         let http = response as? HTTPURLResponse
         let status = http?.statusCode ?? 0
         if status == 429 {

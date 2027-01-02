@@ -1,5 +1,136 @@
 import SwiftUI
 
+/// Only presentation metadata crosses into the compact overlay. Never use a URL,
+/// a resolved link's path, a source ID, or a previous title's saved preferences.
+struct PlaybackStatisticsSource: Equatable {
+    let release: String?
+    let provider: String
+    let quality: String?
+    let selection: String?
+
+    init(filename: String? = nil, description: String? = nil, name: String? = nil,
+         addon: String? = nil, provider: String? = nil, selection: String? = nil,
+         liveTitle: String? = nil) {
+        let labels = [filename, description, name].compactMap(Self.label)
+        release = liveTitle == nil ? labels.first : Self.filteredLabel(liveTitle, station: true)
+        let facts = labels.joined(separator: " ")
+        let tier = StreamQualityTags.quality(in: facts)
+        let resolution = StreamQualityTags.resolution(in: facts)
+        let tags = [resolution > 0 ? "\(resolution)p" : nil, tier != .unknown ? tier.label : nil]
+            .compactMap { $0 }.joined(separator: " · ")
+        quality = tags.isEmpty ? nil : tags
+        self.selection = Self.label(selection)
+        let origin = Self.label(addon)
+        let service: String
+        if liveTitle != nil {
+            service = "Live TV"
+        } else if let provider = Self.label(provider), provider != "Direct", provider != "Debrid" {
+            service = provider
+        } else if origin == ManagedSource.torboxTorrent.rawValue || origin == ManagedSource.torboxLibrary.rawValue {
+            service = "TorBox"
+        } else if origin == ManagedSource.torrent.rawValue || origin == ManagedSource.library.rawValue {
+            service = "Real-Debrid"
+        } else {
+            service = provider == "Debrid" ? "Debrid" : "Direct"
+        }
+        self.provider = [service, origin == service || liveTitle != nil ? nil : origin]
+            .compactMap { $0 }.joined(separator: " · ")
+    }
+
+    /// Treat arbitrary add-on text as untrusted, even if it claims to be a filename.
+    static func label(_ input: String?) -> String? {
+        filteredLabel(input, station: false)
+    }
+
+    private static func filteredLabel(_ input: String?, station: Bool) -> String? {
+        guard let input, let line = input.split(whereSeparator: \.isNewline).first else { return nil }
+        let text = String(line).trimmingCharacters(in: .whitespacesAndNewlines)
+        // Station names can contain an ampersand (A&E). Keep the URL, query
+        // assignment and credential checks for every station and add-on.
+        guard !text.isEmpty, text.count <= 255,
+              station || !text.contains("&"),
+              text.rangeOfCharacter(from: .controlCharacters) == nil,
+              text.range(of: #"(?i)[/\\%?=@#]|^&|&$|&&|(?:https?|magnet|file):|bearer\b|authorization|cookie|token|password|\b(?:user(?:name)?|pwd|pass|login)\s*:|api[_ -]?key|secret|[a-z0-9_-]{32,}"#,
+                         options: .regularExpression) == nil else { return nil }
+        return text
+    }
+}
+
+struct PlaybackStatistics: Equatable {
+    let source: PlaybackStatisticsSource
+    let engine: String
+    let size: String?
+    let picture: String
+    let video: String
+    let audio: String
+    let buffer: String
+    let throughput: String
+
+    init(source: PlaybackStatisticsSource, info: PlaybackDebugInfo) {
+        self.source = source
+        func value(_ input: String?) -> String {
+            guard let input, !input.isEmpty, !input.contains("--"),
+                  !["Unknown", "Detecting", "N/A"].contains(input) else { return "Unavailable" }
+            return input
+        }
+        engine = value(info.player)
+        size = value(info.size) == "Unavailable" ? nil : info.size
+        picture = [value(info.resolution), value(info.frameRate), value(info.hdr)].joined(separator: " · ")
+        video = [value(PlaybackStatisticsSource.label(info.videoCodec)), value(info.vBitrate)].joined(separator: " · ")
+        audio = [value(PlaybackStatisticsSource.label(info.audioSourceCodec)), value(info.aBitrate)].joined(separator: " · ")
+        buffer = value(info.buffer)
+        throughput = value(info.speed)
+    }
+}
+
+struct PlaybackStatisticsView: View {
+    let statistics: PlaybackStatistics
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            HStack {
+                Label("Playback Statistics", systemImage: "chart.bar.fill")
+                Spacer()
+                Text(statistics.engine)
+            }
+            .font(.system(size: 22, weight: .semibold))
+            Text(statistics.source.release ?? "Release unavailable")
+                .font(.system(size: 21, weight: .medium))
+                .lineLimit(2)
+                .truncationMode(.middle)
+            Text([statistics.source.provider, statistics.source.selection, statistics.source.quality, statistics.size]
+                .compactMap { $0 }.joined(separator: " · "))
+                .font(.system(size: 19, weight: .medium))
+                .foregroundStyle(.white.opacity(0.85))
+                .lineLimit(2)
+            Divider().overlay(.white.opacity(0.3))
+            row("Picture", statistics.picture)
+            row("Video", statistics.video)
+            row("Audio", statistics.audio)
+            row("Buffer", statistics.buffer)
+            row("Throughput", statistics.throughput)
+        }
+        .foregroundStyle(.white)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
+        .frame(width: 620, alignment: .leading)
+        .background(.black.opacity(0.84), in: RoundedRectangle(cornerRadius: 18))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+        .padding(36)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func row(_ label: String, _ value: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 10) {
+            Text(label).foregroundStyle(.white.opacity(0.75))
+            Spacer(minLength: 0)
+            Text(value).monospacedDigit().multilineTextAlignment(.trailing).lineLimit(2)
+        }
+        .font(.system(size: 20, weight: .medium))
+    }
+}
+
 /// Rolling history of recent network download-speed samples (Mbit/s), fed once per
 /// debug-HUD refresh (~1s), so the overlay can draw a speed-over-time sparkline (last ~5 minutes).
 @MainActor
@@ -186,7 +317,7 @@ struct PlaybackDebugHUDView: View {
                 .frame(width: 96, alignment: .leading)
 
             HStack(spacing: 6) {
-                Text(info.fileExtension.isEmpty ? "MKV" : info.fileExtension.uppercased())
+                Text(info.fileExtension.isEmpty ? "—" : info.fileExtension.uppercased())
                     .font(.system(size: 10, weight: .bold, design: .monospaced))
                     .foregroundColor(Color.white.opacity(0.90))
                     .padding(.horizontal, 5)
@@ -196,7 +327,7 @@ struct PlaybackDebugHUDView: View {
                             .fill(Color.white.opacity(0.12))
                     )
 
-                Text(info.fileName.isEmpty ? "Top.Gun.Maverick.2022.L" : info.fileName)
+                Text(info.fileName.isEmpty ? "Unavailable" : info.fileName)
                     .font(.system(size: 13, weight: .medium, design: .monospaced))
                     .foregroundColor(Color.white.opacity(0.95))
                     .lineLimit(1)

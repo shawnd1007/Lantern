@@ -528,7 +528,23 @@ final class UsenetAvailabilityChecker: ObservableObject {
 
     /// Checks the Usenet ones among `streams`, in order, but not streams checked within
     /// `resultLifetime` or remembered incomplete.
+    private var pendingChecks: [URL: Task<Void, Never>] = [:]
+
+    func cancelChecks() {
+        poolShutdown?.cancel()
+        poolShutdown = nil
+        for task in pendingChecks.values { task.cancel() }
+        pendingChecks.removeAll()
+        queue.removeAll()
+        running = 0
+        states.removeAll()
+        let retiring = Array(pools.values)
+        pools.removeAll()
+        Task { for pool in retiring { await pool.shutdown() } }
+    }
+
     func check(_ streams: [NuvioStream]) {
+        guard UsenetSettings.isEnabled() else { return }
         var seen = Set<URL>()
         for stream in streams {
             guard let spec = Self.spec(for: stream), seen.insert(spec.nzbURL).inserted else { continue }
@@ -558,7 +574,7 @@ final class UsenetAvailabilityChecker: ObservableObject {
             running += 1
             states[spec.nzbURL] = .checking
             let pool = pool(for: servers)
-            Task {
+            pendingChecks[spec.nzbURL] = Task {
                 let state: State
                 do {
                     state = .checked(try await Self.run(spec, pool: pool))
@@ -570,6 +586,8 @@ final class UsenetAvailabilityChecker: ObservableObject {
                 if case .failed(let message) = state {
                     usenetLog.error("usenet: check failed: \(message, privacy: .public)")
                 }
+                guard !Task.isCancelled else { return }
+                pendingChecks[spec.nzbURL] = nil
                 self.finish(spec, state)
             }
         }

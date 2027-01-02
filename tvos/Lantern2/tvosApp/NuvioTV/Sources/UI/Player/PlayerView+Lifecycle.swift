@@ -68,6 +68,15 @@ extension PlayerView {
     }
     var animatedLayers: some View {
         playerLayers
+            .alert("Preferred audio couldn’t be confirmed", isPresented: $viewModel.audioChoiceRequired) {
+                Button("Use current audio") { viewModel.acceptReplacementAudio() }
+                if !viewModel.isLiveStream {
+                    Button("Choose another source") { viewModel.openSidePanel(.sources) }
+                }
+                Button("Stay paused", role: .cancel) {}
+            } message: {
+                Text("Playback paused after reconnecting. You can change tracks in Audio settings.")
+            }
             .animation(.playerControls, value: viewModel.showSettingsPanel)
             .animation(.playerControls, value: viewModel.showNextEpisodeCard)
             .animation(.playerControls, value: viewModel.showSkipSegmentCard)

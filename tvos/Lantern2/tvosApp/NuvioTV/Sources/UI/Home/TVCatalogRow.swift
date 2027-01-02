@@ -1484,7 +1484,8 @@ struct TVCatalogRow: View {
         let episodeText: String? = progressItem?.episodeLabel ?? calendarLabel?.episode
         let episodeTitleText: String? = progressItem?.episodeDisplayTitle ?? calendarLabel?.episodeTitle
         let upcomingArtworkURL: String? = id == TVHomeSection.upcomingId ? progressItem?.meta.backdropUrl : nil
-        let episodeArtworkURL: String? = progressItem?.episodeArtworkURL ?? upcomingArtworkURL ?? calendarLabel?.artworkURL
+        let episodeArtworkURL: String? = id == TVHomeSection.continueWatchingId
+            ? nil : (progressItem?.episodeArtworkURL ?? upcomingArtworkURL ?? calendarLabel?.artworkURL)
         let isUpNext: Bool = progressItem?.isUpNextEntry == true || calendarLabel != nil
         let upNextBadgeText: String? = progressLabels?.badge ?? calendarLabel?.badge
         let handleFocus: (NuvioMeta) -> Void = { focused in
@@ -1527,6 +1528,7 @@ struct TVCatalogRow: View {
             isLandscape: rowTileShape == .landscape || (rowHomeLayout == "Modern" && landscapeFocusedId == cardKey),
             isAlwaysLandscape: rowTileShape == .landscape || item.tileShape == .landscape,
             tileShape: item.tileShape != .poster ? item.tileShape : rowTileShape,
+            resumeCard: id == TVHomeSection.continueWatchingId ? progressItem.map(TVResumeCard.init) : nil,
             continueProgress: progressItem?.progress,
             continueRemainingText: progressLabels?.remaining,
             continueEpisodeText: episodeText,

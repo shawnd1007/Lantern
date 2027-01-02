@@ -6,8 +6,8 @@ Where: Settings › Integrations. A tracker keeps your watch history, progress a
 
 ![Settings › Integrations › Continue Watching & Scrobbling › Continue Watching Source](images/integrations-continue-watching-scrobbling-continue-watching-source.jpg)
 
-- [Continue Watching Source](setting:trakt_continue_watching_source_title) (Nuvio Sync or a connected tracker): which service drives Resume and Continue Watching on Home.
-- [Nuvio Sync](setting:tvos_settings_nuvio_sync_scrobble): when another source is chosen, also keep saving progress and watched episodes in Nuvio's own sync.
+- Choose [Continue Watching Source](setting:trakt_continue_watching_source_title) to set which service supplies Resume and Continue Watching on Home.
+- When you use a connected tracker, turn on [Local history](setting:=Local%20history) to also save playback progress and watched episodes on this Apple TV.
 - [Trakt Scrobble](setting:tvos_settings_trakt_scrobble;group=tvos_settings_watch_progress_title), [Simkl Scrobble](setting:tvos_settings_simkl_scrobble;group=tvos_settings_watch_progress_title), [MDBList Scrobble](setting:tvos_settings_mdblist_scrobble;group=tvos_settings_watch_progress_title), [WeTrakr Scrobble](setting:tvos_settings_wetrakr_scrobble;group=tvos_settings_watch_progress_title): send playback progress and watched updates to that service (each needs the account connected).
 - [Library Source](setting:trakt_library_source_dialog_title;group=tvos_settings_watch_progress_title): which library the "+" on a title saves to, and which library you see (Nuvio Library or a tracker's lists).
 
@@ -17,7 +17,7 @@ Where: Settings › Integrations. A tracker keeps your watch history, progress a
 
 ![Settings › Integrations › Trakt › Trakt Client ID](images/integrations-trakt-trakt-client-id.jpg)
 
-1. Create an API app at trakt.tv/oauth/applications and enter [Trakt Client ID](setting:tvos_settings_trakt_client_id) (and [Trakt Redirect URI](setting:tvos_settings_trakt_redirect_uri) exactly as registered; [Trakt Client Secret (optional)](setting:tvos_settings_trakt_client_secret_optional) only for older apps, new ones use PKCE without a secret). These sync with your Nuvio account.
+1. Create an API app at trakt.tv/oauth/applications and enter [Trakt Client ID](setting:tvos_settings_trakt_client_id) (and [Trakt Redirect URI](setting:tvos_settings_trakt_redirect_uri) exactly as registered; [Trakt Client Secret (optional)](setting:tvos_settings_trakt_client_secret_optional) only for older apps, new ones use PKCE without a secret).
 2. [Connect with Trakt](setting:tvos_settings_connect_with_trakt): scan the QR code or enter the code at trakt.tv/activate.
 
 ![Settings › Integrations › Trakt › Watch Stats › Sync Now](images/integrations-trakt-watch-stats-sync-now.jpg)
@@ -34,7 +34,7 @@ Trakt Features:
 
 ![Settings › Integrations › Simkl › Simkl Client ID](images/integrations-simkl-simkl-client-id.jpg)
 
-1. Create an API app at simkl.com/settings/developer with the **Simkl Redirect URI** shown, and enter [Simkl Client ID](setting:tvos_settings_simkl_client_id_title) (syncs with your Nuvio account). The ID alone, without connecting, already adds air times to the calendar (see the calendar guide).
+1. Create an API app at simkl.com/settings/developer with the **Simkl Redirect URI** shown, and enter [Simkl Client ID](setting:tvos_settings_simkl_client_id_title). The ID alone, without connecting, already adds air times to the calendar (see the calendar guide).
 
 ![Settings › Integrations › Simkl › Watch Stats › Sync Now](images/integrations-simkl-watch-stats-sync-now.jpg)
 

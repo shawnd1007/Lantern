@@ -3502,6 +3502,35 @@ final class PlaybackBackendPolicyTests: XCTestCase {
     }
 
     @MainActor
+    func testAetherDurationlessLiveClockPreventsFalseStallAndDetectsRealFreeze() throws {
+        var monitor = PlaybackStallMonitor()
+        for tick in 0...48 {
+            let seconds = Double(min(tick, 40))
+            let sample = try XCTUnwrap(AetherPlaybackController.sampledPositionMs(
+                current: seconds, duration: 0, isLive: true
+            ))
+            XCTAssertEqual(sample, Int64(seconds * 1000))
+            let action = monitor.observe(generation: 1, position: Double(sample) / 1000,
+                                         uptime: Double(tick), eligible: true, live: true)
+            switch tick {
+            case 30: XCTAssertEqual(action, .stable)
+            case 42..<48: XCTAssertEqual(action, .buffering)
+            case 48: XCTAssertEqual(action, .reconnect)
+            default: XCTAssertEqual(action, .none)
+            }
+        }
+    }
+
+    @MainActor
+    func testAetherUnknownDurationStillRejectsVODAndInvalidClockSamples() {
+        XCTAssertNil(AetherPlaybackController.sampledPositionMs(current: 8, duration: 0, isLive: false))
+        XCTAssertEqual(AetherPlaybackController.sampledPositionMs(current: 8.25, duration: 120, isLive: false), 8250)
+        for invalid in [Double.nan, .infinity, -.infinity, -1, .greatestFiniteMagnitude] {
+            XCTAssertNil(AetherPlaybackController.sampledPositionMs(current: invalid, duration: 0, isLive: true))
+        }
+    }
+
+    @MainActor
     func testAetherDisplaySizeAppliesAnamorphicPixelAspectRatio() {
         let size = AetherPlaybackController.displayVideoSize(
             codedWidth: 720,
@@ -5173,6 +5202,7 @@ final class PlaybackBackendPolicyTests: XCTestCase {
             isSports: true
         )
         coordinator.load(sportsVOD)
+        let outgoingError = aether.onTerminalError
         coordinator.handoffToMPV(reason: "Test handoff", resumeSeconds: 95)
         XCTAssertEqual(dispatched.last?.1, .mpv)
         XCTAssertEqual(dispatched.last?.0.resumePositionSeconds, 95)
@@ -5181,6 +5211,12 @@ final class PlaybackBackendPolicyTests: XCTestCase {
         XCTAssertEqual(switchResult, .switched(.aether))
         XCTAssertEqual(dispatched.last?.1, .aether)
         XCTAssertEqual(dispatched.last?.0.resumePositionSeconds, 110)
+        outgoingError?("stale failure")
+        XCTAssertNil(coordinator.lastLoadError)
+        // The callback must belong to the newly dispatched generation, even
+        // when the switched engine fails before its handoff settles.
+        aether.onTerminalError?("switch failed")
+        XCTAssertEqual(coordinator.lastLoadError, "switch failed")
     }
 
     @MainActor

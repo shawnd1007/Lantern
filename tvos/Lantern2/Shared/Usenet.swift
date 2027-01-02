@@ -172,6 +172,10 @@ struct NewsAccount: Codable {
     config.timeoutIntervalForResource = params["t"] == "get" ? 40 : 10
     let session = URLSession(configuration: config, delegate: GrabRedirect(url), delegateQueue: nil)
     defer { session.invalidateAndCancel() }
+    #if os(tvOS)
+    let lifetime = try UsenetNetworkLifetime { session.invalidateAndCancel() }
+    defer { withExtendedLifetime(lifetime) {} }
+    #endif
     let grab = params["t"] == "get"
     let bytes: URLSession.AsyncBytes
     let response: URLResponse
@@ -216,6 +220,11 @@ struct NewsAccount: Codable {
 
   static func discover(_ video: String, profile: String?) async -> NewsDiscovery {
     guard let profile, !profile.isEmpty else { return .skip("Select a profile to search Usenet.") }
+    #if os(tvOS)
+    guard UsenetSettings.isEnabled(store: ProfileSettings.store(for: profile == "default" ? nil : profile)) else {
+      return .skip("Usenet is turned off for this profile.")
+    }
+    #endif
     guard let p = parameters(video) else { return .skip("Usenet needs an IMDb ID for this title.") }
     let enabled: [NewsIndexer]
     do { enabled = try indexers(profile).filter(\.enabled) }

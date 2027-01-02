@@ -3420,7 +3420,7 @@ final class NuvioSyncProfileSettingsTests: XCTestCase {
             default: return (404, Data("{}".utf8))
             }
         }
-        let client = NuvioAPIClient(session: session)
+        let client = NuvioAPIClient(fixtureSession: session)
         try await push(with: client)
         defaults.removeObject(forKey: SettingsKey.nuvioSyncScrobbleEnabled)
         _ = try await client.pullProfileSettings(session: authSession, remoteProfileId: 7, localProfileId: profileId)
@@ -3443,7 +3443,7 @@ final class NuvioSyncProfileSettingsTests: XCTestCase {
                 : self.response([])
         }
 
-        let client = NuvioAPIClient(session: session)
+        let client = NuvioAPIClient(fixtureSession: session)
         _ = try await client.pullProfileSettings(
             session: authSession,
             remoteProfileId: 7,
@@ -3484,7 +3484,7 @@ final class NuvioSyncProfileSettingsTests: XCTestCase {
             }
         }
 
-        let client = NuvioAPIClient(session: session)
+        let client = NuvioAPIClient(fixtureSession: session)
         try await push(with: client)
         let request = try XCTUnwrap(ProfileSettingsSyncURLProtocol.capturedRequests().first {
             $0.rpc == "sync_push_profile_settings_blob" && $0.params["p_platform"] as? String == "tv"
@@ -3529,7 +3529,7 @@ final class NuvioSyncProfileSettingsTests: XCTestCase {
             XCTAssertEqual(request.rpc, "sync_push_watch_progress")
             return self.response([])
         }
-        try await NuvioAPIClient(session: session).pushWatchProgress(session: authSession, remoteProfileId: 7, profileId: profileId)
+        try await NuvioAPIClient(fixtureSession: session).pushWatchProgress(session: authSession, remoteProfileId: 7, profileId: profileId)
         let request = try XCTUnwrap(ProfileSettingsSyncURLProtocol.capturedRequests().first)
         let entries = try XCTUnwrap(request.params["p_entries"] as? [[String: Any]])
         XCTAssertEqual(entries.count, 1)
@@ -3577,7 +3577,7 @@ final class NuvioSyncProfileSettingsTests: XCTestCase {
             }
         }
 
-        let client = NuvioAPIClient(session: session)
+        let client = NuvioAPIClient(fixtureSession: session)
         do {
             try await push(with: client)
             XCTFail("A failed TV fetch should remain visible to the caller")
@@ -3613,7 +3613,7 @@ final class NuvioSyncProfileSettingsTests: XCTestCase {
         }
 
         do {
-            try await push(with: NuvioAPIClient(session: session))
+            try await push(with: NuvioAPIClient(fixtureSession: session))
             XCTFail("A failed TV upload should remain visible to the caller")
         } catch let error as AuthError {
             XCTAssertEqual(error.statusCode, 503)
@@ -3659,7 +3659,7 @@ final class NuvioSyncProfileSettingsTests: XCTestCase {
             }
         }
 
-        let client = NuvioAPIClient(session: session)
+        let client = NuvioAPIClient(fixtureSession: session)
         _ = try await client.pullProfileSettings(
             session: authSession,
             remoteProfileId: 7,
@@ -3695,7 +3695,7 @@ final class NuvioSyncProfileSettingsTests: XCTestCase {
             }
         }
 
-        try await push(with: NuvioAPIClient(session: session))
+        try await push(with: NuvioAPIClient(fixtureSession: session))
 
         let uploads = ProfileSettingsSyncURLProtocol.capturedRequests().filter {
             $0.rpc == "sync_push_profile_settings_blob"
@@ -3748,7 +3748,7 @@ final class NuvioSyncProfileSettingsTests: XCTestCase {
             return self.response(rows)
         }
 
-        let pulledItems = try await NuvioAPIClient(session: session).pullLibrary(
+        let pulledItems = try await NuvioAPIClient(fixtureSession: session).pullLibrary(
             session: authSession,
             remoteProfileId: 91
         )
@@ -3816,7 +3816,7 @@ final class NuvioSyncProfileSettingsTests: XCTestCase {
             }
         }
 
-        let client = NuvioAPIClient(session: session)
+        let client = NuvioAPIClient(fixtureSession: session)
         try await push(with: client)
         let firstUploadCount = ProfileSettingsSyncURLProtocol.capturedRequests().filter {
             $0.rpc == "sync_push_profile_settings_blob"
@@ -3861,7 +3861,7 @@ final class NuvioSyncProfileAvatarPushTests: XCTestCase {
 
     private func pushedRow(avatarId: String) async throws -> [String: Any] {
         ProfileSettingsSyncURLProtocol.install { _ in (200, Data("null".utf8)) }
-        try await NuvioAPIClient(session: session).pushProfiles(
+        try await NuvioAPIClient(fixtureSession: session).pushProfiles(
             session: authSession,
             profiles: [Profile(id: profileId, name: "Test", avatarId: avatarId)]
         )
@@ -3931,7 +3931,7 @@ final class NuvioSyncProfileAvatarPushTests: XCTestCase {
         ProfileSettingsSyncURLProtocol.install { request in
             (200, pulls[request.rpc].map { try! JSONSerialization.data(withJSONObject: $0) } ?? Data("null".utf8))
         }
-        let client = NuvioAPIClient(session: session)
+        let client = NuvioAPIClient(fixtureSession: session)
         let manager = try makeProfileManager()
         // Already bound to slot 1, as after a first sync: the pull keeps this
         // id and the only defaults key written is the one tearDown removes.
@@ -3957,7 +3957,7 @@ final class NuvioSyncProfileAvatarPushTests: XCTestCase {
         """)
         ProfileSettingsSyncURLProtocol.install { _ in (200, Data("null".utf8)) }
 
-        try await NuvioAPIClient(session: session).pushProfiles(
+        try await NuvioAPIClient(fixtureSession: session).pushProfiles(
             session: authSession,
             profiles: manager.getProfiles()
         )

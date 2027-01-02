@@ -281,7 +281,7 @@ final class IPTVChannelFilterTests: XCTestCase {
     func testLivePreviewHandoffAdoptsRunningEngineWithoutReload() throws {
         defer { IPTVLivePreviewHandoffStore.shared.discard() }
 
-        let engine = try AetherEngine()
+        let engine = AetherEngine()
         let streamURL = URL(string: "https://provider.example/live/user/pass/42.m3u8")!
         let otherURL = URL(string: "https://provider.example/live/user/pass/99.m3u8")!
         let startedAt = Date(timeIntervalSince1970: 1_700_000_000)
@@ -330,7 +330,7 @@ final class IPTVChannelFilterTests: XCTestCase {
             IPTVLivePreviewHandoffStore.shared.endFullscreenSessionWithoutReturn()
         }
 
-        let engine = try AetherEngine()
+        let engine = AetherEngine()
         let streamURL = URL(string: "https://provider.example/live/user/pass/77.m3u8")!
         let startedAt = Date(timeIntervalSince1970: 1_700_000_123)
         let store = IPTVLivePreviewHandoffStore.shared
@@ -382,7 +382,7 @@ final class IPTVChannelFilterTests: XCTestCase {
         XCTAssertEqual(store.returnGeneration, genWhenEmpty)
 
         // Calling discardReturn(notify: false) clears a pending return without bumping returnGeneration.
-        let discardEngine = try AetherEngine()
+        let discardEngine = AetherEngine()
         store.stageReturn(
             IPTVLivePreviewHandoffStore.ReturnSession(
                 channelID: "ch-99",

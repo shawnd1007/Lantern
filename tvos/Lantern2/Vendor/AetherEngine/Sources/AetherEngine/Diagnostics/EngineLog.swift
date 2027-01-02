@@ -60,8 +60,49 @@ public enum EngineLog {
     /// a line of its own next to the engine's, such as aetherctl's banners, so the line it composes does
     /// not carry the token the engine's lines hide (audit OPS-106).
     public static func redacted(_ line: String) -> String {
-        LogRedaction.redact(line)
+        let redacted = LogRedaction.redact(line)
+        // Request targets may be relative (without a leading slash), so the
+        // general location matcher below cannot distinguish them from metrics.
+        // Redact them when the surrounding request/field identifies the value.
+        let relativeRange = NSRange(redacted.startIndex..., in: redacted)
+        let relativeMatches = relativePlaybackLocations.matches(in: redacted, range: relativeRange)
+        let relativeOutput = NSMutableString(string: redacted)
+        for match in relativeMatches.reversed() {
+            relativeOutput.replaceCharacters(in: match.range(at: 1), with: "[URL redacted]")
+        }
+        let sanitized = relativeOutput as String
+        // Signed paths and local URL authorities need no key name. Remove them
+        // before the public system log and both host callbacks see the message.
+        guard sanitized.contains("/") || sanitized.contains("%") else { return sanitized }
+        let range = NSRange(sanitized.startIndex..., in: sanitized)
+        let matches = playbackLocations.matches(in: sanitized, range: range)
+        guard !matches.isEmpty else { return sanitized }
+        let output = NSMutableString(string: sanitized)
+        for match in matches.reversed() {
+            guard let span = Range(match.range, in: sanitized) else { continue }
+            let token = String(sanitized[span])
+            let label: String
+            if let url = URLComponents(string: token), let scheme = url.scheme?.lowercased(),
+               scheme == "https" || scheme == "http",
+               let host = url.host, !host.isEmpty, url.percentEncodedHost?.contains("%") == false {
+                let port = url.port.map { ":\($0)" } ?? ""
+                label = "\(scheme)://\(host)\(port)/…"
+            } else {
+                label = "[URL redacted]"
+            }
+            output.replaceCharacters(in: match.range, with: label)
+        }
+        return output as String
     }
+
+    // URL, escaped JSON URL, percent-encoded URL, or a request target.
+    // Require a boundary for a bare slash to keep metrics like 100/120 Mbps.
+    private static let playbackLocations = try! NSRegularExpression(
+        pattern: #"(?i)(?:\b[a-z][a-z0-9+.\-]*(?::(?:\\?/){2}|%(?:25)*3a%(?:25)*2f)|(?<![\w/])(?:\\?/|%(?:25)*2f))[^\s\"']+"#
+    )
+    private static let relativePlaybackLocations = try! NSRegularExpression(
+        pattern: #"(?i)(?:\b(?:GET|HEAD|POST|PUT)\s+|\b(?:url|uri|path|request(?:\s+target)?)\s*[:=]\s*)([a-z0-9_.~%+-]+(?:/|%(?:25)*2f)[^\s\"']+)"#
+    )
 
     public static let subsystem: String = "de.superuser404.AetherEngine"
 
@@ -111,13 +152,13 @@ public enum EngineLog {
     private static func deliver(_ line: String, category: Category, level: Level) {
         switch level {
         case .info:
-            let line = LogRedaction.redact(line)
+            let line = redacted(line)
             loggers[category]?.log("\(line, privacy: .public)")
             handler?(line)
             structuredHandler?(line, category, level)
         case .verbose:
             guard let osLog = osLogs[category], osLog.isEnabled(type: .debug) else { return }
-            let line = LogRedaction.redact(line)
+            let line = redacted(line)
             loggers[category]?.debug("\(line, privacy: .public)")
         }
     }

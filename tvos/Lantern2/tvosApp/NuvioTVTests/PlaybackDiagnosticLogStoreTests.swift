@@ -117,7 +117,46 @@ final class PlaybackDiagnosticLogStoreTests: XCTestCase {
         XCTAssertFalse(message.contains("portalPass"))
         XCTAssertFalse(message.contains("tok999"))
         XCTAssertFalse(message.contains("00:1A:79:AA:BB:CC"))
-        XCTAssertTrue(message.contains("/live/[redacted]/[redacted]/42.m3u8"))
+        XCTAssertTrue(message.contains("GET [URL redacted]"))
+    }
+
+    func testPlaybackLocationsAreRemovedBeforeStorageAndExport() throws {
+        let marker = "privateSample"
+        let samples = [
+            "https://edge.example:8443/d/privateSample/movie.mkv?data=privateSample",
+            "/stremio/instance/privateSample/manifest.json",
+            "/realdebrid=privateSample/manifest.json",
+            "/d/privateSample/movie.mkv",
+            "d/privateSample/movie.mkv",
+            "ember-nzb://privateSample/item",
+            "https%3A%2F%2Fedge.example%2Fd%2FprivateSample",
+            #"https:\/\/edge.example\/d\/privateSample"#,
+            "%252Fstremio%252FprivateSample%252Fmanifest.json"
+        ]
+        let store = PlaybackDiagnosticLogStore()
+        for sample in samples {
+            let message = "HTTP 429 GET \(sample) speed=100/120 Mbps"
+            let engine = EngineLog.redacted(message)
+            XCTAssertFalse(engine.contains(marker))
+            XCTAssertTrue(engine.contains("speed=100/120 Mbps"))
+            XCTAssertEqual(EngineLog.redacted(engine), engine)
+            store.append(source: "MPV", message: message)
+        }
+        XCTAssertEqual(store.snapshot().count, samples.count)
+        XCTAssertTrue(store.snapshot().allSatisfy { !$0.message.contains(marker) })
+        let report = PlaybackDiagnosticsSnapshotStore().makeExportReport(logStore: store, audioSession: nil)
+        let json = String(decoding: try XCTUnwrap(report.encoded()), as: UTF8.self)
+        XCTAssertFalse(json.contains(marker))
+        XCTAssertTrue(json.contains("HTTP 429"))
+        XCTAssertTrue(store.snapshot()[0].message.contains("https://edge.example:8443/…"))
+    }
+
+    func testRelativeURLFieldsAreRedactedWithoutHidingMetrics() {
+        let message = "HTTP 429 uri=streams/privateSample/file.m3u8 speed=100/120 Mbps"
+        let sanitized = PlaybackDiagnosticLogStore.sanitize(message)
+        XCTAssertFalse(sanitized.contains("privateSample"))
+        XCTAssertTrue(sanitized.contains("HTTP 429"))
+        XCTAssertTrue(sanitized.contains("speed=100/120 Mbps"))
     }
 
     func testExportablePlaybackDiagnosticsCapturesEngineCodecBufferAndRedactedHTTPErrors() throws {

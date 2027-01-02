@@ -327,6 +327,66 @@ final class AutomaticPlaybackQueueTests: XCTestCase {
                                   subtitles: [], sourceID: stream.id))
     }
 
+    func testEpisodeFallbackDoesNotReplaceSavedPriorityOrPromoteOldRelease() async throws {
+        let suite = "EpisodePriority." + UUID().uuidString
+        let store = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { store.removePersistentDomain(forName: suite) }
+        let preferences = [
+            StreamAddonPreference(url: ManagedSource.torboxLibrary.alias, enabled: false),
+            StreamAddonPreference(url: ManagedSource.library.alias),
+            StreamAddonPreference(url: ManagedSource.news.alias)
+        ]
+        let saved = String(decoding: try JSONEncoder().encode(preferences), as: UTF8.self)
+        store.set(saved, forKey: SettingsKey.streamAddonManifestStates)
+        let order = StreamPickerListBuilder.providerOrder(in: store)
+        XCTAssertEqual(order, [ManagedSource.library.rawValue, ManagedSource.news.rawValue])
+
+        let first = source("Debrid", 1080, "e2-debrid")
+        let backup = source("Usenet", 1080, "e2-usenet")
+        let episodeA = queue([first, backup])
+        _ = await episodeA.next(token: nil) { self.success($0) }
+        XCTAssertEqual(episodeA.selectionToRemember?.id, first.id)
+        let replacement = await episodeA.next(token: nil) { self.success($0) }
+        XCTAssertEqual(replacement?.sourceID, backup.id)
+        XCTAssertNil(episodeA.selectionToRemember)
+        let manualRecovery = queue([backup], excluded: [first.id])
+        _ = await manualRecovery.next(token: nil) { self.success($0) }
+        XCTAssertNil(manualRecovery.selectionToRemember)
+
+        let target = StreamEpisodeTarget(season: 1, episode: 3)
+        let debrid = NuvioStream(url: "https://fixture.invalid/e3-debrid", name: "Sample S01E03 1080p",
+                                 description: nil, addonName: ManagedSource.library.rawValue, bingeGroup: "debrid")
+        let news = NuvioStream(url: source("Usenet", 2160, "e3-usenet").url, name: "Sample S01E03 2160p",
+                               description: nil, addonName: ManagedSource.news.rawValue, bingeGroup: "news")
+        // Flat discovery (player) and grouped discovery (Details) share the same ranking.
+        for grouped in [false, true] {
+            let groups = grouped ? [AddonStreamGroup(addonId: "sample", displayName: "Sample",
+                                                    streams: [news, debrid], isLoading: false, error: nil)] : []
+            for sort in [StreamSortOption.quality, .default, .recommended] {
+                let ranked = StreamPickerListBuilder.automaticStreams(
+                    streams: [news, debrid], groups: groups, sortOption: sort, includeDebrid: true,
+                    cachedOnly: false, preserveAddonStreams: true, episodeTarget: target,
+                    providerOrder: StreamPickerListBuilder.providerOrder(in: store),
+                    preferredTags: StreamQualityTags.parse(stream: news)
+                )
+                XCTAssertEqual(ranked.map(\.id), [debrid.id, news.id])
+                let episodeB = AutomaticPlaybackQueue(ranked, profileID: ProfileSettings.activeProfileID,
+                                                      metaID: "fixture", subtitle: "S1 · E3", target: target)
+                let result = await episodeB.next(token: nil) { self.success($0) }
+                XCTAssertEqual(result?.sourceID, debrid.id)
+                XCTAssertEqual(episodeB.attempts, 1)
+                XCTAssertEqual(episodeB.selectionToRemember?.id, debrid.id)
+            }
+        }
+        XCTAssertEqual(store.string(forKey: SettingsKey.streamAddonManifestStates), saved)
+        let reversed = StreamPickerListBuilder.automaticStreams(
+            streams: [debrid, news], sortOption: .default, includeDebrid: true, cachedOnly: false,
+            preserveAddonStreams: true, episodeTarget: target, providerOrder: Array(order.reversed()),
+            preferredTags: StreamQualityTags.parse(stream: debrid)
+        )
+        XCTAssertEqual(reversed.first?.id, news.id)
+    }
+
     func testEitherProviderCanRankFirstAndFailPreparation() async {
         for (best, backup) in [("Usenet", "Debrid"), ("Debrid", "Usenet")] {
             let first = source(best, 2160, "first")
@@ -341,6 +401,7 @@ final class AutomaticPlaybackQueueTests: XCTestCase {
             XCTAssertEqual(result?.sourceID, second.id)
             XCTAssertEqual(result?.subtitleLine, "S1 · E2")
             XCTAssertEqual(plan.attempts, 2)
+            XCTAssertNil(plan.selectionToRemember)
         }
     }
 

@@ -19,35 +19,6 @@ final class NuvioBrandingTests: XCTestCase {
         }
     }
 
-    private func launchAnimationJSON() throws -> Data {
-        let path = try XCTUnwrap(Bundle.main.path(forResource: "NuvioLaunchAnimation", ofType: "json"))
-        return try Data(contentsOf: URL(fileURLWithPath: path))
-    }
-
-    private func layers(_ data: Data) throws -> [[String: Any]] {
-        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        return try XCTUnwrap(json["layers"] as? [[String: Any]])
-    }
-
-    /// The hat is part of the animation: Core Animation draws it with the letters, so it is on
-    /// the "n" even while the app is busy building Home. As a SwiftUI overlay it waited for the
-    /// app and, on the Apple TV, could miss the splash altogether.
-    func testTheHatIsALayerOfTheNFromFrame51() throws {
-        let data = try XCTUnwrap(NuvioSeason.animationDataWithHat(from: try launchAnimationJSON()))
-        let all = try layers(data)
-        let n = try XCTUnwrap(all.first { $0["nm"] as? String == "N" })
-        let hat = try XCTUnwrap(all.first { $0["nm"] as? String == NuvioSeason.hatLayerName })
-        XCTAssertEqual(hat["parent"] as? Int, n["ind"] as? Int)
-        XCTAssertEqual(hat["ip"] as? Double, Double(NuvioSeason.hatFirstFrame))
-        XCTAssertTrue(LaunchSplashOverlay.canPlay(data), "Lottie can't read the animation with the hat")
-    }
-
-    func testTheNameAloneKeepsTheHat() throws {
-        let withHat = try XCTUnwrap(NuvioSeason.animationDataWithHat(from: try launchAnimationJSON()))
-        let nameOnly = try XCTUnwrap(LaunchSplashOverlay.wordmarkAnimationData(from: withHat))
-        XCTAssertTrue(try layers(nameOnly).contains { $0["nm"] as? String == NuvioSeason.hatLayerName })
-    }
-
     /// The sign-in and profile loading screens draw the still wordmark at different sizes.
     func testTheStillWordmarkHatSitsOnTheNAtAnySize() {
         let full = NuvioSeason.wordmarkHatPlacement(in: CGSize(width: 1085, height: 344))
@@ -100,53 +71,6 @@ final class NuvioBrandingTests: XCTestCase {
         }
     }
 
-    func testNuvioBrandingGetsTheWholeLaunchAnimation() {
-        XCTAssertEqual(
-            LaunchSplashOverlay.kind(nuvioBranding: true, reduceMotion: false, hasAnimation: true),
-            .logoAnimation
-        )
-    }
-
-    func testWithoutNuvioBrandingOnlyTheNameIsDrawn() {
-        XCTAssertEqual(
-            LaunchSplashOverlay.kind(nuvioBranding: false, reduceMotion: false, hasAnimation: true),
-            .wordmarkAnimation
-        )
-    }
-
-    func testReduceMotionOrAMissingFileShowsTheStillSplash() {
-        XCTAssertEqual(
-            LaunchSplashOverlay.kind(nuvioBranding: true, reduceMotion: true, hasAnimation: true),
-            .banner
-        )
-        XCTAssertEqual(
-            LaunchSplashOverlay.kind(nuvioBranding: false, reduceMotion: true, hasAnimation: true),
-            .wordmark
-        )
-        XCTAssertEqual(
-            LaunchSplashOverlay.kind(nuvioBranding: true, reduceMotion: false, hasAnimation: false),
-            .banner
-        )
-    }
-
-    func testTheSplashHoldsThroughTheWholeAnimationAndAsLongAsBeforeOtherwise() {
-        XCTAssertEqual(LaunchSplashOverlay.holdSeconds(.logoAnimation), 1.5)
-        XCTAssertEqual(LaunchSplashOverlay.holdSeconds(.wordmarkAnimation), 1.2)
-        XCTAssertEqual(LaunchSplashOverlay.holdSeconds(.banner), 1.2)
-        XCTAssertEqual(LaunchSplashOverlay.holdSeconds(.wordmark), 1.2)
-    }
-
-    func testTheNameOnlyAnimationKeepsTheFiveLetterLayersAndNothingElse() throws {
-        let path = try XCTUnwrap(Bundle.main.path(forResource: "NuvioLaunchAnimation", ofType: "json"))
-        let data = try Data(contentsOf: URL(fileURLWithPath: path))
-        let nameOnly = try XCTUnwrap(LaunchSplashOverlay.wordmarkAnimationData(from: data))
-        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: nameOnly) as? [String: Any])
-        let names = try XCTUnwrap(json["layers"] as? [[String: Any]]).compactMap { $0["nm"] as? String }
-        XCTAssertEqual(Set(names), ["N", "U", "V", "I", "O"])
-        XCTAssertEqual(names.count, 5)
-        XCTAssertEqual(json["op"] as? Double, 72)
-    }
-
     func testTheLaunchSplashStaysWhileTheAppPreparesTheFirstProfile() {
         XCTAssertFalse(LaunchSplashGate.splashShouldLeave(elapsed: .seconds(1), hold: .seconds(1.5), appIsPreparing: false))
         XCTAssertTrue(LaunchSplashGate.splashShouldLeave(elapsed: .seconds(1.5), hold: .seconds(1.5), appIsPreparing: false))
@@ -157,48 +81,7 @@ final class NuvioBrandingTests: XCTestCase {
         XCTAssertTrue(LaunchSplashGate.splashShouldLeave(elapsed: .seconds(6), hold: .seconds(1.5), appIsPreparing: true))
     }
 
-    func testTheAnimationsSymbolTakesTheChosenIconsColours() throws {
-        let path = try XCTUnwrap(Bundle.main.path(forResource: "NuvioLaunchAnimation", ofType: "json"))
-        let data = try Data(contentsOf: URL(fileURLWithPath: path))
-        let colours = try XCTUnwrap(LaunchSplashOverlay.symbolColours(for: .emerald))
-        let recoloured = try XCTUnwrap(LaunchSplashOverlay.recolouredAnimationData(from: data, colours: colours))
-        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: recoloured) as? [String: Any])
-        let layers = try XCTUnwrap(json["layers"] as? [[String: Any]])
-        let aqua = try XCTUnwrap(layers.first { $0["nm"] as? String == "Aqua" })
-        let encoded = String(decoding: try JSONSerialization.data(withJSONObject: aqua), as: UTF8.self)
-        // Emerald's first Aqua stop is #69EC7F: green 236 of 255.
-        XCTAssertTrue(encoded.contains("0.92549"), encoded.prefix(200).description)
-        XCTAssertEqual(layers.count, 12)
-    }
-
-    func testOriginalKeepsTheAnimationsOwnColours() {
-        XCTAssertNil(LaunchSplashOverlay.symbolColours(for: .original))
-        for icon in [NuvioAppIcon.arcticBlue, .emerald, .roseGold, .copper, .graphite] {
-            XCTAssertEqual(LaunchSplashOverlay.symbolColours(for: icon)?.count, 5, icon.rawValue)
-        }
-    }
-
-    func testTheLaunchAnimationFileIsInTheAppAndIsNuviosOwn() throws {
-        let path = try XCTUnwrap(Bundle.main.path(forResource: "NuvioLaunchAnimation", ofType: "json"))
-        let data = try Data(contentsOf: URL(fileURLWithPath: path))
-        let json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
-        XCTAssertEqual(json["fr"] as? Double, 60)
-        XCTAssertEqual(json["op"] as? Double, 72)
-        XCTAssertNotNil(Bundle.main.path(forResource: "NuvioLaunchAnimation-NOTICE", ofType: "txt"))
-        XCTAssertNotNil(Bundle.main.path(forResource: "Lottie-LICENSE", ofType: "txt"))
-    }
-
-    func testBrandingIsOffUntilSwitchedOnAndStaysOutOfSettingsSync() {
-        withSavedValue(for: NuvioBranding.key) { defaults in
-            defaults.removeObject(forKey: NuvioBranding.key)
-            XCTAssertFalse(NuvioBranding.isOn)
-            defaults.set(true, forKey: NuvioBranding.key)
-            XCTAssertTrue(NuvioBranding.isOn)
-            // A `-nuvio.tv.device.nuvioBranding YES` launch argument arrives as text,
-            // and the splash must read it as the sign-in screen's @AppStorage does.
-            defaults.set("YES", forKey: NuvioBranding.key)
-            XCTAssertTrue(NuvioBranding.isOn)
-        }
+    func testDeviceAppearanceRemainsLocal() {
         // The switch and the icon belong to this Apple TV, not to the synced settings.
         XCTAssertFalse(SettingsKey.all.contains(NuvioBranding.key))
         XCTAssertFalse(SettingsKey.all.contains(NuvioBranding.appIconKey))
@@ -252,17 +135,10 @@ final class NuvioBrandingTests: XCTestCase {
         XCTAssertEqual(try migrated(branding: false, legacy: "copper", current: "emerald"), "emerald")
     }
 
-    func testLiquidGlassAndTheAppsOwnIconKeepTheAnimationsOwnColours() {
-        XCTAssertNil(LaunchSplashOverlay.symbolColours(for: .liquidGlass))
-        XCTAssertNil(LaunchSplashOverlay.symbolColours(for: .classic))
-    }
-
     func testWantedIconNameFollowsIconAndSeasonalHat() {
         XCTAssertNil(NuvioBranding.wantedIconName(appIcon: .classic, seasonalHat: false))
-        XCTAssertEqual(
-            NuvioBranding.wantedIconName(appIcon: .classic, seasonalHat: true),
-            NuvioBranding.brandSeasonalIconName
-        )
+        // Lantern's primary icon stays in place during seasonal effects.
+        XCTAssertNil(NuvioBranding.wantedIconName(appIcon: .classic, seasonalHat: true))
         XCTAssertEqual(
             NuvioBranding.wantedIconName(appIcon: .liquidGlass, seasonalHat: false),
             "NuvioIconLiquidGlass"
@@ -273,7 +149,7 @@ final class NuvioBrandingTests: XCTestCase {
         )
     }
 
-    func testEveryNuvioIconIsBuiltAsAnAlternateIcon() {
+    func testLanternShipsOnlyItsOwnHomeScreenIcon() {
         // The asset catalog compiler lists each alternate icon it built here,
         // from ASSETCATALOG_COMPILER_ALTERNATE_APPICON_NAMES in Project.swift:
         // keyed by name, or as a plain list of names.
@@ -284,23 +160,21 @@ final class NuvioBrandingTests: XCTestCase {
         case let byName as [String: Any]: built = Set(byName.keys)
         default: built = []
         }
-        let expected = Set(
-            NuvioAppIcon.allCases.compactMap(\.homeScreenIconName)
-            + NuvioAppIcon.allCases.map(\.seasonalHomeScreenIconName)
-        )
-        XCTAssertEqual(built, expected)
+        XCTAssertTrue(built.isEmpty, "Lantern does not ship upstream alternate icons.")
         // The app's own icon stays the primary one.
         let primary = icons?["CFBundlePrimaryIcon"]
         XCTAssertNotNil(primary)
         XCTAssertFalse(String(describing: primary ?? "").contains("NuvioIcon"))
     }
 
-    func testThePreviewsWordmarkAndBannerShipWithTheApp() {
+    func testLanternSplashShipsWithoutObsoleteLaunchAssets() {
         for icon in NuvioAppIcon.allCases {
             XCTAssertNotNil(UIImage(named: icon.previewImageName), icon.previewImageName)
         }
         XCTAssertNotNil(UIImage(named: "NuvioWordmark"))
-        XCTAssertNotNil(Bundle.main.path(forResource: "NuvioLaunchBanner", ofType: "png"))
+        XCTAssertNotNil(UIImage(named: "Ember"))
+        XCTAssertNil(Bundle.main.path(forResource: "NuvioLaunchAnimation", ofType: "json"))
+        XCTAssertNil(Bundle.main.path(forResource: "NuvioLaunchBanner", ofType: "png"))
         // The splash drawn over the first second with Nuvio Branding off.
         XCTAssertNotNil(UIImage(named: "SplashScreenLegacy"))
     }

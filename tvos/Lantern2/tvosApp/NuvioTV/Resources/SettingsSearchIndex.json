@@ -99,124 +99,6 @@
   },
   {
    "category": "Account & Profiles",
-   "group": "settings_account",
-   "groupText": "Account",
-   "kind": "info",
-   "leaf": "acc",
-   "pages": [],
-   "section": "Account",
-   "title": "tvos_account_status",
-   "titleText": "Status"
-  },
-  {
-   "category": "Account & Profiles",
-   "group": "settings_account",
-   "groupText": "Account",
-   "kind": "info",
-   "leaf": "acc",
-   "pages": [],
-   "section": "Account",
-   "title": "tvos_account_email",
-   "titleText": "Email"
-  },
-  {
-   "category": "Account & Profiles",
-   "group": "settings_account",
-   "groupText": "Account",
-   "kind": "toggle",
-   "leaf": "acc",
-   "pages": [],
-   "quickToggle": true,
-   "section": "Account",
-   "subtitle": "tvos_account_sync_watched_subtitle",
-   "subtitleText": "Keep watched history, resume points, and library state eligible for sync",
-   "title": "tvos_account_sync_watched",
-   "titleText": "Sync Watched State",
-   "valueDefault": true,
-   "valueKey": "nuvio.tv.settings.account.syncWatchState"
-  },
-  {
-   "category": "Account & Profiles",
-   "group": "settings_account",
-   "groupText": "Account",
-   "keywords": [
-    "backup",
-    "restore"
-   ],
-   "kind": "toggle",
-   "leaf": "acc",
-   "pages": [],
-   "section": "Account",
-   "subtitle": "tvos_account_icloud_sync_subtitle",
-   "subtitleText": "Sync themes, layout, and player preferences across Apple TVs on this iCloud account",
-   "title": "tvos_account_icloud_sync",
-   "titleText": "iCloud Settings Sync"
-  },
-  {
-   "category": "Account & Profiles",
-   "group": "settings_account",
-   "groupText": "Account",
-   "kind": "action",
-   "leaf": "acc",
-   "pages": [],
-   "section": "Account",
-   "subtitle": "tvos_settings_icloud_sync_now_subtitle",
-   "subtitleText": "Push and pull the latest settings to and from iCloud",
-   "title": "tvos_settings_icloud_sync_now",
-   "titleText": "Sync Now"
-  },
-  {
-   "category": "Account & Profiles",
-   "group": "settings_account",
-   "groupText": "Account",
-   "kind": "info",
-   "leaf": "acc",
-   "pages": [],
-   "section": "Account",
-   "title": "tvos_settings_icloud_last_sync",
-   "titleText": "Last iCloud Sync"
-  },
-  {
-   "category": "Account & Profiles",
-   "group": "settings_account",
-   "groupText": "Account",
-   "kind": "action",
-   "leaf": "acc",
-   "pages": [],
-   "section": "Account",
-   "subtitle": "reauth_action_subtitle",
-   "subtitleText": "Your session expired. Scan QR or sign in to resume sync",
-   "title": "reauth_action_title",
-   "titleText": "Reconnect Account"
-  },
-  {
-   "category": "Account & Profiles",
-   "group": "settings_account",
-   "groupText": "Account",
-   "kind": "action",
-   "leaf": "acc",
-   "pages": [],
-   "section": "Account",
-   "subtitle": "tvos_account_sign_out_subtitle",
-   "subtitleText": "Remove this Nuvio account from this Apple TV",
-   "title": "tvos_account_sign_out",
-   "titleText": "Sign Out"
-  },
-  {
-   "category": "Account & Profiles",
-   "group": "settings_account",
-   "groupText": "Account",
-   "kind": "action",
-   "leaf": "acc",
-   "pages": [],
-   "section": "Account",
-   "subtitle": "tvos_account_sign_in_subtitle",
-   "subtitleText": "Connect a Nuvio account to sync profiles, add-ons, and progress",
-   "title": "tvos_account_sign_in",
-   "titleText": "Sign In"
-  },
-  {
-   "category": "Account & Profiles",
    "group": "settings_experience_mode_title",
    "groupText": "Experience & Setup",
    "keywords": [
@@ -515,11 +397,11 @@
    "leaf": "app",
    "pages": [],
    "quickToggle": true,
-   "section": "NUVIO ANDROID TV STYLING",
+   "section": "APPEARANCE",
    "subtitle": "settings_nuvio_rail_subtitle",
-   "subtitleText": "A slim icon rail like Nuvio on Android TV, desktop, and mobile, in place of the Apple TV sidebar. Collection pages aren't listed in it.",
+   "subtitleText": "Use a compact sidebar with icons. Collection pages are available in the full sidebar.",
    "title": "settings_nuvio_rail",
-   "titleText": "Nuvio Icon Sidebar",
+   "titleText": "Icon Sidebar",
    "valueDefault": false,
    "valueKey": "nuvio.tv.settings.layout.useNuvioRail"
   },
@@ -541,7 +423,7 @@
    "leaf": "app",
    "pages": [],
    "quickToggle": true,
-   "section": "NUVIO ANDROID TV STYLING",
+   "section": "APPEARANCE",
    "subtitle": "settings_desktop_layout_subtitle",
    "subtitleText": "Group Settings into You, Look, Media, Services, and System pages with section headings, like the desktop app. Kept on this Apple TV.",
    "title": "settings_desktop_layout",
@@ -561,11 +443,11 @@
    "kind": "toggle",
    "leaf": "app",
    "pages": [],
-   "section": "NUVIO ANDROID TV STYLING",
+   "section": "APPEARANCE",
    "subtitle": "tvos_settings_nuvio_branding_look_subtitle",
-   "subtitleText": "The Nuvio launch banner, sign-in screen and profile loading screen, as on Android TV. Kept on this Apple TV.",
+   "subtitleText": "Show the profile background and Lantern logo while the profile loads on this Apple TV.",
    "title": "tvos_settings_nuvio_branding",
-   "titleText": "Nuvio Branding"
+   "titleText": "Profile loading screen"
   },
   {
    "category": "Appearance",
@@ -583,9 +465,9 @@
    "kind": "toggle",
    "leaf": "app",
    "pages": [],
-   "section": "NUVIO ANDROID TV STYLING",
+   "section": "APPEARANCE",
    "subtitle": "tvos_settings_seasonal_effects_subtitle",
-   "subtitleText": "A Christmas hat on the Nuvio logo and light snow on Home, from 1 December to 6 January. Kept on this Apple TV.",
+   "subtitleText": "Show seasonal effects on Home from December 1 through January 6.",
    "title": "tvos_settings_seasonal_effects",
    "titleText": "Seasonal Effects"
   },
@@ -606,7 +488,7 @@
    "kind": "option",
    "leaf": "app",
    "pages": [],
-   "section": "NUVIO ANDROID TV STYLING",
+   "section": "APPEARANCE",
    "title": "tvos_settings_app_icon",
    "titleText": "App Icon"
   },
@@ -2158,8 +2040,7 @@
    "section": "Sources",
    "subtitle": "tvos_settings_nuvio_sync_scrobble_subtitle",
    "subtitleText": "Also save playback progress and watched episodes when another source is selected.",
-   "title": "tvos_settings_nuvio_sync_scrobble",
-   "titleText": "Nuvio Sync"
+   "titleText": "Local history"
   },
   {
    "category": "Integrations",
@@ -8550,21 +8431,6 @@
    "category": "Integrations",
    "group": "tvos_settings_plugins",
    "groupText": "Plugins",
-   "kind": "toggle",
-   "leaf": "cd",
-   "pages": [
-    "plugins"
-   ],
-   "section": "SOURCES",
-   "subtitle": "tvos_settings_plugins_sync_subtitle",
-   "subtitleText": "Keep the providers' settings, API keys and passwords included, in this profile of your Nuvio account, so a reinstall or another Apple TV gets them back. Stored like debrid keys. Turning it off removes them from the account.",
-   "title": "tvos_settings_plugins_sync",
-   "titleText": "Save to Nuvio Account"
-  },
-  {
-   "category": "Integrations",
-   "group": "tvos_settings_plugins",
-   "groupText": "Plugins",
    "kind": "action",
    "leaf": "cd",
    "pages": [
@@ -9202,18 +9068,6 @@
   },
   {
    "category": "Integrations",
-   "group": "usenet_group_title",
-   "groupText": "Usenet",
-   "kind": "toggle",
-   "leaf": "usenet",
-   "pages": [],
-   "subtitle": "usenet_sync_subtitle",
-   "subtitleText": "Keep these servers and their passwords in this profile of your Nuvio account, so a reinstall or another Apple TV gets them back. Passwords are stored like debrid keys. Turning it off removes them from the account.",
-   "title": "usenet_sync_title",
-   "titleText": "Save to Nuvio Account"
-  },
-  {
-   "category": "Integrations",
    "group": "usenet_performance_group_title",
    "groupText": "Performance & Buffering",
    "kind": "choice",
@@ -9676,19 +9530,6 @@
   },
   {
    "category": "Integrations",
-   "kind": "toggle",
-   "leaf": "cd",
-   "pages": [
-    "aioStreams"
-   ],
-   "section": "SOURCES",
-   "subtitle": "tvos_settings_aiostreams_save_account_subtitle",
-   "subtitleText": "Keep these settings and your configuration with its password in this profile of your Nuvio account, so a reinstall or another Apple TV gets them back (each runs its own AIOStreams). Stored like debrid keys. Turning it off removes them from the account.",
-   "title": "tvos_settings_aiostreams_save_account_title",
-   "titleText": "Save to Nuvio Account"
-  },
-  {
-   "category": "Integrations",
    "kind": "action",
    "leaf": "cd",
    "pages": [
@@ -9726,10 +9567,8 @@
    "leaf": "acc",
    "pages": [],
    "section": "Account",
-   "subtitle": "settings_account_section_subtitle",
-   "subtitleText": "Account and sync status",
-   "title": "settings_account",
-   "titleText": "Account"
+   "subtitleText": "Library and watch history use your local profile.",
+   "titleText": "On this Apple TV"
   },
   {
    "category": "Account & Profiles",
@@ -9780,9 +9619,9 @@
    "kind": "group",
    "leaf": "app",
    "pages": [],
-   "section": "NUVIO ANDROID TV STYLING",
+   "section": "APPEARANCE",
    "subtitle": "tvos_appearance_styling_subtitle",
-   "subtitleText": "The Nuvio look, the icon sidebar and the app's icon",
+   "subtitleText": "Sidebar, profile loading screen and app icon",
    "title": "tvos_appearance_styling",
    "titleText": "Styling"
   },

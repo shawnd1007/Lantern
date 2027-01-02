@@ -34,7 +34,7 @@ enum PlayerStatusOverlayPolicy {
             if hasRebufferProgress {
                 return .rebufferProgress
             }
-            return .hidden
+            return status == .buffering ? .bufferingSpinner : .hidden
         default:
             return .hidden
         }
@@ -53,7 +53,8 @@ extension PlayerView {
     }
 
     var isLoadingOverlayVisible: Bool {
-        viewModel.isSwitchingSource
+        if viewModel.recoveringInPlace { return false }
+        return viewModel.isSwitchingSource
             || viewModel.isReloadingStream
             || viewModel.didDetectReplacementStream
             || viewModel.isAdvancingEpisode
@@ -176,14 +177,20 @@ extension PlayerView {
             .id(viewModel.startupBenchmarkToken)
             .transition(.opacity)
         case .bufferingSpinner:
-            ProgressView()
-                .progressViewStyle(CircularProgressViewStyle(tint: .white))
-                .scaleEffect(2)
-                .padding(48)
-                .glassCircle()
+            HStack(spacing: 14) {
+                ProgressView().tint(.white)
+                Text(viewModel.recoveringInPlace ? viewModel.switchingSourceMessage :
+                    L10n.string("player_buffering", fallback: "Buffering…"))
+                    .font(.headline).foregroundStyle(.white)
+            }
+            .padding(.horizontal, 36)
+            .padding(.vertical, 22)
+            .background(.black.opacity(0.76), in: Capsule())
+            .modifier(RecoveryIndicator(delay: viewModel.hasRenderedFirstFrame && !viewModel.recoveringInPlace))
         case .rebufferProgress:
             if let rebuffer = viewModel.rebufferProgress {
                 PlayerRebufferProgressPill(progress: rebuffer)
+                    .modifier(RecoveryIndicator(delay: !viewModel.recoveringInPlace))
                     .transition(.opacity)
             }
         case .hidden:
@@ -462,6 +469,8 @@ private struct ContentWarningsOverlayView: View {
         PlaybackDebugHUDContainer(
             store: viewModel.debugHUDStore,
             isSuppressed: viewModel.currentErrorDiagnostic?.httpStatusCode == 403
+                || viewModel.isSwitchingSource || viewModel.isAwaitingStreamStart
+                || viewModel.isReloadingStream || viewModel.isAdvancingEpisode
         )
         .zIndex(12)
     }
@@ -472,7 +481,9 @@ private struct PlaybackDebugHUDContainer: View {
     let isSuppressed: Bool
 
     var body: some View {
-        if store.isVisible,
+        if let statistics = store.statistics, !isSuppressed {
+            PlaybackStatisticsView(statistics: statistics)
+        } else if store.isVisible,
            !isSuppressed,
            let info = store.info {
             PlaybackDebugHUDView(
@@ -481,6 +492,24 @@ private struct PlaybackDebugHUDContainer: View {
             )
             .transition(.opacity)
         }
+    }
+}
+
+private struct RecoveryIndicator: ViewModifier {
+    let delay: Bool
+    @State private var visible = false
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(visible || !delay ? 1 : 0)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+            .padding(48)
+            .allowsHitTesting(false)
+            .task {
+                guard delay else { return }
+                do { try await Task.sleep(for: .milliseconds(900)) } catch { return }
+                visible = true
+            }
     }
 }
 

@@ -437,7 +437,7 @@ final class StreamsRepository: ObservableObject {
             CinemetaCatalogRepository.configuredStreamAddonManifestURLs,
             preferences: CinemetaCatalogRepository.configuredStreamAddonPreferences,
             enabled: ManagedSource.enabled(for: ProfileSettings.activeProfileScope)
-        )
+        ).filter { ManagedSource.matching($0) != .news || UsenetSettings.isEnabled() }
     }
 
     func load(
@@ -466,7 +466,7 @@ final class StreamsRepository: ObservableObject {
             configuredAddonManifestURLs: addonManifestURLs,
             activeProfileID: activeProfileID,
             currentProfileID: currentProfileID),
-           current.hasResolvedTargets || current.isAnyLoading || current.emptyStateReason != nil {
+           Self.canReuseDiscovery(current, profile: currentProfileID) {
             print("[StreamsRepo] skip reload key=\(key) groups=\(current.groups.count) loading=\(current.isAnyLoading)")
             return
         }
@@ -531,6 +531,24 @@ final class StreamsRepository: ObservableObject {
         streams.contains { !$0.isNotPlayable && ($0.url != nil || $0.infoHash != nil) }
     }
 
+    /// Share a running request. Once it finishes, empty results and stale
+    /// in-memory links must be fetched again when the viewer reopens the picker.
+    nonisolated static func canReuseDiscovery(_ snapshot: StreamsDiscoveryState, profile: String) -> Bool {
+        if snapshot.isAnyLoading { return true }
+        guard snapshot.hasResolvedTargets, snapshot.hasAnyStreams else { return false }
+        return !hasExpiredTicket(snapshot, profile: profile)
+    }
+
+    nonisolated private static func hasExpiredTicket(_ snapshot: StreamsDiscoveryState, profile: String) -> Bool {
+        snapshot.groups.contains { group in
+            group.streams.contains { stream in
+                guard let address = stream.url, LocalPlaybackLink.isTicket(address),
+                      let token = URL(string: address) else { return false }
+                return LocalPlaybackLink.resolve(token, profile: profile) == nil
+            }
+        }
+    }
+
     /// Whether any group's playable streams should start `collectStreams`'s grace
     /// countdown. The IPTV Portal copy is resolved locally right away and sits after
     /// add-ons as a fallback, so it must not cut off slower add-ons after 2.5 s.
@@ -565,7 +583,8 @@ final class StreamsRepository: ObservableObject {
             requestMatchesKey: existingSnapshot.requestKey == key && activeRequestKey == key && activeProfileID == profile,
             isAnyLoading: existingSnapshot.isAnyLoading,
             hasTimedOut: activeRequestTimedOut,
-            hasPlayableStream: Self.hasPlayableStream(in: existingSnapshot.allStreams),
+            hasPlayableStream: Self.hasPlayableStream(in: existingSnapshot.allStreams)
+                && !Self.hasExpiredTicket(existingSnapshot, profile: profile),
             forceRefresh: forceRefresh
         )
         if staleAction == .returnExistingPlayable {
@@ -1088,7 +1107,19 @@ final class StreamsRepository: ObservableObject {
         return .noStreamsFound
     }
 
+    nonisolated static func visibleGroups(_ groups: [AddonStreamGroup], usenetEnabled: Bool) -> [AddonStreamGroup] {
+        guard !usenetEnabled else { return groups }
+        return groups.map { group in
+            var filtered = group
+            filtered.streams.removeAll {
+                UsenetStreamSpec.isUsenetURL($0.directURL) || UsenetStreamServer.isStreamURL($0.directURL.flatMap(URL.init(string:)))
+            }
+            return filtered
+        }
+    }
+
     private func publish(groups: [AddonStreamGroup], requestKey: String, forceLoading: Bool) {
+        let groups = Self.visibleGroups(groups, usenetEnabled: UsenetSettings.isEnabled())
         let groupLoading = groups.contains(where: \.isLoading)
         let anyLoading = forceLoading || groupLoading
         if !anyLoading && activeRequestKey == requestKey {
@@ -2116,6 +2147,7 @@ struct StreamAddonStreamDTO: Decodable {
     func toNuvioStream(addonName: String) -> NuvioStream? {
         let resolve = clientResolve
         let usenet = usenetSpec
+        guard usenet == nil || UsenetSettings.isEnabled() else { return nil }
         let parsed = TorrentSourceParser.parse(
             urls: [usenet?.url.absoluteString ?? url, externalUrl, resolve?.magnetUri],
             infoHash: usenet == nil ? (infoHash ?? resolve?.infoHash) : nil,

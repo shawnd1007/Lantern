@@ -317,12 +317,12 @@ struct VODPromptStartTests {
         if holdCase == .paused { host.pause() }
         if holdCase == .anotherReason { player.reason = .evaluatingBufferingRate }
 
-        host.noteLoadedRanges([(0, 1.5)], arrivedAt: opened + 0.1)
+        host.noteLoadedRanges([(0, 1.5)], arrivedAt: opened + 0.1, decisionAt: opened + 0.1)
         #expect(player.immediateStarts.isEmpty, "half a second is no depth and no rate")
-        host.noteLoadedRanges([(0, 4)], arrivedAt: opened + 1.1)
+        host.noteLoadedRanges([(0, 4)], arrivedAt: opened + 1.1, decisionAt: opened + 1.1)
         #expect(player.immediateStarts == (holdCase == .holding ? [1.25] : []))
         // AVPlayer may decline and go on holding. Asking again on every edge would be asking in a loop.
-        host.noteLoadedRanges([(0, 8)], arrivedAt: opened + 2.1)
+        host.noteLoadedRanges([(0, 8)], arrivedAt: opened + 2.1, decisionAt: opened + 2.1)
         #expect(player.immediateStarts == (holdCase == .holding ? [1.25] : []))
     }
 
@@ -336,12 +336,29 @@ struct VODPromptStartTests {
             let player = HoldingPlayer()
             let host = NativeAVPlayerHost(player: player)
             defer { host.tearDown() }
-            let opened = NativeAVPlayerHost.uptimeSeconds
             host.load(url: Self.unreadFile, startPosition: 1, contract: .init(vodStartsPromptly: true))
+            let opened = NativeAVPlayerHost.uptimeSeconds
             host.play()
-            host.noteLoadedRanges([(1, 5)], arrivedAt: opened + delay)
+            host.noteLoadedRanges([(1, 5)], arrivedAt: opened + delay, decisionAt: opened + delay)
             #expect(player.immediateStarts == (startsNow ? [1] : []), "first segment after \(delay) s")
         }
+    }
+
+    @Test("the host includes callback delay when deciding whether to start")
+    @MainActor
+    func hostRejectsStaleGrowthUntilDeliveryRecovers() {
+        let player = HoldingPlayer()
+        let host = NativeAVPlayerHost(player: player)
+        defer { host.tearDown() }
+        host.load(url: Self.unreadFile, startPosition: 1, contract: .init(vodStartsPromptly: true))
+        let opened = NativeAVPlayerHost.uptimeSeconds
+        host.play()
+        // Two seconds arrived by 1.3 s, but the decision runs at 2.6 s.
+        host.noteLoadedRanges([(1, 3)], arrivedAt: opened + 1.3, decisionAt: opened + 2.6)
+        #expect(player.immediateStarts.isEmpty)
+        // New contiguous media arrives; its rate through this decision is sufficient.
+        host.noteLoadedRanges([(1, 6)], arrivedAt: opened + 2.7, decisionAt: opened + 2.7)
+        #expect(player.immediateStarts == [1])
     }
 
     @Test("live and a load that did not ask have no landing")
@@ -368,4 +385,40 @@ private final class HoldingPlayer: AVPlayer {
     override var timeControlStatus: AVPlayer.TimeControlStatus { .waitingToPlayAtSpecifiedRate }
     override var reasonForWaitingToPlay: AVPlayer.WaitingReason? { reason }
     override func playImmediately(atRate rate: Float) { immediateStarts.append(rate) }
+}
+
+extension VODPromptStartTests {
+    @Test func staleBurstDoesNotOverrideAVPlayerHold() {
+        var policy = VODPromptStart(isEnabled: true)
+        policy.beganLanding(at: 0, now: 0, bufferedEnd: 0)
+        policy.bufferReached(2, now: 1.3)
+        func eligible(_ now: Double) -> Bool {
+            policy.shouldStart(hostWantsToPlay: true, isHolding: true,
+                               engineHoldInFlight: false, playhead: 0, bufferedEnd: 2, now: now)
+        }
+        #expect(eligible(1.3))
+        policy.bufferReached(2, now: 4)
+        #expect(!eligible(4))
+    }
+}
+
+extension VODPromptStartTests {
+    @Test("a burst is measured through the decision and a seek resets its baseline")
+    func decisionTimeRateAndSeek() {
+        var policy = VODPromptStart(isEnabled: true)
+        policy.beganLanding(at: 0, now: 0, bufferedEnd: 0)
+        policy.bufferReached(2, now: 1.3)
+        func eligible(_ now: Double, rate: Double = 1, head: Double = 0, end: Double = 2) -> Bool {
+            policy.shouldStart(hostWantsToPlay: true, playbackRate: rate, isHolding: true,
+                               engineHoldInFlight: false, playhead: head, bufferedEnd: end, now: now)
+        }
+        #expect(eligible(1.3))
+        #expect(!eligible(2.6))
+        policy.bufferReached(4, now: 2.6)
+        #expect(eligible(2.6, rate: 1, end: 4))
+        #expect(!eligible(2.6, rate: 2, end: 4))
+        policy.beganLanding(at: 60, now: 3, bufferedEnd: 62)
+        policy.bufferReached(62, now: 3.1)
+        #expect(!eligible(3.1, head: 60, end: 62))
+    }
 }

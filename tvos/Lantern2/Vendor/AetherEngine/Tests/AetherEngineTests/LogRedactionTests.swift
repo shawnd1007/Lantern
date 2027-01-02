@@ -2,7 +2,7 @@ import Foundation
 import Testing
 @testable import AetherEngine
 
-/// The engine logs whole URLs so a report can be diagnosed from host, path and query. Media servers put
+/// The engine receives whole URLs and keeps only the web origin in diagnostics. Media servers put
 /// the access token in that same query, and `EngineLog` emits with `.public` privacy into OSLog plus
 /// whatever handler the host installed, so an unredacted line is a live credential in a Console.app
 /// capture, a sysdiagnose, and every in-app log a host builds on the handler.
@@ -387,7 +387,7 @@ struct LogRedactionTests {
     @Test("a line a tool prints itself gets the funnel's redaction")
     func redactedForATool() {
         #expect(EngineLog.redacted("aetherctl probe: http://h:8080/live/john/S3cretPass/1.ts?api_key=\(token)")
-                == "aetherctl probe: http://h:8080/live/john/<redacted>/1.ts?api_key=<redacted>")
+                == "aetherctl probe: http://h:8080/…")
     }
 
     /// The point of putting this in EngineLog rather than in each host: the handler a host installs
@@ -397,15 +397,16 @@ struct LogRedactionTests {
         let box = EngineLogCapture()
         defer { box.end() }
 
-        EngineLog.emit("[test-496a] load url=https://s/v?api_key=\(token)&Static=true", category: .engine)
+        EngineLog.emit("[test-496a] load url=https://s/private-path-marker/v?api_key=\(token)&Static=true", category: .engine)
 
         // #496: the handler is a process-wide singleton, so every line any concurrently running
         // suite emits lands in this box too. Assert on THIS test's line, not on the box.
         let captured = box.lines.filter { $0.contains("[test-496a]") }
         #expect(captured.count == 1)
-        #expect(captured.first?.contains("api_key=<redacted>") == true)
+        #expect(captured.first?.contains("https://s/…") == true)
+        #expect(captured.first?.contains("private-path-marker") == false)
         #expect(captured.first?.contains(token) == false)
-        #expect(captured.first?.contains("Static=true") == true)
+        #expect(captured.first?.contains("Static=true") == false)
     }
 
     // MARK: - Remaining credential shapes (audit SUB-205, SUB-206)
@@ -443,6 +444,21 @@ struct LogRedactionTests {
     func atSignInPassword() {
         #expect(LogRedaction.redact("smb://user:p@ss@host/share") == "smb://user:<redacted>@host/share")
         #expect(LogRedaction.redact("see http://a.test and foo@bar") == "see http://a.test and foo@bar")
+    }
+
+    @Test("relative request targets are redacted without hiding status or throughput")
+    func relativePlaybackLocations() {
+        for line in [
+            "HTTP 429 GET d/privateSample/file.mkv speed=100/120 Mbps",
+            "HTTP 429 uri=streams/privateSample/file.m3u8 speed=100/120 Mbps",
+            "HTTP 429 path=streams%2FprivateSample%2Ffile speed=100/120 Mbps"
+        ] {
+            let safe = EngineLog.redacted(line)
+            #expect(!safe.contains("privateSample"))
+            #expect(safe.contains("HTTP 429"))
+            #expect(safe.contains("speed=100/120 Mbps"))
+            #expect(EngineLog.redacted(safe) == safe)
+        }
     }
 
     /// The scan used to start at every `e` after a `-` and run to the end of the line, quadratic on

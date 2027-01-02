@@ -69,4 +69,35 @@ final class ContinueWatchingIdentityTests: XCTestCase {
         XCTAssertEqual(result.first?.meta.id, stored.meta.id)
         XCTAssertEqual(result.first?.lastWatchedAt, stored.lastWatchedAt)
     }
+
+    func testResumeCardRetainsEpisodeAndProgressAcrossRelaunch() throws {
+        let item = ContinueWatchingItem(
+            meta: NuvioMeta(id: "tt7000001", name: "Night Shift", type: "series"),
+            streamUrl: "", position: 600, duration: 1800, lastWatchedAt: Date(),
+            season: 2, episode: 5, episodeTitleOverride: "Daybreak",
+            episodeThumbnailOverride: "https://example.org/still.jpg"
+        )
+        let restored = try JSONDecoder().decode(ContinueWatchingItem.self, from: JSONEncoder().encode(item))
+        let card = TVResumeCard(restored)
+        XCTAssertEqual(card.title, "Night Shift")
+        XCTAssertEqual(card.episode, "S02 E05")
+        XCTAssertEqual(card.episodeTitle, "Daybreak")
+        XCTAssertEqual(restored.progress, 1.0 / 3, accuracy: 0.001)
+        XCTAssertEqual(restored.resumePosition, 600)
+        XCTAssertEqual(restored.episodeArtworkURL, item.episodeArtworkURL)
+    }
+
+    func testResumeCardsDistinguishMoviesFromMissingEpisodeMetadata() {
+        func card(_ type: String) -> TVResumeCard {
+            TVResumeCard(ContinueWatchingItem(
+                meta: NuvioMeta(id: "tt7000001", name: "Evening", type: type),
+                streamUrl: "", position: 90, duration: 0, lastWatchedAt: Date()
+            ))
+        }
+        XCTAssertNil(card("movie").episode)
+        XCTAssertEqual(card("movie").title, "Evening")
+        XCTAssertNotNil(card("series").episode)
+        XCTAssertNil(card("series").episodeTitle)
+        XCTAssertEqual(TVResumeCard(row(id: "tt7000001", date: 1, upNext: true)).episode, "S01 E02")
+    }
 }

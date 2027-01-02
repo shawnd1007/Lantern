@@ -207,6 +207,7 @@ struct PosterCard: View {
     var isLandscape: Bool = false
     var isAlwaysLandscape: Bool = false
     var tileShape: CollectionTileShape = .poster
+    var resumeCard: TVResumeCard? = nil
     var continueProgress: Double? = nil
     var continueRemainingText: String? = nil
     var continueEpisodeText: String? = nil
@@ -555,7 +556,9 @@ struct PosterCard: View {
             #endif
             .overlay {
                 ZStack {
-                    if effectiveLandscape && !(LanternLineup.installed && meta.id.hasPrefix(IPTVHomeLiveSnapshotStore.homeMetaIDPrefix)) {
+                    if let resumeCard {
+                        resumeCardOverlay(resumeCard)
+                    } else if effectiveLandscape && !(LanternLineup.installed && meta.id.hasPrefix(IPTVHomeLiveSnapshotStore.homeMetaIDPrefix)) {
                         landscapeOverlay
                             #if os(tvOS)
                             .opacity(isTrailerPreviewVisible ? 0 : 1)
@@ -584,7 +587,9 @@ struct PosterCard: View {
                             // Leave a 10-point gap above it, or use the bottom inset
                             // directly when there is no progress bar.
                             .padding(.bottom, continueProgress != nil ? 34 : 16)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                            .padding(.top, resumeCard == nil ? 0 : 14)
+                            .padding(.leading, resumeCard == nil ? 0 : 14)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: resumeCard == nil ? .bottomTrailing : .topLeading)
                     }
                     if showsWatchedBadge {
                         WatchedCheckmarkBadge(meta: meta)
@@ -617,7 +622,7 @@ struct PosterCard: View {
                 animates: smoothFocusAnimations
             ))
 
-            if showsPosterTitle {
+            if showsPosterTitle && resumeCard == nil {
                 MarqueeText(
                     meta.name,
                     size: effectiveHomeLayout == "Compact" ? 18 : 20, weight: showsFocusedAppearance ? .semibold : .medium,
@@ -723,6 +728,40 @@ struct PosterCard: View {
         .allowsHitTesting(false)
     }
 
+    // Stay inside the artwork so changing focus never changes the row geometry.
+    // This also covers portrait cards and artwork supplied with its own logo.
+    private func resumeCardOverlay(_ card: TVResumeCard) -> some View {
+        let scale = min(1, max(0.78, cardWidth / 325))
+        let hideTitle = hideUnwatchedEpisodeTitles && continueIsUpNext
+            && !(revealNextEpisodeSpoilers && continueEpisodeSpoilerRevealable)
+        return ZStack(alignment: .bottomLeading) {
+            LinearGradient(stops: [
+                .init(color: .clear, location: 0.2),
+                .init(color: .black.opacity(0.76), location: 0.62),
+                .init(color: .black.opacity(0.97), location: 1)
+            ], startPoint: .top, endPoint: .bottom)
+            VStack(alignment: .leading, spacing: 3) {
+                MarqueeText(card.title, size: 28 * scale, weight: .bold, color: .white,
+                            isActive: showsFocusedAppearance, minimumScaleFactor: 0.86)
+                if let code = card.episode {
+                    Text(code)
+                        .font(.system(size: 22 * scale, weight: .semibold))
+                        .monospacedDigit()
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                    if let title = card.episodeTitle, !hideTitle {
+                        MarqueeText(title, size: 22 * scale, weight: .medium, color: .white.opacity(0.92),
+                                    isActive: showsFocusedAppearance, minimumScaleFactor: 0.88)
+                    }
+                }
+            }
+            .padding(.horizontal, 14 * landscapeOverlayScale)
+            .padding(.bottom, continueIsUpNext && !isTVAppBottomAirsBadge ? 16 : 48 * landscapeOverlayScale)
+        }
+        .allowsHitTesting(false)
+    }
+
     private var continueLandscapeSummary: some View {
         let scale = landscapeOverlayScale
         return VStack(alignment: .leading, spacing: 3) {
@@ -779,7 +818,7 @@ struct PosterCard: View {
 
     @ViewBuilder
     private var continueBadge: some View {
-        if showsContinueWatchingLabels, let continueBadgeDisplayText {
+        if resumeCard != nil || showsContinueWatchingLabels, let continueBadgeDisplayText {
             if isTVAppBottomAirsBadge {
                 let scale = landscapeOverlayScale
                 Text(continueBadgeDisplayText)
@@ -875,6 +914,7 @@ struct PosterCard: View {
     private var continueBadgeDisplayText: String? {
         if continueIsUpNext { return continueUpNextBadgeText ?? "Next Up" }
         guard let continueRemainingText else { return nil }
+        if resumeCard != nil { return nil }
         if isTVAppLayout {
             // TV App shows remaining time beside the progress bar and keeps S# E# in the bottom-left summary.
             return continueProgress == nil ? continueRemainingText : nil
@@ -899,7 +939,8 @@ struct PosterCard: View {
                 .background(Circle().fill(Color.black.opacity(reduceTransparency ? 1 : 0.62)))
                 .padding(.trailing, 22)
                 .padding(.bottom, continueProgress != nil && !continueIsUpNext ? 32 : 16)
-                .frame(width: cardWidth, height: cardHeight, alignment: .bottomTrailing)
+                .padding(.top, resumeCard == nil ? 0 : (continueIsUpNext ? 72 : 14))
+                .frame(width: cardWidth, height: cardHeight, alignment: resumeCard == nil ? .bottomTrailing : .topTrailing)
                 .allowsHitTesting(false)
                 .accessibilityLabel(L10n.string("details_shuffle_on", fallback: "Shuffle On"))
         }
@@ -910,10 +951,9 @@ struct PosterCard: View {
         if let continueProgress, !continueIsUpNext {
             let progress = CGFloat(min(max(continueProgress, 0), 1))
             let scale = landscapeOverlayScale
-            let inset = 22 * scale
+            let inset = resumeCard == nil ? 22 * scale : 14 * scale
             let barHeight = 8 * scale
-            let showsRemainingBesideBar = isTVAppLayout
-                && showsContinueWatchingLabels
+            let showsRemainingBesideBar = (resumeCard != nil || (isTVAppLayout && showsContinueWatchingLabels))
                 && continueRemainingText != nil
 
             VStack {
@@ -940,7 +980,9 @@ struct PosterCard: View {
                             .monospacedDigit()
                             .foregroundColor(.white.opacity(0.88))
                             .lineLimit(1)
-                            .fixedSize(horizontal: true, vertical: false)
+                            .minimumScaleFactor(0.75)
+                            .frame(maxWidth: cardWidth * 0.56, alignment: .trailing)
+                            .layoutPriority(1)
                     }
                     .padding(.horizontal, inset)
                     .padding(.bottom, 14 * scale)
@@ -1272,6 +1314,9 @@ struct PosterCard: View {
     }
 
     private var landscapeArtworkFallbackURL: String? {
+        if resumeCard != nil {
+            return [meta.backdropUrl, meta.posterUrl].compactMap { $0 }.first { $0 != landscapeArtworkURL }
+        }
         if isContinueOrUpcomingCard, continueEpisodeText != nil {
             return meta.backdropUrl
         }
@@ -1465,6 +1510,7 @@ extension PosterCard: Equatable {
             && lhs.isLandscape == rhs.isLandscape
             && lhs.isAlwaysLandscape == rhs.isAlwaysLandscape
             && lhs.tileShape == rhs.tileShape
+            && lhs.resumeCard == rhs.resumeCard
             && lhs.continueProgress == rhs.continueProgress
             && lhs.continueRemainingText == rhs.continueRemainingText
             && lhs.continueEpisodeText == rhs.continueEpisodeText
@@ -5414,5 +5460,35 @@ extension View {
                 onRefreshCatalog: onRefreshCatalog
             )
         )
+    }
+}
+
+
+/// Presentation only. Keep the original item for selection and persisted progress.
+struct TVResumeCard: Equatable {
+    let title: String
+    let episode: String?
+    let episodeTitle: String?
+
+    init(_ item: ContinueWatchingItem) {
+        let name = item.meta.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        title = name.isEmpty ? L10n.string("calendar_suggest_unknown_title", fallback: "Unknown title") : name
+        guard item.meta.isSeries else {
+            episode = nil
+            episodeTitle = nil
+            return
+        }
+        // Legacy entries can fall back to the first guide entry for playback.
+        // That guess is not evidence that the viewer watched that episode.
+        guard let numbers = item.episodeNumbers,
+              (item.season != nil && item.episode != nil) || EpisodeTagResolver.episodeNumbers(in: item.streamUrl) != nil else {
+            episode = L10n.string("cw_episode_unknown", fallback: "Episode unknown")
+            episodeTitle = nil
+            return
+        }
+        episode = AnimeSource.isAnimeTitleID(item.meta.id) && numbers.season <= 1
+            ? item.episodeLabel
+            : String(format: "S%02ld E%02ld", numbers.season, numbers.episode)
+        episodeTitle = item.episodeDisplayTitle
     }
 }

@@ -306,7 +306,7 @@ enum SettingsLeaf: String, Hashable, Identifiable {
         case .about: return ["ABOUT", "ANNOUNCEMENTS", nil]
         case .acc: return ["Account", "Profiles", "EXPERIENCE & SETUP"]
         case .adv: return ["STARTUP", "DIAGNOSTICS", "CACHE", "NAVIGATION", "RESET"]
-        case .app: return ["THEME", "DISPLAY", "NUVIO ANDROID TV STYLING"]
+        case .app: return ["THEME", "DISPLAY", "APPEARANCE"]
         case .cd: return ["SOURCES", "DISCOVERY", "SEARCH", "VOICE SEARCH"]
         case .cs: return ["CONNECTED SERVICES", "ACCOUNTS", "RESULT MANAGEMENT"]
         case .cw: return ["VISIBILITY", "POSTER CARD STYLE", "NEXT UP BEHAVIOR", "SORT ORDER"]
@@ -2519,7 +2519,7 @@ extension EnvironmentValues {
 /// selected category, because the Settings page can be built again while it
 /// is in use: tvOS 27.2's sidebar tab view does that while the system keyboard
 /// loads for the first time in the app, right after the search opens, and the
-/// Nuvio Icon Sidebar does it each time Settings is shown. Kept in the page,
+/// Icon Sidebar does it each time Settings is shown. Kept in the page,
 /// the search would start over closed.
 struct SettingsSearchState {
     /// The search, keyboard and results, fills the screen.
@@ -3665,7 +3665,7 @@ private struct SettingsSearchPane: View {
 /// looks first; otherwise, as `searchFocused` isn't available on tvOS, it asks
 /// UIKit's focus system for that search's controller, which hands it to its
 /// keyboard.
-private struct SearchKeyboardFocusRequest: UIViewRepresentable {
+struct SearchKeyboardFocusRequest: UIViewRepresentable {
     let isRequested: Bool
     let onDone: () -> Void
 
@@ -3681,7 +3681,7 @@ private struct SearchKeyboardFocusRequest: UIViewRepresentable {
     }
 }
 
-private final class SearchKeyboardFocusRequestView: UIView {
+final class SearchKeyboardFocusRequestView: UIView {
     var onDone: (() -> Void)?
     private var isAttempting = false
 
@@ -5765,21 +5765,21 @@ private struct AppearanceSettingsView: View {
                 title: L10n.string("tvos_appearance_styling", fallback: "Styling"),
                 subtitle: L10n.string(
                     "tvos_appearance_styling_subtitle",
-                    fallback: "The Nuvio look, the icon sidebar and the app's icon"
+                    fallback: "Sidebar, profile loading screen and app icon"
                 )
             ) {
                 SettingsToggleRow(
-                    title: L10n.string("settings_nuvio_rail", fallback: "Nuvio Icon Sidebar"),
+                    title: L10n.string("settings_nuvio_rail", fallback: "Icon Sidebar"),
                     subtitle: L10n.string(
                         "settings_nuvio_rail_subtitle",
-                        fallback: "A slim icon rail like Nuvio on Android TV, desktop, and mobile, in place of the Apple TV sidebar. Collection pages aren't listed in it."
+                        fallback: "Use a compact sidebar with icons. Collection pages are available in the full sidebar."
                     ),
                     isOn: $useNuvioRail,
                     accentColor: accentColor
                 )
                 .opacity(useTopNavigation ? 0.46 : 1)
                 .disabled(useTopNavigation)
-                .settingsLeaf(.app, section: "NUVIO ANDROID TV STYLING")
+                .settingsLeaf(.app, section: "APPEARANCE")
 
                 SettingsToggleRow(
                     title: L10n.string("settings_desktop_layout", fallback: "Desktop Settings Layout"),
@@ -5790,30 +5790,30 @@ private struct AppearanceSettingsView: View {
                     isOn: $useDesktopSettingsLayout,
                     accentColor: accentColor
                 )
-                .settingsLeaf(.app, section: "NUVIO ANDROID TV STYLING")
+                .settingsLeaf(.app, section: "APPEARANCE")
 
                 SettingsToggleRow(
-                    title: L10n.string("tvos_settings_nuvio_branding", fallback: "Nuvio Branding"),
+                    title: L10n.string("tvos_settings_nuvio_branding", fallback: "Profile loading screen"),
                     subtitle: L10n.string(
                         "tvos_settings_nuvio_branding_look_subtitle",
-                        fallback: "The Nuvio launch banner, sign-in screen and profile loading screen, as on Android TV. Kept on this Apple TV."
+                        fallback: "Show the profile background and Lantern logo while the profile loads on this Apple TV."
                     ),
                     isOn: $nuvioBranding,
                     accentColor: accentColor
                 )
-                .settingsLeaf(.app, section: "NUVIO ANDROID TV STYLING")
+                .settingsLeaf(.app, section: "APPEARANCE")
 
                 SettingsToggleRow(
                     title: L10n.string("tvos_settings_seasonal_effects", fallback: "Seasonal Effects"),
                     subtitle: L10n.string(
                         "tvos_settings_seasonal_effects_subtitle",
-                        fallback: "A Christmas hat on the Nuvio logo and light snow on Home, from 1 December to 6 January. Kept on this Apple TV."
+                        fallback: "Show seasonal effects on Home from December 1 through January 6."
                     ),
                     isOn: $seasonalEffects,
                     accentColor: accentColor
                 )
                 .onChange(of: seasonalEffects) { _, _ in NuvioBranding.applyIcon() }
-                .settingsLeaf(.app, section: "NUVIO ANDROID TV STYLING")
+                .settingsLeaf(.app, section: "APPEARANCE")
 
                 SettingsAppIconRow(
                     selection: $appIcon,
@@ -5822,9 +5822,9 @@ private struct AppearanceSettingsView: View {
                     subtitle: (NuvioAppIcon(rawValue: appIcon) ?? .classic).label
                 )
                 .onChange(of: appIcon) { _, _ in NuvioBranding.applyIcon() }
-                .settingsLeaf(.app, section: "NUVIO ANDROID TV STYLING")
+                .settingsLeaf(.app, section: "APPEARANCE")
             }
-            .settingsPlaces([SettingsPlace(.app, "NUVIO ANDROID TV STYLING")])
+            .settingsPlaces([SettingsPlace(.app, "APPEARANCE")])
 
             SettingsGroup(
                 title: L10n.string("tvos_appearance_focus_outline", fallback: "Focus Outline"),
@@ -20839,10 +20839,18 @@ private struct AboutSettingsView: View {
     @State private var showingReleaseQR = false
     @State private var selectedAnnouncement: Announcement?
     @State private var showingSideloadUpdates = false
+    @State private var showingLanternChanges = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            SettingsGroup(title: L10n.string("tvos_settings_nuviotv", fallback: "NuvioTV"), subtitle: L10n.string("tvos_settings_build_and_runtime_information", fallback: "Build and runtime information")) {
+            SettingsGroup(title: "Lantern", subtitle: L10n.string("tvos_settings_build_and_runtime_information", fallback: "Build and runtime information")) {
+                SettingsActionRow(title: "What’s new in Lantern", subtitle: LanternChanges.summary,
+                                  value: "View", accentColor: accentColor) { showingLanternChanges = true }
+                    .settingsEntryAnchor()
+                    .settingsLeaf(.about, section: nil)
+                    .fullScreenCover(isPresented: $showingLanternChanges) {
+                        LanternChangesView { showingLanternChanges = false }
+                    }
                 SettingsInfoRow(title: L10n.string("tvos_settings_app_version", fallback: "App Version"), value: appVersion)
                 .settingsLeaf(.about, section: nil)
                 SettingsInfoRow(
@@ -20863,8 +20871,6 @@ private struct AboutSettingsView: View {
                     ) {
                         Task { await checkNow() }
                     }
-                    // The first focusable row of the pane when it's shown.
-                    .settingsEntryAnchor()
                     .settingsLeaf(.about, section: "ABOUT")
                 }
                 SettingsToggleRow(
@@ -24040,7 +24046,11 @@ private struct AddonsSettingsSection: View {
     @State private var addonNameInput = ""
     @State private var renamingAddonID: String?
     @State private var renamingText = ""
-    @State private var addons: [AddonItem] = AddonsSettingsSection.initialLocalAddons()
+    @State private var showPriority = false
+    @AppStorage(SettingsKey.trailerSource) private var trailerSource = TrailerSourceMode.auto.rawValue
+    @AppStorage(SettingsKey.trailersEnabled) private var trailersEnabled = true
+    @AppStorage(UsenetSettings.enabledKey) private var usenetEnabled = true
+    @State private var managedSources = Set<ManagedSource>()
     @State private var syncedAddons: [SyncedAddon] = []
     @State private var syncRefreshGeneration: UInt = 0
     @State private var isRefreshingAddons = false
@@ -24064,7 +24074,7 @@ private struct AddonsSettingsSection: View {
                 if !isReadOnly {
                     SettingsActionRow(
                         title: "Quick Setup",
-                        subtitle: "Real-Debrid  ·  Newshosting + DrunkenSlug",
+                        subtitle: "Real-Debrid  ·  TorBox  ·  Usenet",
                         value: "Connect",
                         accentColor: .ember,
                         action: { quickSetup = true }
@@ -24089,97 +24099,18 @@ private struct AddonsSettingsSection: View {
                 )
                 .settingsEntryAnchor()
 
-                // One list with the AIOStreams row among the synced ones, each with its own
-                // identity, so a moved row keeps the focus (as moved add-ons always did).
-                ForEach(addonListEntries, id: \.self) { entry in
-                    switch entry {
-                    case .aio:
-                        aioAddonRow
-                    case .synced(let addonID):
-                        if let index = syncedAddons.firstIndex(where: { $0.id == addonID }) {
-                            let addon = syncedAddons[index]
-                            VStack(alignment: .leading, spacing: 12) {
-                                SyncedAddonSettingsRow(
-                                    addon: addon,
-                                    accentColor: accentColor,
-                                    canMoveUp: displayedPosition(ofSynced: index) > 0,
-                                    canMoveDown: displayedPosition(ofSynced: index) < displayedRowCount - 1,
-                                    onEnabledChange: isReadOnly ? nil : { isEnabled in setAddonEnabled(at: index, isEnabled: isEnabled) },
-                                    onConfigure: isReadOnly || !addon.isConfigurable || !AddonSetupWebKit.isAvailable
-                                        || AddonSetupInstallLink.configurePageURL(forManifest: addon.url) == nil
-                                        ? nil
-                                        : { configuringAddon = addon },
-                                    onRename: isReadOnly ? nil : {
-                                        if renamingAddonID == addon.id {
-                                            renamingAddonID = nil
-                                            renamingText = ""
-                                        } else {
-                                            renamingAddonID = addon.id
-                                            renamingText = addon.customName ?? addon.name
-                                        }
-                                    },
-                                    onDelete: isReadOnly ? nil : {
-                                        if renamingAddonID == addon.id {
-                                            renamingAddonID = nil
-                                            renamingText = ""
-                                        }
-                                        removeSyncedAddon(at: index)
-                                    },
-                                    onMove: isReadOnly ? nil : { up in
-                                        if renamingAddonID == addon.id {
-                                            renamingAddonID = nil
-                                            renamingText = ""
-                                        }
-                                        moveSyncedAddon(at: index, up: up)
-                                    }
-                                )
-
-                                if !isReadOnly && renamingAddonID == addon.id {
-                                    HStack(spacing: 14) {
-                                        SettingsTextFieldRow(
-                                            title: L10n.string("tvos_settings_rename_addon", fallback: "Rename Add-on"),
-                                            subtitle: L10n.string("tvos_settings_rename_addon_subtitle", fallback: "Custom title for this add-on"),
-                                            placeholder: addon.name,
-                                            text: $renamingText,
-                                            fieldWidth: 500,
-                                            onCommit: { saveRenamedAddon(at: index) }
-                                        )
-                                        AddonReorderButton(systemImage: "checkmark", disabled: false) {
-                                            saveRenamedAddon(at: index)
-                                        }
-                                        AddonReorderButton(systemImage: "xmark", disabled: false) {
-                                            renamingAddonID = nil
-                                            renamingText = ""
-                                        }
-                                    }
-                                    .padding(.leading, 20)
-                                }
-                            }
-                        }
-                    }
-                }
-
-                let uncoveredAddons = Array(addons.enumerated()).filter { !isCoveredBySyncedAddon($0.element) }
-                ForEach(Array(uncoveredAddons.enumerated()), id: \.element.element.id) { displayIndex, item in
-                    let (originalIndex, addon) = item
-                    AddonSettingsRow(
-                        addon: addon,
-                        accentColor: accentColor,
-                        canMoveUp: displayIndex > 0,
-                        canMoveDown: displayIndex < uncoveredAddons.count - 1,
-                        onEnabledChange: isReadOnly ? nil : { isEnabled in
-                            setLocalAddonEnabled(at: originalIndex, isEnabled: isEnabled)
-                        },
-                        onDelete: isReadOnly ? nil : {
-                            removeLocalAddon(at: originalIndex)
-                        },
-                        onMove: isReadOnly ? nil : { up in
-                            let targetDisplayIndex = up ? displayIndex - 1 : displayIndex + 1
-                            guard uncoveredAddons.indices.contains(targetDisplayIndex) else { return }
-                            let targetOriginalIndex = uncoveredAddons[targetDisplayIndex].offset
-                            moveLocalAddon(from: originalIndex, to: targetOriginalIndex)
-                        }
+                if !isReadOnly && displayedRowCount > 1 {
+                    SettingsToggleRow(
+                        title: "Edit Add-on Priority",
+                        subtitle: "Show all configured manifests in playback and Home order. Use the arrows to move them.",
+                        isOn: $showPriority,
+                        accentColor: accentColor
                     )
+                }
+                if showPriority && !isReadOnly && displayedRowCount > 1 {
+                    addonRows(addonListEntries)
+                } else {
+                    categorizedAddons
                 }
 
                 if isReadOnly {
@@ -24271,12 +24202,14 @@ private struct AddonsSettingsSection: View {
                 }
             }
             #endif
-            let existing = CinemetaCatalogRepository.configuredStreamAddonPreferences
-            if !existing.contains(where: { item in ManagedSource.allCases.contains { $0.alias == item.url } }),
-               !ManagedSource.enabled(for: ProfileSettings.activeProfileScope).isEmpty {
-                reconcileQuickSetup(installCatalog: true)
+            if !isReadOnly {
+                let existing = CinemetaCatalogRepository.configuredStreamAddonPreferences
+                let installed = ManagedSource.enabled(for: ProfileSettings.activeProfileScope)
+                if installed.contains(where: { source in !existing.contains(where: { $0.url == source.alias }) }) {
+                    reconcileQuickSetup(installCatalog: CinemetaCatalogRepository.isCinemetaEnabled, automatic: true)
+                }
+                _ = await installMetadata(explicit: false)
             }
-            _ = await installMetadata(explicit: false)
             await loadSyncedAddons()
         }
         .task(id: "\(aio.manifestURL ?? "")\n\(aio.phase == .running)") {
@@ -24311,25 +24244,18 @@ private struct AddonsSettingsSection: View {
         return true
     }
 
-    private func reconcileQuickSetup(installCatalog: Bool) {
+    private func reconcileQuickSetup(installCatalog: Bool, automatic: Bool = false) {
+        guard !isReadOnly else { return }
         let profile = ProfileSettings.activeProfileScope
         let installed = ManagedSource.enabled(for: profile)
-        var preferences = CinemetaCatalogRepository.configuredStreamAddonPreferences
-        preferences.removeAll { item in
-            ManagedSource.allCases.contains { $0.alias == item.url && !installed.contains($0) }
-        }
-        if installCatalog {
-            if let index = preferences.firstIndex(where: { $0.url == QuickSetup.catalog }) {
-                preferences[index].enabled = true
-            } else {
-                preferences.insert(StreamAddonPreference(url: QuickSetup.catalog), at: 0)
-            }
-            CinemetaCatalogRepository.setCinemetaDisabled(false)
-            Self.setDeletedLocalAddonIDs(Self.deletedLocalAddonIDs().subtracting(["cinemeta"]))
-        }
-        for source in installed where !preferences.contains(where: { $0.url == source.alias }) {
-            preferences.append(StreamAddonPreference(url: source.alias, name: source.rawValue))
-        }
+        let preferences = TVAddonRegistry.reconcile(
+            CinemetaCatalogRepository.configuredStreamAddonPreferences, installed: installed,
+            includeCatalog: installCatalog && !Self.deletedLocalAddonIDs().contains("cinemeta")
+                && !ProfileSettings.current.bool(forKey: SettingsKey.cinemetaDisabled),
+            // A missing row may mean a temporary Keychain failure. Explicit
+            // uninstall already removes the selected preference itself.
+            removeMissing: false
+        )
         CinemetaCatalogRepository.setConfiguredStreamAddonPreferences(preferences)
         LocalPlaybackLink.clear()
         StreamsRepository.shared.resetForProfileChange()
@@ -24404,6 +24330,149 @@ private struct AddonsSettingsSection: View {
         return entries
     }
 
+    private func category(of entry: AddonListEntry) -> TVAddonRegistry.Category {
+        switch entry {
+        case .aio: return .streams
+        case .synced(let id):
+            guard let addon = syncedAddons.first(where: { $0.id == id }) else { return .other }
+            return TVAddonRegistry.category(for: addon.origin, resources: addon.resources)
+        }
+    }
+
+    @ViewBuilder private var categorizedAddons: some View {
+        let groups = Dictionary(grouping: addonListEntries) { category(of: $0) }
+        let deleted = Self.deletedLocalAddonIDs()
+        let origins = syncedAddons.map { $0.origin }
+        ForEach(TVAddonRegistry.Category.allCases, id: \.self) { category in
+            let entries = groups[category] ?? []
+            let builtIn = TVAddonRegistry.showsLocal(category, origins: origins, deleted: deleted)
+            if !entries.isEmpty || builtIn {
+                Text(category.rawValue)
+                    .font(.appFont(size: 22, weight: .bold))
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.top, 12)
+                if builtIn { localRow(category) }
+                addonRows(entries)
+            }
+        }
+    }
+
+    @ViewBuilder private func localRow(_ category: TVAddonRegistry.Category) -> some View {
+        switch category {
+        case .catalogs:
+            SettingsToggleRow(
+                title: "Cinemeta", subtitle: "Built-in movie and series catalogs and metadata",
+                isOn: Binding(get: { CinemetaCatalogRepository.isCinemetaEnabled },
+                              set: { setBuiltin(url: QuickSetup.catalog, enabled: $0) }),
+                accentColor: accentColor
+            ).disabled(isReadOnly)
+        case .subtitles:
+            SettingsActionRow(
+                title: "OpenSubtitles v3", subtitle: "Add subtitle search to this profile.",
+                value: isReadOnly ? "Not installed" : "Install", accentColor: accentColor
+            ) { setBuiltin(url: TVAddonRegistry.subtitlesURL, enabled: true) }
+            .disabled(isReadOnly)
+        case .trailers:
+            SettingsChoiceRow(
+                title: "YouTube & Trailer Sources",
+                subtitle: trailersEnabled ? "Auto includes YouTube as a fallback. This also updates Trailer Source in Playback." : "Trailers are off in Playback.",
+                selection: $trailerSource, options: TrailerSourceMode.allCases.map(\.rawValue),
+                optionLabels: Dictionary(uniqueKeysWithValues: TrailerSourceMode.allCases.map { ($0.rawValue, $0.displayTitle) }),
+                accentColor: accentColor
+            ).disabled(isReadOnly || !trailersEnabled)
+        default:
+            EmptyView()
+        }
+    }
+
+    private func rowSubtitle(_ addon: SyncedAddon) -> String {
+        if case .managed(let source) = addon.origin {
+            if source == .news {
+                if !usenetEnabled { return "Usenet is off in Settings → Integrations → Usenet." }
+                return "Manage and test servers and indexers in Settings → Integrations → Usenet."
+            }
+            let provider = source.provider?.name ?? "Provider"
+            return managedSources.contains(source)
+                ? "\(provider) · Manage this connection in Quick Setup."
+                : "\(provider) · Reconnect in Quick Setup."
+        }
+        if addon.manifestUnavailable { return "Manifest unavailable. Choose Refresh Add-ons to retry." }
+        return addon.subtitle
+    }
+
+    @ViewBuilder private func addonRows(_ entries: [AddonListEntry]) -> some View {
+        ForEach(entries, id: \.self) { entry in
+            switch entry {
+            case .aio:
+                aioAddonRow
+            case .synced(let addonID):
+                if let index = syncedAddons.firstIndex(where: { $0.id == addonID }) {
+                    let addon = syncedAddons[index]
+                    VStack(alignment: .leading, spacing: 12) {
+                        SyncedAddonSettingsRow(
+                            addon: addon,
+                            accentColor: accentColor,
+                            badge: addon.origin.badge,
+                            subtitle: rowSubtitle(addon),
+                            canMoveUp: displayedPosition(ofSynced: index) > 0,
+                            canMoveDown: displayedPosition(ofSynced: index) < displayedRowCount - 1,
+                            onEnabledChange: isReadOnly ? nil : { isEnabled in setAddonEnabled(at: index, isEnabled: isEnabled) },
+                            onConfigure: isReadOnly || !addon.isConfigurable || !AddonSetupWebKit.isAvailable
+                                || AddonSetupInstallLink.configurePageURL(forManifest: addon.url) == nil
+                                ? nil
+                                : { configuringAddon = addon },
+                            onRename: isReadOnly ? nil : {
+                                if renamingAddonID == addon.id {
+                                    renamingAddonID = nil
+                                    renamingText = ""
+                                } else {
+                                    renamingAddonID = addon.id
+                                    renamingText = addon.customName ?? addon.name
+                                }
+                            },
+                            onDelete: isReadOnly || addon.origin == .managed(.news) ? nil : {
+                                if renamingAddonID == addon.id {
+                                    renamingAddonID = nil
+                                    renamingText = ""
+                                }
+                                removeSyncedAddon(at: index)
+                            },
+                            onMove: isReadOnly || !showPriority ? nil : { up in
+                                if renamingAddonID == addon.id {
+                                    renamingAddonID = nil
+                                    renamingText = ""
+                                }
+                                moveSyncedAddon(at: index, up: up)
+                            }
+                        )
+
+                        if !isReadOnly && renamingAddonID == addon.id {
+                            HStack(spacing: 14) {
+                                SettingsTextFieldRow(
+                                    title: L10n.string("tvos_settings_rename_addon", fallback: "Rename Add-on"),
+                                    subtitle: L10n.string("tvos_settings_rename_addon_subtitle", fallback: "Custom title for this add-on"),
+                                    placeholder: addon.name,
+                                    text: $renamingText,
+                                    fieldWidth: 500,
+                                    onCommit: { saveRenamedAddon(at: index) }
+                                )
+                                AddonReorderButton(systemImage: "checkmark", disabled: false) {
+                                    saveRenamedAddon(at: index)
+                                }
+                                AddonReorderButton(systemImage: "xmark", disabled: false) {
+                                    renamingAddonID = nil
+                                    renamingText = ""
+                                }
+                            }
+                            .padding(.leading, 20)
+                        }
+                    }
+                }
+            }
+        }
+
+    }
+
     private var displayedRowCount: Int {
         syncedAddons.count + (aioRowURL == nil ? 0 : 1)
     }
@@ -24428,8 +24497,8 @@ private struct AddonsSettingsSection: View {
                 subtitle: aioRowSubtitle,
                 canMoveUp: aioIndex > 0,
                 canMoveDown: aioIndex < syncedAddons.count,
-                onEnabledChange: { aio.setAddonEnabled($0) },
-                onMove: { up in moveAIOAddon(up: up) }
+                onEnabledChange: isReadOnly ? nil : { aio.setAddonEnabled($0) },
+                onMove: isReadOnly || !showPriority ? nil : { up in moveAIOAddon(up: up) }
             )
         }
     }
@@ -24437,7 +24506,7 @@ private struct AddonsSettingsSection: View {
     private var aioRowSubtitle: String {
         switch aio.phase {
         case .running:
-            return L10n.string("tvos_settings_aio_addon_running", fallback: "AIOStreams running in Nuvio on this Apple TV — its place sets the stream order")
+            return L10n.string("tvos_settings_aio_addon_running", fallback: "AIOStreams is running on this Apple TV.")
         case .starting:
             return L10n.string("tvos_settings_aio_addon_starting", fallback: "AIOStreams is starting on this Apple TV")
         default:
@@ -24497,6 +24566,9 @@ private struct AddonsSettingsSection: View {
     private func setAddonEnabled(at index: Int, isEnabled: Bool) {
         guard !isReadOnly, syncedAddons.indices.contains(index) else { return }
         syncedAddons[index].isEnabled = isEnabled
+        if syncedAddons[index].origin == .cinemeta {
+            CinemetaCatalogRepository.setCinemetaDisabled(!isEnabled)
+        }
         persistSyncedAddons()
     }
 
@@ -24512,6 +24584,11 @@ private struct AddonsSettingsSection: View {
             StreamsRepository.shared.resetForProfileChange()
         }
         let removed = syncedAddons.remove(at: index)
+        if removed.origin == .cinemeta {
+            Self.setDeletedLocalAddonIDs(Self.deletedLocalAddonIDs().union(["cinemeta"]))
+            CinemetaCatalogRepository.setCinemetaDisabled(true)
+            AddonCatalogRemovalStore.removeBuiltInCinemeta(in: ProfileSettings.current)
+        }
         persistSyncedAddons(removedAddon: removed)
     }
 
@@ -24534,10 +24611,19 @@ private struct AddonsSettingsSection: View {
     /// add-ons may hand back another one, which is added instead.
     private func reconfigureAddon(_ old: SyncedAddon, withManifest manifestInput: String) {
         Task { @MainActor in
-            if let oldID = old.manifestID,
-               let newURL = CinemetaCatalogRepository.normalizedManifestURL(from: manifestInput),
-               let newID = await StremioManifest.fetch(from: newURL)?.id,
-               newID != oldID {
+            let profile = ProfileSettings.activeProfileScope
+            guard let oldID = old.manifestID, !oldID.isEmpty,
+                  let newURL = CinemetaCatalogRepository.normalizedManifestURL(from: manifestInput),
+                  let newID = await StremioManifest.fetch(from: newURL)?.id, !newID.isEmpty else {
+                refreshedAddonsStatus = "Couldn’t verify add-on configuration"
+                return
+            }
+            guard profile == ProfileSettings.activeProfileScope,
+                  syncedAddons.contains(where: { $0.id == old.id && $0.url == old.url }) else {
+                refreshedAddonsStatus = "Add-on changed. Please try again."
+                return
+            }
+            if newID != oldID {
                 addonURLInput = manifestInput
                 addonNameInput = ""
                 addAddonFromInput()
@@ -24551,12 +24637,7 @@ private struct AddonsSettingsSection: View {
         guard !isReadOnly,
               let newURL = CinemetaCatalogRepository.normalizedManifestURL(from: manifestInput),
               newURL != old.url else { return }
-        guard let index = syncedAddons.firstIndex(where: { $0.id == old.id }) else {
-            addonURLInput = manifestInput
-            addonNameInput = ""
-            addAddonFromInput()
-            return
-        }
+        guard let index = syncedAddons.firstIndex(where: { $0.id == old.id && $0.url == old.url }) else { return }
         let aioWasBefore = aioPlacedBefore == old.url.absoluteString
         if syncedAddons.contains(where: { $0.url == newURL }) {
             let removed = syncedAddons.remove(at: index)
@@ -24675,7 +24756,7 @@ private struct AddonsSettingsSection: View {
             return addon
         }
         syncedAddons = resolved
-        addons = Self.initialLocalAddons()
+        managedSources = Set(ManagedSource.enabled(for: ProfileSettings.activeProfileScope))
         onSyncedAddonsChange?(resolved)
 
         var pendingRowUpdates: [(addonID: String, addonName: String, additions: [TVHomeCatalogOrder.SnapshotRow])] = []
@@ -24684,8 +24765,12 @@ private struct AddonsSettingsSection: View {
         for index in resolved.indices {
             guard !Task.isCancelled else { return }
             let manifest = await StremioManifest.fetch(from: resolved[index].url)
-            guard !Task.isCancelled, ProfileSettings.activeProfileID == activeProfileID else { return }
+            guard !Task.isCancelled, ProfileSettings.activeProfileID == activeProfileID,
+                  syncedAddons.map(\.id) == resolved.map(\.id) else { return }
+            resolved = syncedAddons
             guard let manifest else {
+                resolved[index].manifestUnavailable = true
+                syncedAddons = resolved
                 continue
             }
             resolved[index].apply(manifest)
@@ -24778,26 +24863,6 @@ private struct AddonsSettingsSection: View {
     }
 
 
-    /// Hides a built-in placeholder row when the account sync already provides
-    /// the same addon (matched loosely by name/host, so the synced "Cinemeta"
-    /// covers the built-in Cinemeta row instead of showing a duplicate).
-    private func isCoveredBySyncedAddon(_ addon: AddonItem) -> Bool {
-        Self.isCoveredBySyncedAddon(addon, sources: syncedAddons)
-    }
-
-    private static func isCoveredBySyncedAddon(_ addon: AddonItem, sources: [SyncedAddon]) -> Bool {
-        let target = Self.normalizedAddonKey(addon.name)
-        guard !target.isEmpty else { return false }
-        return sources.contains { synced in
-            Self.normalizedAddonKey(synced.name).contains(target)
-                || Self.normalizedAddonKey(synced.url.host ?? "").contains(target)
-        }
-    }
-
-    private static func normalizedAddonKey(_ value: String) -> String {
-        value.lowercased().filter { $0.isLetter || $0.isNumber }
-    }
-
     static func deletedLocalAddonIDs() -> Set<String> {
         guard let data = ProfileSettings.current.data(forKey: SettingsKey.deletedLocalAddons),
               let list = try? JSONDecoder().decode([String].self, from: data) else {
@@ -24811,22 +24876,6 @@ private struct AddonsSettingsSection: View {
         ProfileSettings.current.set(data, forKey: SettingsKey.deletedLocalAddons)
     }
 
-    static func initialLocalAddons() -> [AddonItem] {
-        let deleted = deletedLocalAddonIDs()
-        let isCinemetaActive = CinemetaCatalogRepository.isCinemetaEnabled
-        return AddonItem.defaults.compactMap { item in
-            if deleted.contains(item.id) { return nil }
-            var updated = item
-            if item.id == "cinemeta" {
-                if !isCinemetaActive && ProfileSettings.current.bool(forKey: SettingsKey.cinemetaDisabled) {
-                    return nil
-                }
-                updated.isInstalled = isCinemetaActive
-            }
-            return updated
-        }
-    }
-
     static func configuredSyncedAddons() -> [SyncedAddon] {
         CinemetaCatalogRepository.configuredStreamAddonPreferences.compactMap { preference in
             guard let url = CinemetaCatalogRepository.normalizedManifestURL(from: preference.url) else { return nil }
@@ -24835,81 +24884,34 @@ private struct AddonsSettingsSection: View {
     }
 
     static func displayedRowCount(using syncedAddons: [SyncedAddon]) -> Int {
-        let uncoveredLocalAddons = initialLocalAddons().filter {
-            !isCoveredBySyncedAddon($0, sources: syncedAddons)
-        }
-        return syncedAddons.count + uncoveredLocalAddons.count
+        let implicitCatalog = !deletedLocalAddonIDs().contains("cinemeta")
+            && CinemetaCatalogRepository.isCinemetaEnabled
+            && !syncedAddons.contains(where: { $0.origin == .cinemeta })
+        return syncedAddons.count + (implicitCatalog ? 1 : 0)
     }
 
-    private func setLocalAddonEnabled(at index: Int, isEnabled: Bool) {
+    private func setBuiltin(url: String, enabled: Bool) {
         guard !isReadOnly else { return }
-        let editedProfileId = ProfileSettings.activeProfileID ?? ""
-        guard addons.indices.contains(index) else { return }
-        addons[index].isInstalled = isEnabled
-        let addon = addons[index]
-        if addon.id == "cinemeta" {
-            var preferences = CinemetaCatalogRepository.configuredStreamAddonPreferences
-            let cinemetaURL = "https://v3-cinemeta.strem.io/manifest.json"
-            if let idx = preferences.firstIndex(where: { $0.url.caseInsensitiveCompare(cinemetaURL) == .orderedSame }) {
-                preferences[idx].enabled = isEnabled
-            } else {
-                preferences.append(StreamAddonPreference(url: cinemetaURL, enabled: isEnabled))
-            }
-            CinemetaCatalogRepository.setConfiguredStreamAddonPreferences(preferences)
-            CinemetaCatalogRepository.setCinemetaDisabled(!isEnabled)
-            streamAddonManifestStates = ProfileSettings.current.string(forKey: SettingsKey.streamAddonManifestStates) ?? ""
-            NotificationCenter.default.post(
-                name: NuvioSyncManager.addonOrderChangedNotification,
-                object: preferences,
-                userInfo: [NuvioSyncManager.addonEditedProfileIdUserInfoKey: editedProfileId]
-            )
-            NotificationCenter.default.post(
-                name: TVHomeCatalogOrder.changedNotification,
-                object: nil
-            )
-            NotificationCenter.default.post(
-                name: TVHomeCatalogOrder.snapshotChangedNotification,
-                object: nil
-            )
+        var preferences = CinemetaCatalogRepository.configuredStreamAddonPreferences
+        if url == QuickSetup.catalog {
+            CinemetaCatalogRepository.setCinemetaDisabled(!enabled)
+        } else if CinemetaCatalogRepository.isCinemetaEnabled && preferences.isEmpty {
+            // The first configured URL would otherwise turn the implicit catalog off.
+            preferences.append(StreamAddonPreference(url: QuickSetup.catalog))
         }
-    }
-
-    private func removeLocalAddon(at index: Int) {
-        guard !isReadOnly else { return }
-        let editedProfileId = ProfileSettings.activeProfileID ?? ""
-        guard addons.indices.contains(index) else { return }
-        let addon = addons.remove(at: index)
-        var deleted = Self.deletedLocalAddonIDs()
-        deleted.insert(addon.id)
-        Self.setDeletedLocalAddonIDs(deleted)
-        if addon.id == "cinemeta" {
-            var preferences = CinemetaCatalogRepository.configuredStreamAddonPreferences
-            let cinemetaURL = "https://v3-cinemeta.strem.io/manifest.json"
-            preferences.removeAll(where: { $0.url.caseInsensitiveCompare(cinemetaURL) == .orderedSame })
-            CinemetaCatalogRepository.setConfiguredStreamAddonPreferences(preferences)
-            CinemetaCatalogRepository.setCinemetaDisabled(true)
-            AddonCatalogRemovalStore.removeBuiltInCinemeta(in: ProfileSettings.current)
-            streamAddonManifestStates = ProfileSettings.current.string(forKey: SettingsKey.streamAddonManifestStates) ?? ""
-            NotificationCenter.default.post(
-                name: NuvioSyncManager.addonOrderChangedNotification,
-                object: preferences,
-                userInfo: [NuvioSyncManager.addonEditedProfileIdUserInfoKey: editedProfileId]
-            )
-            NotificationCenter.default.post(
-                name: TVHomeCatalogOrder.changedNotification,
-                object: nil
-            )
-            NotificationCenter.default.post(
-                name: TVHomeCatalogOrder.snapshotChangedNotification,
-                object: nil
-            )
+        if let index = preferences.firstIndex(where: { $0.url == url }) {
+            preferences[index].enabled = enabled
+        } else {
+            preferences.append(StreamAddonPreference(url: url, enabled: enabled))
         }
-        onSyncedAddonsChange?(syncedAddons)
-    }
-
-    private func moveLocalAddon(from source: Int, to target: Int) {
-        guard addons.indices.contains(source), addons.indices.contains(target) else { return }
-        addons.swapAt(source, target)
+        CinemetaCatalogRepository.setConfiguredStreamAddonPreferences(preferences)
+        syncRefreshGeneration &+= 1
+        NotificationCenter.default.post(
+            name: NuvioSyncManager.addonOrderChangedNotification, object: preferences,
+            userInfo: [NuvioSyncManager.addonEditedProfileIdUserInfoKey: ProfileSettings.activeProfileID ?? ""]
+        )
+        NotificationCenter.default.post(name: TVHomeCatalogOrder.changedNotification, object: nil)
+        NotificationCenter.default.post(name: TVHomeCatalogOrder.snapshotChangedNotification, object: nil)
     }
 }
 
@@ -24917,6 +24919,9 @@ private struct AddonsSettingsSection: View {
 /// Add-ons section. Starts with just the manifest URL; name/version/description
 /// arrive once the manifest is fetched.
 private struct SyncedAddon: Identifiable {
+    @MainActor var origin: TVAddonRegistry.Origin { TVAddonRegistry.origin(for: url) }
+    var resources = Set<String>()
+    var manifestUnavailable = false
     let url: URL
     var name: String
     var customName: String?
@@ -24947,6 +24952,9 @@ private struct SyncedAddon: Identifiable {
     }
 
     mutating func apply(_ manifest: StremioManifest) {
+        manifestUnavailable = false
+        resources = Set((manifest.resources ?? []).compactMap { $0.name?.lowercased() })
+        if manifest.catalogs?.isEmpty == false { resources.insert("catalog") }
         manifestID = manifest.id
         if let customName = customName?.trimmingCharacters(in: .whitespacesAndNewlines), !customName.isEmpty {
             name = customName
@@ -24967,6 +24975,7 @@ private struct SyncedAddon: Identifiable {
 }
 
 struct StremioManifest: Decodable {
+    let resources: [TVAddonRegistry.Resource]?
     let id: String?
     let name: String?
     let version: String?
@@ -31456,81 +31465,6 @@ private func labeled<Content: View>(_ title: String, @ViewBuilder content: () ->
     }
 }
 
-private struct AddonSettingsRow: View {
-    let addon: AddonItem
-    let accentColor: Color
-    var canMoveUp: Bool = false
-    var canMoveDown: Bool = false
-    var onEnabledChange: ((Bool) -> Void)? = nil
-    var onDelete: (() -> Void)? = nil
-    var onMove: ((Bool) -> Void)? = nil
-
-    @FocusState private var isFocused: Bool
-
-    var body: some View {
-        HStack(spacing: 14) {
-            rowButton
-
-            if let onDelete {
-                AddonReorderButton(systemImage: "trash", disabled: false, action: onDelete)
-            }
-
-            if let onMove {
-                AddonReorderButton(systemImage: "chevron.up", disabled: !canMoveUp) {
-                    onMove(true)
-                }
-                AddonReorderButton(systemImage: "chevron.down", disabled: !canMoveDown) {
-                    onMove(false)
-                }
-            }
-        }
-    }
-
-    private var rowButton: some View {
-        Button(action: { onEnabledChange?(!addon.isInstalled) }) {
-            SettingsRowShell(isFocused: isFocused, accentColor: accentColor) {
-                Image(systemName: addon.logoSystemName)
-                    .font(.system(size: 26))
-                    .foregroundColor(addon.isInstalled ? accentColor : .white.opacity(0.38))
-                    .frame(width: 48, height: 48)
-                    .opacity(addon.isInstalled ? 1 : 0.42)
-
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(spacing: 8) {
-                        Text(addon.name)
-                            .font(.system(size: 22, weight: .semibold))
-                            .foregroundColor(addon.isInstalled ? .white : .white.opacity(0.46))
-                            .lineLimit(1)
-                        if !addon.version.isEmpty {
-                            Text("v\(addon.version)")
-                                .font(.system(size: 15, weight: .medium))
-                                .foregroundColor(.white.opacity(0.4))
-                        }
-                        Text("Installed")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundColor(accentColor)
-                    }
-                    Text(addon.description)
-                        .font(.system(size: 16, weight: .medium))
-                        .foregroundColor(.white.opacity(addon.isInstalled ? 0.56 : 0.36))
-                        .lineLimit(2)
-                }
-
-                Spacer(minLength: 20)
-
-                Text(addon.isInstalled ? L10n.string("settings_fusion_badge_url_active", fallback: "Active") : L10n.string("tvos_settings_disabled", fallback: "Disabled"))
-                    .font(.system(size: 18, weight: .bold))
-                    .foregroundColor(addon.isInstalled ? .white.opacity(0.7) : .white.opacity(0.42))
-                    .lineLimit(1)
-            }
-        }
-        .buttonStyle(PosterCardButtonStyle())
-        .focused($isFocused)
-        .focusEffectDisabledIfAvailable()
-        .entryLockable()
-    }
-}
-
 private struct SettingsDetailHeader: View {
     let title: String
     let subtitle: String
@@ -32526,6 +32460,22 @@ struct SettingsView_Previews: PreviewProvider {
 /// profile's settings, passwords in Keychain (`UsenetCredentialStore`).
 @MainActor
 private final class UsenetSettingsModel: ObservableObject {
+    @Published private(set) var enabled = UsenetSettings.isEnabled()
+    private var checks: [String: Task<Void, Never>] = [:]
+
+    private func cancelTests() {
+        for task in checks.values { task.cancel() }
+        checks.removeAll()
+        tests.removeAll()
+    }
+
+    func setEnabled(_ value: Bool) {
+        guard profile == ProfileSettings.activeProfileScope else { reload(); return }
+        cancelTests()
+        enabled = value
+        UsenetSettings.setEnabled(value)
+    }
+
     @Published var servers: [UsenetSavedServer] = []
     @Published var indexers: [NewsIndexer] = []
     @Published var tests: [String: UsenetServiceCheck] = [:]
@@ -32534,9 +32484,10 @@ private final class UsenetSettingsModel: ObservableObject {
     private var profile = ProfileSettings.activeProfileScope
 
     func reload() {
+        enabled = UsenetSettings.isEnabled()
         if profile != ProfileSettings.activeProfileScope {
             profile = ProfileSettings.activeProfileScope
-            tests.removeAll()
+            cancelTests()
             issue = nil
             revision = ProfileSettings.current.integer(forKey: UsenetSettings.credentialsRevisionKey)
         }
@@ -32614,12 +32565,13 @@ private final class UsenetSettingsModel: ObservableObject {
 
     func test(_ server: UsenetSavedServer) {
         let scope = profile
-        guard scope == ProfileSettings.activeProfileScope, tests[server.id] != .testing else { return }
+        guard enabled, scope == ProfileSettings.activeProfileScope, tests[server.id] != .testing else { return }
         tests[server.id] = .testing
         let password = UsenetCredentialStore.password(forServerID: server.id, profileScope: scope)
-        Task {
+        checks[server.id] = Task {
+            guard !Task.isCancelled else { return }
             let result = await UsenetServiceCheck.provider(server.config(password: password))
-            guard scope == ProfileSettings.activeProfileScope, scope == profile,
+            guard !Task.isCancelled, enabled, scope == ProfileSettings.activeProfileScope, scope == profile,
                   UsenetSettings.servers().contains(server), tests[server.id] == .testing,
                   password == UsenetCredentialStore.password(forServerID: server.id, profileScope: scope) else { return }
             if result.succeeded {
@@ -32634,11 +32586,12 @@ private final class UsenetSettingsModel: ObservableObject {
 
     func test(_ entry: NewsIndexer) {
         let scope = profile, id = entry.id.uuidString
-        guard scope == ProfileSettings.activeProfileScope, tests[id] != .testing else { return }
+        guard enabled, scope == ProfileSettings.activeProfileScope, tests[id] != .testing else { return }
         tests[id] = .testing
-        Task {
+        checks[id] = Task {
+            guard !Task.isCancelled else { return }
             let result = await UsenetServiceCheck.indexer { try await entry.check() }
-            guard scope == ProfileSettings.activeProfileScope, scope == profile, tests[id] == .testing else { return }
+            guard !Task.isCancelled, enabled, scope == ProfileSettings.activeProfileScope, scope == profile, tests[id] == .testing else { return }
             if result.succeeded {
                 do {
                     var entries = try NewsAccount.indexers(scope)
@@ -32683,6 +32636,7 @@ private final class UsenetTuneModel: ObservableObject {
     }
 
     func start() {
+        guard UsenetSettings.isEnabled() else { return }
         let config = server.config(password: UsenetCredentialStore.password(forServerID: server.id))
         let tuner = UsenetConnectionTuner(server: config)
         self.tuner = tuner
@@ -32997,6 +32951,13 @@ private struct UsenetSettingsSection: View {
             title: L10n.string("usenet_group_title", fallback: "Usenet"),
             subtitle: "Test provider logins and Newznab searches separately for this profile."
         ) {
+            SettingsToggleRow(
+                title: "Enable Usenet",
+                subtitle: "Turning this off stops Usenet playback, searches and tests for this profile. Your providers, indexers and sign-ins stay saved.",
+                isOn: Binding(get: { model.enabled }, set: { model.setEnabled($0) }),
+                accentColor: accentColor
+            )
+
             IntegrationStatusRow(logo: .usenet,
                 title: "Enabled providers · \(model.servers.filter(\.isEnabled).count)     Enabled indexers · \(model.indexers.filter(\.enabled).count)",
                 subtitle: "Providers download articles. Indexers search for releases.")
@@ -33008,7 +32969,7 @@ private struct UsenetSettingsSection: View {
                 accentColor: accentColor,
                 action: model.testAll
             )
-            .disabled(enabledCount == 0 || model.tests.values.contains(.testing))
+            .disabled(!model.enabled || enabledCount == 0 || model.tests.values.contains(.testing))
 
             SettingsActionRow(
                 title: L10n.string("usenet_add_server", fallback: "Add Server"),
@@ -33023,6 +32984,7 @@ private struct UsenetSettingsSection: View {
                 UsenetServerRow(
                     server: server,
                     accentColor: accentColor,
+                    canTest: model.enabled,
                     testState: model.tests[server.id] ?? .idle,
                     onEdit: { editingServer = server },
                     onTest: { model.test(server) },
@@ -33039,6 +33001,7 @@ private struct UsenetSettingsSection: View {
             ForEach(model.indexers) { entry in
                 UsenetIndexerRow(
                     entry: entry, accentColor: accentColor,
+                    canTest: model.enabled,
                     testState: model.tests[entry.id.uuidString] ?? .idle,
                     onEdit: { editingIndexer = entry },
                     onTest: { model.test(entry) },
@@ -33260,6 +33223,7 @@ private struct UsenetMoreSettingsSection: View {
 private struct UsenetServerRow: View {
     let server: UsenetSavedServer
     let accentColor: Color
+    let canTest: Bool
     let testState: UsenetServiceCheck
     let onEdit: () -> Void
     let onTest: () -> Void
@@ -33295,11 +33259,13 @@ private struct UsenetServerRow: View {
                     isLoading: testState == .testing,
                     action: onTest
                 )
+                .disabled(!canTest)
                 SMBRowButton(
                     title: L10n.string("usenet_tune", fallback: "Tune"),
                     accentColor: accentColor,
                     action: onTune
                 )
+                .disabled(!canTest)
                 Spacer()
                 SMBDeleteButton(action: onDelete)
             }
@@ -33330,6 +33296,7 @@ private func usenetLastSuccess(_ date: Date) -> String {
 private struct UsenetIndexerRow: View {
     let entry: NewsIndexer
     let accentColor: Color
+    let canTest: Bool
     let testState: UsenetServiceCheck
     let onEdit: () -> Void
     let onTest: () -> Void
@@ -33350,6 +33317,7 @@ private struct UsenetIndexerRow: View {
             HStack(spacing: 12) {
                 SMBRowButton(title: "Test Search", accentColor: accentColor,
                              isLoading: testState == .testing, action: onTest)
+                .disabled(!canTest)
                 Spacer()
                 SMBDeleteButton(action: onDelete)
                     .accessibilityLabel("Remove Indexer")

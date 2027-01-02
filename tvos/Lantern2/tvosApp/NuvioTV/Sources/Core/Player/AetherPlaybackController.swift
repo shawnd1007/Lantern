@@ -3073,6 +3073,10 @@ final class AetherPlaybackController: UIViewController, PlaybackEngineControllin
     var onTerminalError: ((String) -> Void)?
 
     let engine: AetherEngine
+    var isReconnectingForRecovery: Bool {
+        if case .stalled(reconnecting: true) = engine.playbackPhase { return true }
+        return false
+    }
     let playerView = AetherPlayerView()
     let subtitleOverlayState = AetherSubtitleOverlayState()
     let subtitleTranslationState = AISubtitleTranslationState()
@@ -4424,7 +4428,7 @@ final class AetherPlaybackController: UIViewController, PlaybackEngineControllin
         let width = Int(engine.sourceVideoWidth > 0 ? engine.sourceVideoWidth : sourceProbe?.videoWidth ?? 0)
         let height = Int(engine.sourceVideoHeight > 0 ? engine.sourceVideoHeight : sourceProbe?.videoHeight ?? 0)
         let fpsVal = engine.sourceVideoFrameRate ?? sourceProbe?.videoFrameRate
-        let fpsStr = fpsVal.map { String(format: "%.3f fps", $0) } ?? ""
+        let fpsStr = fpsVal.flatMap { $0.isFinite && $0 > 0 ? String(format: "%.3f fps", $0) : nil } ?? ""
         let dynamicRangeInfo = Self.formattedDynamicRangeState(
             engine.dynamicRangeState,
             sourceFormat: engine.sourceVideoFormat,
@@ -4445,7 +4449,8 @@ final class AetherPlaybackController: UIViewController, PlaybackEngineControllin
             isLoading: engine.state == .loading
         )
 
-        let codecName = (sourceProbe?.videoCodecName ?? "hevc").lowercased()
+        let sourceCodec = engine.sourceVideoCodecName ?? sourceProbe?.videoCodecName
+        let codecName = (sourceCodec ?? "unknown").lowercased()
         let isDV = engine.sourceDVProfile != nil || (sourceProbe?.dvProfile ?? 0) > 0 || engine.sourceVideoFormat == .dolbyVision
         let scanTag: String = {
             switch engine.sourceVideoScan {
@@ -4623,13 +4628,13 @@ final class AetherPlaybackController: UIViewController, PlaybackEngineControllin
         } else if let fwd = telemetry?.forwardBufferSeconds, fwd > 0 {
             bufferSec = fwd
             bufferStr = String(format: "%.1f s ahead", bufferSec)
-        } else if engine.playbackBackend == .software {
-            let cushion = telemetry?.displayCushionSeconds ?? 0.3
+        } else if engine.playbackBackend == .software, let cushion = telemetry?.displayCushionSeconds,
+                  cushion.isFinite, cushion >= 0 {
             bufferSec = cushion
             bufferStr = String(format: "%.1f s cushion (Direct queue)", cushion)
         } else {
             bufferSec = 0.0
-            bufferStr = "0.0 s ahead"
+            bufferStr = telemetry?.forwardBufferSeconds == 0 ? "0.0 s ahead" : "--"
         }
 
         // Network speed
@@ -4679,7 +4684,7 @@ final class AetherPlaybackController: UIViewController, PlaybackEngineControllin
         return PlaybackDebugInfo(
             player: "AetherEngine",
             pipeline: engine.playbackBackend.rawValue.capitalized,
-            videoCodec: Self.codecLabel(sourceProbe?.videoCodecName),
+            videoCodec: Self.codecLabel(sourceCodec),
             dynamicRange: range,
             resolution: resolutionStr,
             frameRate: fpsStr,
@@ -4771,16 +4776,11 @@ final class AetherPlaybackController: UIViewController, PlaybackEngineControllin
         return lines
     }
 
-    /// Creates an Aether host when the engine can be initialized. A failed
-    /// construction is returned to the session coordinator so Auto can select
-    /// MPVKit and an explicitly forced Aether session can show a recoverable
-    /// error instead of crashing during view-model initialization.
+    /// Keep the failable factory interface for the playback coordinator.
     init?(engine: AetherEngine? = nil) {
         PlaybackDiagnosticLogStore.installAetherEngineHandlerIfNeeded()
         BitstreamDiagnosticOverrides.applyStoredIfNeeded()
-        guard let resolvedEngine = engine ?? (try? AetherEngine()) else {
-            return nil
-        }
+        let resolvedEngine = engine ?? AetherEngine()
         self.engine = resolvedEngine
         // Release the shared AVAudioSession on final teardown (off-main, after stopping
         // RemoteIO and handing back sample-rate/channel preferences) so leaving passthrough
@@ -5609,6 +5609,13 @@ final class AetherPlaybackController: UIViewController, PlaybackEngineControllin
         return true
     }
 
+    /// Live TV's display clock advances without a final duration. The stall
+    /// monitor needs this position even when there is no VOD progress to save.
+    static func sampledPositionMs(current: Double, duration: Double, isLive: Bool) -> Int64? {
+        guard current.isFinite, current >= 0, duration > 0 || isLive else { return nil }
+        return Int64(exactly: (current * 1000).rounded())
+    }
+
     private func refreshClock() {
         guard !isAwaitingEngineLoad else {
             positionMs = 0
@@ -5625,11 +5632,13 @@ final class AetherPlaybackController: UIViewController, PlaybackEngineControllin
         let source = engine.clock.sourceTime
         let buffered = engine.clock.bufferedPosition
         sourceTimeSeconds = source.isFinite ? max(0, source) : 0
-        let sampledPositionMs = Int64((max(0, current) * 1000).rounded())
         bufferedMs = Int64((max(0, buffered) * 1000).rounded())
-        if current.isFinite, current >= 0, engine.duration > 0 {
+        if let sampledPositionMs = Self.sampledPositionMs(current: current, duration: engine.duration, isLive: isLivePlayback) {
             // Prevent teardown/suspension 0-clock sample from clobbering an established playback position
-            if sampledPositionMs > 0 || lastKnownPositionMs == 0 || engine.state == .seeking {
+            if !(engine.duration > 0) {
+                // Keep durationless samples out of the resume and handoff snapshots.
+                positionMs = sampledPositionMs
+            } else if sampledPositionMs > 0 || lastKnownPositionMs == 0 || engine.state == .seeking {
                 lastKnownPositionMs = sampledPositionMs
                 positionMs = sampledPositionMs
                 hasCoherentTimeSample = true
@@ -6945,6 +6954,11 @@ final class AetherPlaybackController: UIViewController, PlaybackEngineControllin
         engine.pause()
     }
 
+    var canSeekOnDemand: Bool { !engine.isLive && engine.canSeek }
+    var seekableLiveRange: ClosedRange<Double>? {
+        engine.isLive && engine.canSeek ? engine.seekableLiveRange : nil
+    }
+
     func seekToMs(_ ms: Int64) {
         seekToMs(ms, exact: false)
     }
@@ -6958,7 +6972,9 @@ final class AetherPlaybackController: UIViewController, PlaybackEngineControllin
         postWakePlayVerifyTask = nil
         let targetMs = max(0, ms)
         lastKnownPositionMs = targetMs
-        let wasPlaying = isTransportPlaying || isPlayerPlaying || diagnosticPlayIntent == "play"
+        // A frame can still report playing on the same run-loop turn as Pause.
+        let wasPlaying = explicitPauseStartedAt == nil
+            && (isTransportPlaying || isPlayerPlaying || diagnosticPlayIntent == "play")
         shouldResumeAfterSeek = wasPlaying
         let hasReloadableSession = activePlaybackRequest != nil && !isPlayerEnded && !isAwaitingEngineLoad
         if foregroundReloadTask != nil {

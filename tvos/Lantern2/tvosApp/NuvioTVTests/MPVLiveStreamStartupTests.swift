@@ -7,6 +7,55 @@ import UIKit
 /// its load hundreds of times and never played.
 @MainActor
 final class MPVLiveStreamStartupTests: XCTestCase {
+    func testLiveHandoffNeedsCurrentAdvancingRenderedProgress() {
+        var progress = LiveHandoffProgressWitness()
+        XCTAssertFalse(progress.observe(generation: 1, position: 10, eligible: false))
+        XCTAssertFalse(progress.observe(generation: 1, position: 10, eligible: true))
+        XCTAssertFalse(progress.observe(generation: 1, position: 10, eligible: true))
+        XCTAssertFalse(progress.observe(generation: 1, position: 9, eligible: true))
+        XCTAssertFalse(progress.observe(generation: 2, position: 11, eligible: true))
+        XCTAssertFalse(progress.observe(generation: 2, position: 12, eligible: false))
+        XCTAssertFalse(progress.observe(generation: 2, position: 13, eligible: true))
+        XCTAssertTrue(progress.observe(generation: 2, position: 14, eligible: true))
+    }
+
+    func testLoadIdentityRejectsStaleOrUnknownLiveEntries() {
+        let identity = MPVLoadIdentity()
+        identity.reset(isLive: true)
+        let first = identity.snapshot()
+        XCTAssertFalse(identity.matches(first, entryID: nil, allowUnknownVOD: true))
+        identity.arm(entryID: 1)
+        XCTAssertTrue(identity.matches(first, entryID: 1))
+        XCTAssertFalse(identity.matches(first, entryID: 2))
+        // Display/lifecycle readiness can reset without changing this identity.
+        let display = MPVFirstFrameReadiness()
+        display.reset(keepingPlaylistEntry: true)
+        XCTAssertTrue(identity.matches(first, entryID: 1))
+        identity.reset(isLive: true)
+        identity.arm(entryID: 2)
+        XCTAssertFalse(identity.matches(first, entryID: 1))
+        let next = identity.snapshot()
+        XCTAssertFalse(identity.matches(next, entryID: 1))
+        XCTAssertTrue(identity.matches(next, entryID: 2))
+    }
+
+    func testRadioTrackVerificationRequiresCurrentMPVLoad() {
+        XCTAssertFalse(PlayerViewModel.canInspectRecoveryAudio(hasVideoFrame: false, isRadio: true, isMPV: true, currentAudioTracksReady: false))
+        XCTAssertFalse(PlayerViewModel.canInspectRecoveryAudio(hasVideoFrame: false, isRadio: true, isMPV: false, currentAudioTracksReady: true))
+        XCTAssertFalse(PlayerViewModel.canInspectRecoveryAudio(hasVideoFrame: false, isRadio: false, isMPV: true, currentAudioTracksReady: true))
+        XCTAssertTrue(PlayerViewModel.canInspectRecoveryAudio(hasVideoFrame: false, isRadio: true, isMPV: true, currentAudioTracksReady: true))
+        XCTAssertTrue(PlayerViewModel.canInspectRecoveryAudio(hasVideoFrame: true, isRadio: false, isMPV: false, currentAudioTracksReady: false))
+    }
+
+    func testCleanLiveEOFDoesNotRequireDurationAndVODStillDoes() {
+        XCTAssertTrue(MPVCleanEndPolicy.isEnded(eof: true, clean: true, hasError: false, isLive: true, coherentTime: false))
+        XCTAssertFalse(MPVCleanEndPolicy.isEnded(eof: true, clean: true, hasError: false, isLive: false, coherentTime: false))
+        XCTAssertTrue(MPVCleanEndPolicy.isEnded(eof: true, clean: true, hasError: false, isLive: false, coherentTime: true))
+        XCTAssertFalse(MPVCleanEndPolicy.isEnded(eof: true, clean: false, hasError: false, isLive: true, coherentTime: false))
+        XCTAssertFalse(MPVCleanEndPolicy.isEnded(eof: true, clean: true, hasError: true, isLive: true, coherentTime: false))
+        XCTAssertFalse(MPVCleanEndPolicy.isEnded(eof: false, clean: true, hasError: false, isLive: true, coherentTime: false))
+    }
+
     func testLiveRequestStartsPlayingInsteadOfReloading() async throws {
         let directory = FileManager.default.temporaryDirectory
             .appendingPathComponent("nuvio-mpv-live-\(UUID().uuidString)", isDirectory: true)

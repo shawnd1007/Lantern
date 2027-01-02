@@ -395,6 +395,45 @@ private final class PlaybackStreamSharedBatch: @unchecked Sendable {
     }
 }
 
+/// Count upstream payload once per wall-clock interval, including overlapping ranges.
+/// Keep a separate single-connection estimate for deciding whether to overlap requests.
+struct PlaybackRangeThroughput {
+    private var active = 0
+    private var start: TimeInterval = 0
+    private var bytes = 0
+    private var parallel = false
+    private(set) var aggregate: Double?
+    private(set) var single: Double?
+
+    mutating func begin(at now: TimeInterval) {
+        if active == 0 { start = now }
+        active += 1
+        if active > 1 { parallel = true }
+    }
+
+    mutating func receive(_ count: Int, at now: TimeInterval) {
+        bytes += count
+        if now - start >= 1 { sample(at: now) }
+    }
+
+    mutating func end(at now: TimeInterval) {
+        active -= 1
+        if active == 0 { sample(at: now) }
+    }
+
+    private mutating func sample(at now: TimeInterval) {
+        let elapsed = now - start
+        if elapsed >= 0.25, bytes > 0 {
+            let rate = Double(bytes) / elapsed
+            aggregate = aggregate.map { $0 * 0.7 + rate * 0.3 } ?? rate
+            if !parallel { single = single.map { $0 * 0.7 + rate * 0.3 } ?? rate }
+        }
+        bytes = 0
+        start = now
+        parallel = active > 1
+    }
+}
+
 /// Local HTTP loopback proxy providing a 3-tier hybrid disk cache (Demand, Forward Fill, Archive) for video playback.
 actor PlaybackStreamCacheServer {
     fileprivate enum FetchPriority: Sendable {
@@ -458,7 +497,71 @@ actor PlaybackStreamCacheServer {
     private var activeUpstreamFetches = 0
     private var queuedDemandWaiters = 0
     private var activeDemandFetches = 0
-    var hasActiveDemand: Bool { queuedDemandWaiters > 0 || activeDemandFetches > 0 }
+    private var activeJoinedDemand = 0
+    private var requestedLaneOwner: UUID?
+    private let anonymousLaneReader = UUID()
+    private var requestedLaneReaders: [UUID: [UUID: Int]] = [:]
+    private var requestedLane: (owner: UUID, batch: PlaybackStreamSharedBatch, task: Task<Bool, Never>)?
+
+    private func cancelRequestedLane(unlessOwner owner: UUID? = nil) {
+        guard let lane = requestedLane, lane.owner != owner else { return }
+        requestedLane = nil
+        let readers = requestedLaneReaders[lane.batch.id] ?? [:]
+        let servesAnotherReader = readers.contains { $0.key != lane.owner && $0.value > 0 }
+        if !servesAnotherReader {
+            lane.task.cancel()
+            removeCompletedBatch(lane.batch, count: lane.batch.count)
+        }
+    }
+
+    private func scheduleRequestedLane(owner: UUID, epoch: UInt64, currentChunk: Int, requestedEnd: Int64) {
+        guard !stopped, requestedLaneOwner == owner, epoch == anchorSeekEpoch, activeAnchorReadOffsets[owner] != nil,
+              requestedLane == nil, adaptiveForwardLead, activeUpstreamFetches < 2,
+              maxConcurrentUpstream >= 2, queuedDemandWaiters == 0,
+              !(throttleUntil.map { $0 > Date() } ?? false),
+              !(transportRetryNotBefore.map { $0 > Date() } ?? false),
+              let durationSeconds, durationSeconds > 0, let single = throughput.single,
+              single > 0, single < Double(diskCache.fileLength) / durationSeconds * 1.05,
+              let current = inFlightBatchFetches[currentChunk],
+              current.batch.priority == .demand || demandOwnedBatchIDs.contains(current.batch.id)
+        else { return }
+        let start = current.batch.startChunk + current.batch.count
+        guard start < diskCache.totalChunks else { return }
+        // Never ask the origin for bytes beyond this reader's explicit GET.
+        var count = 0
+        while count < maxBatchChunks, start + count < diskCache.totalChunks {
+            let chunk = start + count
+            guard diskCache.byteRange(forChunk: chunk).upperBound - 1 <= requestedEnd,
+                  !knownDiskChunks.contains(chunk), recentChunks[chunk] == nil,
+                  !isAwaitingPersistence(chunk), inFlightDemandFetches[chunk] == nil else { break }
+            if let existing = inFlightBatchFetches[chunk] {
+                guard !demandOwnedBatchIDs.contains(existing.batch.id), existing.batch.priority != .demand else { break }
+                existing.task.cancel()
+                removeCompletedBatch(existing.batch, count: existing.batch.count)
+            }
+            count += 1
+        }
+        guard count > 0 else { return }
+        let batch = PlaybackStreamSharedBatch(priority: .forward, startChunk: start, count: count)
+        let range = diskCache.byteRange(forChunk: start).lowerBound..<diskCache.byteRange(forChunk: start + count - 1).upperBound
+        let task = Task<Bool, Never> { [weak self] in
+            guard let self else { return false }
+            let result = await self.executeBatchFetch(batch: batch, batchRange: range)
+            await self.finishRequestedLane(batch)
+            return result
+        }
+        requestedLane = (owner, batch, task)
+        for i in start..<(start + count) { inFlightBatchFetches[i] = (batch, task) }
+        recordDiagnostic("requested lane start=\(start) chunks=\(count)")
+    }
+
+    private func finishRequestedLane(_ batch: PlaybackStreamSharedBatch) {
+        if requestedLane?.batch.id == batch.id { requestedLane = nil }
+        removeCompletedBatch(batch, count: batch.count)
+    }
+    var hasActiveDemand: Bool {
+        queuedDemandWaiters > 0 || activeDemandFetches > 0 || activeJoinedDemand > 0 || requestedLaneOwner != nil
+    }
     private var throttleUntil: Date?
     private let rateLimitCooldown: TimeInterval
 
@@ -510,7 +613,7 @@ actor PlaybackStreamCacheServer {
         return playerPlayheadOffset
     }
     private var durationSeconds: Double?
-    private var lastMeasuredBps: Double?
+    private var throughput = PlaybackRangeThroughput()
     private let targetLeadSeconds: Double
     private let adaptiveForwardLead: Bool
     private let archiveEnabled: Bool
@@ -562,7 +665,7 @@ actor PlaybackStreamCacheServer {
         if let dur = durationSeconds, dur > 0, totalLen > 0 {
             let estimatedByteRate = Double(totalLen) / dur
             let seconds = adaptiveForwardLead
-                ? AdaptiveDiskBufferLead.seconds(throughputBytesPerSecond: lastMeasuredBps, mediaBytesPerSecond: estimatedByteRate)
+                ? AdaptiveDiskBufferLead.seconds(throughputBytesPerSecond: throughput.aggregate, mediaBytesPerSecond: estimatedByteRate)
                 : targetLeadSeconds
             let targetBytes = estimatedByteRate * seconds
             guard targetBytes.isFinite else { return diskLimit }
@@ -577,6 +680,8 @@ actor PlaybackStreamCacheServer {
             self.durationSeconds = durationSeconds
         }
         if isSeek {
+            cancelRequestedLane()
+            requestedLaneOwner = nil
             seekGeneration &+= 1
             cancelObsoletePrefetch()
             anchorSeekEpoch &+= 1
@@ -695,18 +800,33 @@ actor PlaybackStreamCacheServer {
         }
     }
 
-    private func updateThroughput(_ byteRate: Double) {
-        guard byteRate > 0 else { return }
-        if let current = lastMeasuredBps {
-            lastMeasuredBps = current * 0.7 + byteRate * 0.3
-        } else {
-            lastMeasuredBps = byteRate
-        }
+    /// Aggregate transfer rate in bytes/s, independent of disk-write and loopback bursts.
+    var currentThroughputBps: Double? { throughput.aggregate }
+
+    /// Only a complete current-anchor demand, started after the most recent
+    /// provider cooldown, can supply the one-time concurrency recovery sample.
+    static func isCurrentDemandRecoveryEvidence(
+        afterCooldown: Bool, sameCooldown: Bool, sameSeek: Bool, hasAnchor: Bool,
+        range: Range<Int64>, anchor: Int64, chunkSize: Int64
+    ) -> Bool {
+        guard afterCooldown, sameCooldown, sameSeek, hasAnchor, chunkSize > 0,
+              anchor >= 0, anchor <= Int64.max - chunkSize else { return false }
+        return range.lowerBound <= anchor + chunkSize && range.upperBound > anchor
+            && range.count >= chunkSize
     }
 
-    /// Smoothed upstream transfer rate (bytes/s) from the per-fetch measurements, for diagnostics.
-    /// Reflects the network link, not the bursty disk-write flushes.
-    var currentThroughputBps: Double? { lastMeasuredBps }
+    /// With little contiguous data, a later range can take half the link from the
+    /// next playable chunk. Overlap only the final chunk to hide request latency,
+    /// unless a single connection cannot sustain the estimated media consumption.
+    static func urgentForwardWidth(
+        leadBytes: Int64, mediaBytesPerSecond: Double, singleBytesPerSecond: Double?,
+        remainingChunks: Int?
+    ) -> Int? {
+        guard mediaBytesPerSecond.isFinite, mediaBytesPerSecond > 0,
+              Double(leadBytes) < mediaBytesPerSecond * 8 else { return nil }
+        if let singleBytesPerSecond, singleBytesPerSecond < mediaBytesPerSecond * 1.05 { return 2 }
+        return remainingChunks == 1 ? 2 : 1
+    }
 
     /// True when the disk cache is skipping writes because free space is at the reserve boundary.
     var diskWriteBlockedByFreeSpace: Bool {
@@ -718,6 +838,14 @@ actor PlaybackStreamCacheServer {
     private let configuredMaxConcurrentUpstream: Int
     private var isThrottled = false
     private var throttleCeiling: Int?
+    // One early return to two slots per throttle episode. Only a complete
+    // media range started after Retry-After can supply the capacity sample.
+    private enum RecoveryProbe {
+        case disabled
+        case awaitingRange
+        case measured(rate: Double, at: TimeInterval)
+    }
+    private var recoveryProbe = RecoveryProbe.disabled
     private var rampInterval: TimeInterval = 5.0
     private static let rampIntervalMin: TimeInterval = 5.0
     private static let rampIntervalMax: TimeInterval = 60.0
@@ -952,9 +1080,8 @@ actor PlaybackStreamCacheServer {
             removeCompletedBatch(batch, count: 1)
             return
         }
-        resetTransportRetryBackoff()
-        noteUpstreamSuccess()
-        lastSuccessfulFetchAt = Date()
+        // This stream was adopted from an earlier request whose start time is
+        // unknown. Its completion cannot prove recovery after a later refusal.
         enqueuePersistence(batch, priority: .demand)
         removeCompletedBatch(batch, count: 1)
     }
@@ -1116,15 +1243,39 @@ actor PlaybackStreamCacheServer {
 
         guard endChunk >= startChunk else { return false }
 
-        // Determine how many concurrent slots forward fill can use, always preserving at least 1 slot for demand
+        let firstMissingChunk = startChunk + Int(leadAhead / diskCache.chunkSize)
         var allowedConcurrency = max(1, maxConcurrentUpstream - 1)
         if bursting && (remoteURL.scheme == "http" || remoteURL.scheme == "https") {
             allowedConcurrency = min(allowedConcurrency, 2)
         }
-        let availableSlots = max(0, allowedConcurrency - activeUpstreamFetches - queuedDemandWaiters - (maxConcurrentUpstream <= 1 ? activeDemandFetches : 0))
+        if adaptiveForwardLead, let durationSeconds, durationSeconds > 0 {
+            let remaining = inFlightBatchFetches[firstMissingChunk].map {
+                $0.batch.startChunk + $0.batch.count - firstMissingChunk
+            }
+            let exactLead = max(0, leadAhead - playhead % diskCache.chunkSize)
+            let mediaRate = Double(totalLen) / durationSeconds
+            var singleRate = throughput.single
+            if case let .measured(rate, at) = recoveryProbe {
+                recoveryProbe = .disabled
+                if ProcessInfo.processInfo.systemUptime - at <= 2, rate < mediaRate,
+                   Double(exactLead) < mediaRate * 8, maxConcurrentUpstream == 1,
+                   configuredMaxConcurrentUpstream >= 2, (throttleCeiling ?? 1) >= 2 {
+                    maxConcurrentUpstream = 2
+                    lastRampAt = Date()
+                    singleRate = rate
+                    recordDiagnostic("post-cooldown range below media rate; probing concurrency=2")
+                }
+            }
+            if let width = Self.urgentForwardWidth(
+                leadBytes: exactLead, mediaBytesPerSecond: mediaRate,
+                singleBytesPerSecond: singleRate, remainingChunks: remaining
+            ) {
+                allowedConcurrency = min(width, maxConcurrentUpstream)
+            }
+        }
+        let availableSlots = max(0, allowedConcurrency - activeUpstreamFetches - queuedDemandWaiters)
         guard availableSlots > 0 else { return isUrgent }
 
-        let firstMissingChunk = startChunk + Int(leadAhead / diskCache.chunkSize)
         var dispatched = 0
         var chunk = min(endChunk + 1, firstMissingChunk)
         while chunk <= endChunk && dispatched < availableSlots {
@@ -1272,6 +1423,12 @@ actor PlaybackStreamCacheServer {
         let total = diskCache.totalChunks
         guard startChunk >= 0, startChunk < total, count > 0 else { return }
         let actualCount = min(count, total - startChunk)
+        // Disk checks suspend the actor during planning. A demand read may
+        // have claimed this range meanwhile. Never overwrite its task mapping.
+        for index in startChunk..<(startChunk + actualCount) {
+            guard inFlightBatchFetches[index] == nil, inFlightDemandFetches[index] == nil,
+                  !isAwaitingPersistence(index) else { return }
+        }
 
         let startByte = diskCache.byteRange(forChunk: startChunk).lowerBound
         let endByte = diskCache.byteRange(forChunk: startChunk + actualCount - 1).upperBound
@@ -1296,7 +1453,23 @@ actor PlaybackStreamCacheServer {
     /// Prompt single-chunk fetch path dedicated to real-time player demand with minimal TTFB.
     /// Does not block on background batch fetches, and delivers data in RAM even if disk headroom is full.
     @discardableResult
-    func fetchDemandChunk(_ index: Int) async -> Data? {
+    func fetchDemandChunk(_ index: Int, readerID: UUID? = nil) async -> Data? {
+        let trackedLaneID: UUID?
+        let trackedReader = readerID ?? anonymousLaneReader
+        if let lane = requestedLane,
+           index >= lane.batch.startChunk, index < lane.batch.startChunk + lane.batch.count {
+            trackedLaneID = lane.batch.id
+            requestedLaneReaders[lane.batch.id, default: [:]][trackedReader, default: 0] += 1
+        } else {
+            trackedLaneID = nil
+        }
+        defer {
+            if let trackedLaneID, let count = requestedLaneReaders[trackedLaneID]?[trackedReader] {
+                if count > 1 { requestedLaneReaders[trackedLaneID]?[trackedReader] = count - 1 }
+                else { requestedLaneReaders[trackedLaneID]?.removeValue(forKey: trackedReader) }
+                if requestedLaneReaders[trackedLaneID]?.isEmpty == true { requestedLaneReaders.removeValue(forKey: trackedLaneID) }
+            }
+        }
         guard !stopped, !Task.isCancelled else { return nil }
         if let cached = recentChunks[index] { return cached }
         if let existing = inFlightDemandFetches[index] {
@@ -1417,9 +1590,9 @@ actor PlaybackStreamCacheServer {
             customHeaders: customHeaders,
             requiresExactFileLength: true
         )
-        let startedAt = CFAbsoluteTimeGetCurrent()
         do {
             guard !stopped, !Task.isCancelled else { return nil }
+            let requestStarted = Date()
             stream.start(in: urlSession, request: request)
             var data = Data(capacity: Int(range.count))
             while let piece = try await stream.next() {
@@ -1430,11 +1603,12 @@ actor PlaybackStreamCacheServer {
             guard data.count == Int(range.count), !stopped, !Task.isCancelled else {
                 throw PlaybackStreamRangeError.invalidBodyLength
             }
-            resetTransportRetryBackoff()
-            noteUpstreamSuccess()
-            let elapsed = CFAbsoluteTimeGetCurrent() - startedAt
-            if elapsed > 0.05 { updateThroughput(Double(range.count) / elapsed) }
-            lastSuccessfulFetchAt = Date()
+            // A short container-tail probe is not representative of media throughput.
+            if lastThrottleTime.map({ requestStarted > $0 }) ?? true {
+                resetTransportRetryBackoff()
+                noteUpstreamSuccess()
+                lastSuccessfulFetchAt = Date()
+            }
             return data
         } catch {
             stream.cancel()
@@ -1523,9 +1697,25 @@ actor PlaybackStreamCacheServer {
     private func joinBatchForDemand(
         _ existing: (batch: PlaybackStreamSharedBatch, task: Task<Bool, Never>), index: Int
     ) async -> BatchJoinOutcome {
+        // A joined range is playback demand too: stop competing speculative
+        // transfers even when there are otherwise free request slots.
+        let alreadyDemandOwned = existing.batch.priority == .demand || demandOwnedBatchIDs.contains(existing.batch.id)
         demandOwnedBatchIDs.insert(existing.batch.id)
+        activeJoinedDemand += 1
+        defer { activeJoinedDemand -= 1 }
+        if !alreadyDemandOwned { preemptBackgroundTasksForDemand() }
+        // A later chunk in a speculative batch must not wait for its earlier
+        // bytes. Start a demand range at the requested chunk instead.
+        if !alreadyDemandOwned, index > existing.batch.startChunk,
+           existing.batch.publishedChunks()[index] == nil {
+            existing.task.cancel()
+            removeCompletedBatch(existing.batch, count: existing.batch.count)
+            return .cancelled
+        }
         let coolingDown = throttleUntil.map { $0 > Date() } ?? false
-        if coolingDown && existing.batch.priority != .demand {
+        // A refusal on a speculative range must not tear down a different
+        // response already feeding this reader. The normal stall grace still applies.
+        if coolingDown && existing.batch.priority != .demand && existing.batch.publishedChunks().isEmpty {
             existing.task.cancel()
             removeCompletedBatch(existing.batch, count: existing.batch.count)
             return .cancelled
@@ -1706,7 +1896,7 @@ actor PlaybackStreamCacheServer {
         defer { batch.finish() }
         for attempt in 1...3 {
             if Task.isCancelled || stopped { return false }
-            guard await acquireFetchSlot(priority: priority) else { return false }
+            guard await acquireFetchSlot(priority: priority, batchID: batch.id) else { return false }
             guard !stopped, !Task.isCancelled else {
                 releaseFetchSlot(priority: priority)
                 return false
@@ -1724,7 +1914,15 @@ actor PlaybackStreamCacheServer {
                 return false
             }
 
-            let t0 = CFAbsoluteTimeGetCurrent()
+            if priority != .demand,
+               ((throttleUntil.map { $0 > Date() } ?? false)
+                || activeUpstreamFetches > maxConcurrentUpstream
+                || (hasActiveDemand && !demandOwnedBatchIDs.contains(batch.id)
+                    && requestedLane?.batch.id != batch.id)) {
+                releaseFetchSlot(priority: priority)
+                return false
+            }
+
             let stream = PlaybackStreamRangeDelegate(
                 expectedRange: batchRange,
                 expectedFileLength: diskCache.fileLength,
@@ -1735,11 +1933,37 @@ actor PlaybackStreamCacheServer {
                     releaseFetchSlot(priority: priority)
                     return false
                 }
+                let fetchSeekGeneration = seekGeneration
+                let fetchAnchor = effectiveAnchorOffset
+                // A blocked disk writer must never hold up playback demand.
+                // Only speculative recovery samples need disk lead evidence.
+                let contiguousLead: Int64?
+                if case .awaitingRange = recoveryProbe, priority == .forward,
+                   !demandOwnedBatchIDs.contains(batch.id) {
+                    contiguousLead = await diskCache.contiguousCachedBytesAhead(of: fetchAnchor)
+                } else {
+                    contiguousLead = nil
+                }
+                guard !stopped, !Task.isCancelled, fetchSeekGeneration == seekGeneration,
+                      priority == .demand || (!(throttleUntil.map { $0 > Date() } ?? false)
+                        && activeUpstreamFetches <= maxConcurrentUpstream
+                        && (!hasActiveDemand || demandOwnedBatchIDs.contains(batch.id)
+                            || requestedLane?.batch.id == batch.id)) else {
+                    releaseFetchSlot(priority: priority)
+                    return false
+                }
+                let startUptime = ProcessInfo.processInfo.systemUptime
+                let requestStarted = Date()
+                let cooldownAtStart = throttleUntil
+                let afterCooldown = cooldownAtStart.map { $0 <= Date() } ?? false
+                throughput.begin(at: startUptime)
+                defer { throughput.end(at: ProcessInfo.processInfo.systemUptime) }
                 stream.start(in: urlSession, request: req)
                 var assembled = Data()
                 var emitted = 0
                 while let piece = try await stream.next() {
                     guard !Task.isCancelled else { throw CancellationError() }
+                    throughput.receive(piece.count, at: ProcessInfo.processInfo.systemUptime)
                     assembled.append(piece)
                     while emitted < actualCount {
                         let chunk = startChunk + emitted
@@ -1754,13 +1978,38 @@ actor PlaybackStreamCacheServer {
                 guard assembled.isEmpty, emitted == actualCount, !Task.isCancelled else {
                     throw PlaybackStreamRangeError.invalidBodyLength
                 }
-                resetTransportRetryBackoff()
-                noteUpstreamSuccess()
-                let elapsed = CFAbsoluteTimeGetCurrent() - t0
-                if elapsed > 0.05 {
-                    updateThroughput(Double(batchRange.count) / elapsed)
+                if lastThrottleTime.map({ requestStarted > $0 }) ?? true {
+                    resetTransportRetryBackoff()
+                    noteUpstreamSuccess()
+                    lastSuccessfulFetchAt = Date()
                 }
-                lastSuccessfulFetchAt = Date()
+                if case .awaitingRange = recoveryProbe, afterCooldown, cooldownAtStart == throttleUntil,
+                   priority == .forward, let contiguousLead, fetchSeekGeneration == seekGeneration,
+                   !demandOwnedBatchIDs.contains(batch.id),
+                   batchRange.lowerBound <= fetchAnchor + contiguousLead + diskCache.chunkSize,
+                   batchRange.upperBound > fetchAnchor + contiguousLead,
+                   batchRange.count >= diskCache.chunkSize {
+                    let now = ProcessInfo.processInfo.systemUptime
+                    let elapsed = now - startUptime
+                    if elapsed >= 0.25 {
+                        recoveryProbe = .measured(rate: Double(batchRange.count) / elapsed, at: now)
+                    }
+                }
+                // A completed current demand range can also establish recovery.
+                // It must have begun after the provider cooldown and belong to
+                // this seek's anchor; bytes from old requests are not evidence.
+                if case .awaitingRange = recoveryProbe, priority == .demand,
+                   Self.isCurrentDemandRecoveryEvidence(
+                       afterCooldown: afterCooldown, sameCooldown: cooldownAtStart == throttleUntil,
+                       sameSeek: fetchSeekGeneration == seekGeneration, hasAnchor: requestedLaneOwner != nil,
+                       range: batchRange, anchor: fetchAnchor, chunkSize: diskCache.chunkSize
+                   ) {
+                    let now = ProcessInfo.processInfo.systemUptime
+                    let elapsed = now - startUptime
+                    if elapsed >= 0.25 {
+                        recoveryProbe = .measured(rate: Double(batchRange.count) / elapsed, at: now)
+                    }
+                }
                 enqueuePersistence(batch, priority: priority)
                 releaseFetchSlot(priority: priority)
                 return true
@@ -1779,7 +2028,7 @@ actor PlaybackStreamCacheServer {
                         break
                     }
                     if status == 429 || status == 503 {
-                        let delay = applyRateLimitThrottle(retryAfter: retryAfter)
+                        let delay = applyRateLimitThrottle(retryAfter: retryAfter, allowProbe: status == 429)
                         recordDiagnostic("upstream batch priority=\(priority) chunks=\(startChunk)..<\(startChunk + actualCount) HTTP \(status) attempt=\(attempt)/3 cooldownSeconds=\(String(format: "%.1f", delay))")
                         if priority != .demand {
                             diskCacheLog.warning("Upstream \(String(describing: priority)) batch [\(startChunk)..<(\(startChunk + actualCount))] rate limited (\(status)), yielding immediately for \(delay)s cooldown")
@@ -1883,12 +2132,10 @@ actor PlaybackStreamCacheServer {
             }
         }
         for (_, task) in archiveTasks { task.cancel() }
-        if activeUpstreamFetches >= maxConcurrentUpstream {
-            for (_, task) in forwardTasks { task.cancel() }
-        }
+        for (_, task) in forwardTasks { task.cancel() }
     }
 
-    private func acquireFetchSlot(priority: FetchPriority) async -> Bool {
+    private func acquireFetchSlot(priority: FetchPriority, batchID: UUID? = nil) async -> Bool {
         var queuedDemand = false
         if priority == .demand {
             queuedDemandWaiters += 1
@@ -1906,7 +2153,6 @@ actor PlaybackStreamCacheServer {
             let coolingDown = throttleUntil.map { $0 > Date() } ?? false
             let transportCoolingDown = transportRetryNotBefore.map { $0 > Date() } ?? false
             let isDemand = priority == .demand
-            let isForward = priority == .forward
             if isDemand && !queuedDemand {
                 queuedDemandWaiters += 1
                 queuedDemand = true
@@ -1924,8 +2170,12 @@ actor PlaybackStreamCacheServer {
                     return true
                 }
             } else if !transportCoolingDown && !coolingDown {
-                let canEnter = isForward || (!hasActiveDemand && activeUpstreamFetches < maxConcurrentUpstream)
-                let reservedSlots = hasActiveDemand ? 1 : 0
+                let canEnter = !hasActiveDemand || batchID.map { demandOwnedBatchIDs.contains($0) } == true
+                    || (batchID != nil && requestedLane?.batch.id == batchID)
+                // Auto already counts an admitted demand in its fill width.
+                // Keep its spare slot only when another reader is waiting.
+                let needsReservation = adaptiveForwardLead ? queuedDemandWaiters > 0 : hasActiveDemand
+                let reservedSlots = needsReservation ? 1 : 0
                 if canEnter && (activeUpstreamFetches + reservedSlots) < maxConcurrentUpstream {
                     activeUpstreamFetches += 1
                     return true
@@ -1957,13 +2207,16 @@ actor PlaybackStreamCacheServer {
         !diskWriteCoolingDown
     }
 
-    private func applyRateLimitThrottle(retryAfter: String?) -> TimeInterval {
+    private func applyRateLimitThrottle(retryAfter: String?, allowProbe: Bool = false) -> TimeInterval {
+        recoveryProbe = allowProbe && adaptiveForwardLead && !isThrottled && maxConcurrentUpstream == 2
+            ? .awaitingRange : .disabled
         isThrottled = true
         noteReadAheadThrottleSignal()
         throttleCeiling = maxConcurrentUpstream
         maxConcurrentUpstream = max(1, maxConcurrentUpstream / 2)
         rampInterval = min(Self.rampIntervalMax, max(Self.rampIntervalMin, rampInterval * 2))
         lastThrottleTime = Date()
+        lastSuccessfulFetchAt = nil
         let parsedDelay = retryAfter.flatMap(TimeInterval.init)
         let retryAfter = parsedDelay.flatMap { $0.isFinite && $0 >= 0 ? $0 : nil } ?? rateLimitCooldown
         let delay = min(max(0.1, retryAfter), 60)
@@ -2020,12 +2273,14 @@ actor PlaybackStreamCacheServer {
     }
 
     private func noteUpstreamTimeout() {
+        recoveryProbe = .disabled
         isThrottled = true
         noteReadAheadThrottleSignal()
         maxConcurrentUpstream = max(1, maxConcurrentUpstream / 2)
         throttleCeiling = maxConcurrentUpstream
         rampInterval = min(Self.rampIntervalMax, max(Self.rampIntervalMin, rampInterval * 2))
         lastThrottleTime = Date()
+        lastSuccessfulFetchAt = nil
         diskCacheLog.warning("Upstream range timed out; reducing concurrent fetches to \(self.maxConcurrentUpstream)")
         recordDiagnostic("upstream range timed out; concurrency reduced to \(maxConcurrentUpstream)")
     }
@@ -2034,6 +2289,7 @@ actor PlaybackStreamCacheServer {
         let now = Date()
         if isThrottled, let last = lastThrottleTime, now.timeIntervalSince(last) >= throttleRecoveryInterval {
             isThrottled = false
+            recoveryProbe = .disabled
             throttleCeiling = nil
             lastRampAt = now
             rampInterval = Self.rampIntervalMin
@@ -2044,12 +2300,14 @@ actor PlaybackStreamCacheServer {
         // Progressive ramp up if running smoothly without errors
         if maxConcurrentUpstream < configuredMaxConcurrentUpstream,
            let lastSuccessfulFetchAt, lastSuccessfulFetchAt > lastRampAt,
+           (lastThrottleTime == nil || lastSuccessfulFetchAt > lastThrottleTime!),
            (throttleUntil == nil || throttleUntil! <= now),
            now.timeIntervalSince(lastRampAt) >= rampInterval {
             if let ceiling = throttleCeiling, maxConcurrentUpstream >= ceiling {
                 // At known ceiling: wait for full recovery interval before probing again
                 return
             }
+            recoveryProbe = .disabled
             maxConcurrentUpstream += 1
             lastRampAt = now
             rampInterval = max(Self.rampIntervalMin, rampInterval * 0.9)
@@ -2150,9 +2408,15 @@ actor PlaybackStreamCacheServer {
         let anchorEpoch: UInt64? = tracksPlaybackAnchor
             ? beginPlaybackRead(id: anchorReadID, startOffset: requestedStart, endOffset: requestedEnd)
             : nil
+        if anchorEpoch != nil {
+            cancelRequestedLane()
+            requestedLaneOwner = anchorReadID
+        }
         var currentOffset = requestedStart
         defer {
             if let anchorEpoch {
+                if requestedLane?.owner == anchorReadID { cancelRequestedLane() }
+                if requestedLaneOwner == anchorReadID { requestedLaneOwner = nil }
                 endPlaybackRead(id: anchorReadID, finalOffset: currentOffset, epoch: anchorEpoch)
             }
         }
@@ -2202,6 +2466,10 @@ actor PlaybackStreamCacheServer {
         var firstChunkDelivered = false
         while currentOffset <= requestedEnd && !Task.isCancelled {
             let chunkIdx = diskCache.chunkIndex(forByteOffset: currentOffset)
+            if let anchorEpoch {
+                scheduleRequestedLane(owner: anchorReadID, epoch: anchorEpoch,
+                                      currentChunk: chunkIdx, requestedEnd: requestedEnd)
+            }
             let chunkRange = diskCache.byteRange(forChunk: chunkIdx)
             let maxInCurrentChunk = Int(chunkRange.upperBound - currentOffset)
             guard maxInCurrentChunk > 0 else { break }
@@ -2213,7 +2481,7 @@ actor PlaybackStreamCacheServer {
             var data: Data?
             var fetchOrigin = "unknown"
             for retry in 0...2 {
-                if let fetched = await fetchDemandChunk(chunkIdx) {
+                if let fetched = await fetchDemandChunk(chunkIdx, readerID: anchorReadID) {
                     let sliceStart = Int(currentOffset - chunkRange.lowerBound)
                     let sliceEnd = sliceStart + bytesToRead
                     if sliceStart >= 0, sliceEnd <= fetched.count {

@@ -87,10 +87,10 @@ final class NativePlayerExternalTests: XCTestCase {
         XCTAssertNotNil(ExternalPlayer.infuse.launchURL(for: magnet, title: "Movie"), "other player URLs retain existing behavior")
     }
 
-    func testNativePlayerUsesXCallbackFormWhenCallbacksPresent() {
+    func testNativePlayerUsesXCallbackFormWhenCallbacksPresent() throws {
         let stream = URL(string: "https://cdn.example/movie.mkv")!
-        let success = URL(string: "nuvio-tv://external-playback/ABC-123")!
-        let error = URL(string: "nuvio-tv://external-playback/error/ABC-123")!
+        let success = try XCTUnwrap(ExternalPlaybackCallback.returnURL(sessionID: "ABC-123"))
+        let error = try XCTUnwrap(ExternalPlaybackCallback.returnURL(sessionID: "ABC-123", isError: true))
 
         let plain = ExternalPlayer.nativePlayer.launchURL(for: stream, title: "Movie")!
         XCTAssertTrue(plain.absoluteString.starts(with: "nativeplayer://play?url="))
@@ -103,9 +103,9 @@ final class NativePlayerExternalTests: XCTestCase {
             errorURL: error
         )!
         XCTAssertTrue(cb.absoluteString.starts(with: "nativeplayer://x-callback-url/play?url="))
-        XCTAssertTrue(cb.absoluteString.contains("x-success=nuvio-tv%3A%2F%2Fexternal-playback%2FABC-123"))
-        XCTAssertTrue(cb.absoluteString.contains("x-error=nuvio-tv%3A%2F%2Fexternal-playback%2Ferror%2FABC-123"))
-        XCTAssertFalse(cb.absoluteString.contains("x-success=nuvio-tv://"))
+        XCTAssertTrue(cb.absoluteString.contains("x-success=org.lanternplayer.tvos%3A%2F%2Fexternal-playback%2FABC-123"))
+        XCTAssertTrue(cb.absoluteString.contains("x-error=org.lanternplayer.tvos%3A%2F%2Fexternal-playback%2Ferror%2FABC-123"))
+        XCTAssertFalse(cb.absoluteString.contains("x-success=org.lanternplayer.tvos://"))
     }
 
     func testBestCompleteSubtitleFirstSinksForcedAndPrefersLanguage() {
@@ -195,8 +195,26 @@ final class NativePlayerExternalTests: XCTestCase {
 
     // MARK: - Return links
 
+    func testCallbackUsesRegisteredLanternSchemeAndAcceptsPriorHandoffs() throws {
+        let types = try XCTUnwrap(Bundle.main.object(forInfoDictionaryKey: "CFBundleURLTypes") as? [[String: Any]])
+        let schemes = types.flatMap { $0["CFBundleURLSchemes"] as? [String] ?? [] }
+        for isError in [false, true] {
+            let url = try XCTUnwrap(ExternalPlaybackCallback.returnURL(sessionID: "ABC-123", isError: isError))
+            let scheme = try XCTUnwrap(url.scheme)
+            XCTAssertEqual(scheme, "org.lanternplayer.tvos")
+            XCTAssertTrue(schemes.contains(scheme))
+            let callback = try XCTUnwrap(ExternalPlaybackCallback.parse(url))
+            XCTAssertEqual(callback.id, "ABC-123")
+            XCTAssertEqual(callback.isError, isError)
+        }
+        let prior = URL(string: "emberdeck-tv://external-playback/id?position=120")!
+        XCTAssertEqual(ExternalPlaybackCallback.parse(prior)?.position, 120)
+        XCTAssertNil(ExternalPlaybackCallback.parse(URL(string: "nuvio-tv://external-playback/id")!))
+        XCTAssertNil(ExternalPlaybackCallback.parse(URL(string: "org.lanternplayer.tvos://details/id")!))
+    }
+
     private func link(_ query: String, listed: Double? = 4_080, start: Double? = nil) -> ExternalPlaybackReport? {
-        ExternalPlaybackCallback.parse(URL(string: "nuvio-tv://external-playback/id?\(query)")!)?
+        ExternalPlaybackCallback.parse(URL(string: "org.lanternplayer.tvos://external-playback/id?\(query)")!)?
             .report(listedDuration: listed, startPosition: start)
     }
 
@@ -210,7 +228,7 @@ final class NativePlayerExternalTests: XCTestCase {
         shouldSaveNuvioSync: Bool = true
     ) -> ExternalPlaybackCallbackDecision? {
         guard let callback = ExternalPlaybackCallback.parse(
-            URL(string: "nuvio-tv://external-playback/id?\(query)")!
+            URL(string: "org.lanternplayer.tvos://external-playback/id?\(query)")!
         ) else { return nil }
         let report = callback.report(listedDuration: listed, startPosition: start)
         let positionOnlySeconds = listed == nil && callback.progress == nil && callback.duration == nil

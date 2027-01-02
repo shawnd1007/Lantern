@@ -7280,7 +7280,7 @@ private final class IPTVInlineAetherPreviewController {
     private var generation: UInt64 = 0
 
     init?() {
-        guard let engine = try? AetherEngine() else { return nil }
+        let engine = AetherEngine()
         self.engine = engine
         self.playerView = AetherPlayerView()
         self.playerView.backgroundColor = .clear

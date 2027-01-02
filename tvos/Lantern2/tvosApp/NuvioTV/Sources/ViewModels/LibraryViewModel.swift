@@ -11,6 +11,9 @@ private struct LibraryLoadIdentity: Equatable, Sendable {
 
 private struct LibraryLoadSnapshot: Sendable {
     let items: [StremioMeta]
+    let statuses: [String: LibraryListStatus]
+
+    static let empty = LibraryLoadSnapshot(items: [], statuses: [:])
 }
 
 @MainActor
@@ -24,8 +27,34 @@ public class LibraryViewModel: ObservableObject {
     /// without comparing two libraries.
     private var itemsRevision: UInt64 = 0
     private var groupedItemsMemo: (key: GroupedItemsKey, value: [String: [StremioMeta]])?
-    @Published public var sortOption: SortOption = .dateAdded
-    @Published public var groupOption: GroupOption = .none
+    private static let savedSortKey = "nuvio.library.savedSort"
+    private static let savedGroupKey = "nuvio.library.savedGroup"
+    private var preferenceStore: UserDefaults?
+    @Published public var sortOption: SortOption = .dateAdded {
+        didSet { preferenceStore?.set(sortOption.rawValue, forKey: Self.savedSortKey) }
+    }
+    @Published public var groupOption: GroupOption = .none {
+        didSet { preferenceStore?.set(groupOption.rawValue, forKey: Self.savedGroupKey) }
+    }
+
+    // The app creates this model before profile selection and keeps it across
+    // switches. Bind the settings before loading any cards, even off screen.
+    private func bindPresentationPreferences() {
+        let store = ProfileSettings.current
+        guard preferenceStore !== store else { return }
+        if preferenceStore != nil {
+            // This model outlives the profile. A previous viewer's filter can
+            // otherwise hide every title in the newly selected library.
+            statusFilter = nil
+            statusMap = [:]
+        }
+        // Restoring a profile must never write its values to the previous one.
+        preferenceStore = nil
+        sortOption = store.string(forKey: Self.savedSortKey).flatMap(SortOption.init(rawValue:)) ?? .dateAdded
+        groupOption = store.string(forKey: Self.savedGroupKey).flatMap(GroupOption.init(rawValue:)) ?? .none
+        preferenceStore = store
+    }
+
     @Published public var contentTypeFilter: String?
     @Published public var genreFilter: String?
     @Published public var statusFilter: LibraryListStatus?
@@ -108,6 +137,7 @@ public class LibraryViewModel: ObservableObject {
 
     init(libraryHistorySyncHandler: @escaping LibraryHistorySyncHandler) {
         self.libraryHistorySyncHandler = libraryHistorySyncHandler
+        bindPresentationPreferences()
         libraryObserver = NotificationCenter.default.addObserver(
             forName: LibraryStore.changedNotification,
             object: nil,
@@ -339,6 +369,7 @@ public class LibraryViewModel: ObservableObject {
     }
 
     private func startLibraryLoad(forceReload: Bool) -> LibraryLoadRequest? {
+        bindPresentationPreferences()
         let watchedContext = LibraryWatchedContext.captureCurrent()
         let source = watchedContext.source
         let profileID = watchedContext.profileId
@@ -402,7 +433,7 @@ public class LibraryViewModel: ObservableObject {
         inFlightLibraryLoadIdentity = identity
 
         let task = Task.detached(priority: .userInitiated) {
-            guard !Task.isCancelled else { return LibraryLoadSnapshot(items: []) }
+            guard !Task.isCancelled else { return LibraryLoadSnapshot.empty }
             let storeItems: [LibraryStoreItem]
             if identity.source == .local {
                 storeItems = LibraryStore.items(forProfileId: identity.profileID)
@@ -413,13 +444,16 @@ public class LibraryViewModel: ObservableObject {
                     accountBindingId: identity.accountBindingID
                 ) ?? []
             }
-            guard !Task.isCancelled else { return LibraryLoadSnapshot(items: []) }
+            guard !Task.isCancelled else { return LibraryLoadSnapshot.empty }
             CinemetaCatalogRepository.cacheCatalogMetadata(
                 storeItems.map(\.meta),
                 context: identity.metadataCacheContext
             )
-            guard !Task.isCancelled else { return LibraryLoadSnapshot(items: []) }
-            return LibraryLoadSnapshot(items: storeItems.map(\.stremioMeta))
+            guard !Task.isCancelled else { return LibraryLoadSnapshot.empty }
+            return LibraryLoadSnapshot(
+                items: storeItems.map(\.stremioMeta),
+                statuses: LibraryStore.statusMap(forProfileId: identity.profileID)
+            )
         }
         inFlightLibraryLoadTask = task
         return LibraryLoadRequest(
@@ -451,6 +485,7 @@ public class LibraryViewModel: ObservableObject {
         }
         displayedSource = currentContext.source
         displayedWatchedContext = currentContext
+        statusMap = snapshot.statuses
         items = snapshot.items
         isLoadingCachedLibrary = false
         updateLoadingState()
@@ -493,6 +528,7 @@ public class LibraryViewModel: ObservableObject {
     }
 
     public func refreshSelectedLibrary(syncWatchedHistory: Bool = false, force: Bool = false) async {
+        bindPresentationPreferences()
         let profileID = LibraryStore.activeProfileId
         let settingsProfileID = ProfileSettings.activeProfileID
         let settingsStore = ProfileSettings.current
@@ -953,10 +989,21 @@ public class LibraryViewModel: ObservableObject {
         switch sortOption {
         case .dateAdded:
             sorted = filtered
-        case .title:
-            sorted = filtered.sorted { $0.name < $1.name }
-        case .year:
-            sorted = filtered.sorted { ($0.releaseInfo ?? "") > ($1.releaseInfo ?? "") }
+        case .title, .year:
+            // Refreshes can return the same titles in a different order. Break
+            // ties consistently and prefer the numeric year over display text.
+            func year(_ item: StremioMeta) -> Int32 {
+                item.year ?? item.releaseInfo.flatMap { Int32($0.prefix(4)) } ?? .min
+            }
+            sorted = filtered.sorted { lhs, rhs in
+                if sortOption == .year {
+                    let left = year(lhs), right = year(rhs)
+                    if left != right { return left > right }
+                }
+                let order = lhs.name.localizedCaseInsensitiveCompare(rhs.name)
+                if order != .orderedSame { return order == .orderedAscending }
+                return lhs.id < rhs.id
+            }
         }
         
         switch groupOption {

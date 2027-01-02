@@ -278,6 +278,19 @@ final class TraktProfileIsolationTests: XCTestCase {
         XCTAssertFalse(RemoteTrackingState.shouldMirrorWatchedHistoryToTrakt(in: secondary))
     }
 
+    func testCreatingSecondaryProfilePreservesActiveTraktLibraryAndUsesItsOwnScope() {
+        let secondary = ProfileSettings.store(for: secondaryID)
+        XCTAssertEqual(TraktConfig.profileScope(in: secondary), secondaryID)
+        let item = LibraryStoreItem(meta: NuvioMeta(id: "scope-test", name: "Fixture", type: "movie"), addedAt: Date())
+        RemoteLibraryStore.save(items: [item], source: .trakt, profileId: primaryID, accountBindingId: "fixture")
+        defer { RemoteLibraryStore.clearAll(for: primaryID) }
+        ProfileSettings.seedNewProfile(secondaryID)
+        XCTAssertEqual(TraktConfig.profileScope(in: secondary), secondaryID)
+        XCTAssertFalse(ProfileSettings.isPrimaryProfileStore(secondary))
+        XCTAssertEqual(RemoteLibraryStore.load(source: .trakt, profileId: primaryID,
+                                               accountBindingId: "fixture")?.first?.meta.id, item.meta.id)
+    }
+
     func testCapturedTraktStoreStopsWritingAfterProfileSwitch() {
         ProfileSettings.seedNewProfile(secondaryID)
         ProfileSettings.setActiveProfile(secondaryID, isPrimary: false)

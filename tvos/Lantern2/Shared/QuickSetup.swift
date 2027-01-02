@@ -8,36 +8,64 @@ struct QuickSetup: Codable {
   static let aio = "https://lantern-quick-setup.invalid/aiostreams/manifest.json"
   static let aliases = [torrent, aio]
   static let hosted = "https://aiostreams.elfhosted.com"
+  enum Provider: String, Codable, CaseIterable {
+    case realdebrid, torbox
+
+    var name: String { self == .torbox ? "TorBox" : "Real-Debrid" }
+    var aliases: [String] {
+      self == .torbox ? [QuickSetup.torboxTorrent, QuickSetup.torboxLibrary] : QuickSetup.aliases
+    }
+    var accountURL: String {
+      self == .torbox ? "https://api.torbox.app/v1/api/user/me" : "https://api.real-debrid.com/rest/1.0/user"
+    }
+  }
+
+  static let torboxTorrent = "https://lantern-quick-setup.invalid/torbox/torrentio/manifest.json"
+  static let torboxLibrary = "https://lantern-quick-setup.invalid/torbox/aiostreams/manifest.json"
   let key: String
+  // Existing records are Real-Debrid. Never reuse one service’s secret for the other.
+  var service: Provider?
+  var provider: Provider { service ?? .realdebrid }
+
   var libraryPath: String?
   var installed: [String] = []
+  #if os(tvOS)
+  // Nil on legacy, library-only accounts. Keep a replacement separate until verified.
+  var discoveryEnabled: Bool?
+  var pendingLibraryPath: String?
+  #endif
 
   func base(_ alias: String) -> String? {
+    guard provider.aliases.contains(alias) else { return nil }
     switch alias {
     case Self.torrent: return "https://torrentio.strem.fun/realdebrid=" + key + "/"
-    case Self.aio: return libraryPath.map { Self.hosted + "/stremio/" + $0 + "/" }
+    case Self.torboxTorrent: return "https://torrentio.strem.fun/torbox=" + key + "/"
+    case Self.aio, Self.torboxLibrary: return libraryPath.map { Self.hosted + "/stremio/" + $0 + "/" }
     default: return nil
     }
   }
-  static func query(_ profile: String) -> Object {
+  static func query(_ profile: String, provider: Provider = .realdebrid, pending: Bool = false) -> Object {
     [
       kSecClass as String: kSecClassGenericPassword,
-      kSecAttrService as String: "com.shawndelegal.emberdeck.quicksetup",
-      kSecAttrAccount as String: "profile-\(profile)",
+      kSecAttrService as String: "com.shawndelegal.emberdeck.quicksetup" + (provider == .torbox ? ".torbox" : ""),
+      kSecAttrAccount as String: (pending ? "pending-profile-" : "profile-") + profile,
     ]
   }
-  static func read(_ profile: String) throws -> Self? {
-    var request = query(profile)
+  static func read(_ profile: String, provider: Provider = .realdebrid, pending: Bool = false) throws -> Self? {
+    var request = query(profile, provider: provider, pending: pending)
     request[kSecReturnData as String] = true
     var result: CFTypeRef?
     let status = SecItemCopyMatching(request as CFDictionary, &result)
     if status == errSecItemNotFound { return nil }
     guard status == errSecSuccess, let data = result as? Data else { throw SetupError.storage }
     if data.isEmpty { return nil }
-    return try JSONDecoder().decode(Self.self, from: data)
+    let saved = try JSONDecoder().decode(Self.self, from: data)
+    guard saved.provider == provider else { throw SetupError.storage }
+    return saved
   }
-  static func save(_ config: Self?, _ profile: String) throws {
-    let request = query(profile)
+  static func save(_ config: Self?, _ profile: String, provider: Provider = .realdebrid, pending: Bool = false) throws {
+    guard config == nil || config?.provider == provider else { throw SetupError.storage }
+    let request = query(profile, provider: provider, pending: pending)
     let values: Object = [
       kSecValueData as String: try config.map { try JSONEncoder().encode($0) } ?? Data(),
       kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly,
@@ -54,37 +82,65 @@ struct QuickSetup: Codable {
     case rejected = "Real-Debrid rejected the key. Check it and try again."
     case expired = "An active Real-Debrid premium subscription is required."
     case offline = "Real-Debrid is unavailable. Try again later."
+    case torboxInvalid = "Enter your personal TorBox API key."
+    case torboxRejected = "TorBox rejected the key. Check your account and try again."
+    case torboxOffline = "TorBox is unavailable. Try again later."
+    case rateLimited = "Too many requests. Wait a moment and try again."
     case storage = "Keychain unavailable. No providers were added."
     case consent = "Confirm provider access first."
   }
   struct Result {
     let config: QuickSetup
     let ready: [String]
+    #if os(tvOS)
+    var diagnostic: String?
+    var pendingConfig: QuickSetup?
+    #endif
   }
   typealias Request = (String, String?, Object?) async -> (Int, Object)
-  static func validatedKey(_ input: String) throws -> String {
+  static func validatedKey(_ input: String, provider: Provider = .realdebrid) throws -> String {
     let key = input.trimmingCharacters(in: .whitespacesAndNewlines)
     guard key.range(of: #"^[a-zA-Z0-9_-]{16,256}$"#, options: .regularExpression) != nil else {
-      throw SetupError.invalid
+      throw provider == .torbox ? SetupError.torboxInvalid : SetupError.invalid
     }
     return key
   }
-  static func configure(_ input: String, consent: Bool, previous: Self?, request: Request) async throws -> Result {
+  static func configure(_ input: String, provider: Provider = .realdebrid, consent: Bool, previous: Self?, pending: Self? = nil, request: Request) async throws -> Result {
     guard consent else { throw SetupError.consent }
-    let key = try validatedKey(input)
-    let (status, account) = await request("https://api.real-debrid.com/rest/1.0/user", key, nil)
-    if status == 401 || status == 403 { throw SetupError.rejected }
-    guard status == 200, !account.string("type").isEmpty else { throw SetupError.offline }
-    guard account.string("type") == "premium", (Double(account.field("premium")) ?? 1) > 0 else {
-      throw SetupError.expired
+    let key = try validatedKey(input, provider: provider)
+    let (status, account) = await request(provider.accountURL, key, nil)
+    try Task.checkCancellation()
+    if status == 429 { throw SetupError.rateLimited }
+    switch provider {
+    case .torbox:
+      if status == 401 || status == 403 { throw SetupError.torboxRejected }
+      guard status == 200, account["success"] as? Bool == true,
+        let data = account["data"] as? Object, !data.field("id").isEmpty else {
+        throw SetupError.torboxOffline
+      }
+    case .realdebrid:
+      if status == 401 || status == 403 { throw SetupError.rejected }
+      guard status == 200, !account.string("type").isEmpty else { throw SetupError.offline }
+      guard account.string("type") == "premium", (Double(account.field("premium")) ?? 1) > 0 else {
+        throw SetupError.expired
+      }
     }
-    var next = Self(key: key, libraryPath: previous?.key == key ? previous?.libraryPath : nil)
+    let existing = previous?.provider == provider && previous?.key == key ? previous : nil
+    #if os(tvOS)
+    var candidate = existing ?? Self(key: key, service: provider)
+    if pending?.provider == provider, pending?.key == key {
+      candidate.pendingLibraryPath = pending?.pendingLibraryPath
+    }
+    return try await provisionTV(key: key, provider: provider, previous: previous, existing: candidate, request: request)
+    #else
+    var next = Self(key: key, service: provider, libraryPath: existing?.libraryPath)
+    let aliases = provider.aliases
     var ready = [String]()
     for alias in aliases {
       try Task.checkCancellation()
-      if alias == aio && next.libraryPath == nil {
+      if (alias == aio || alias == torboxLibrary) && next.libraryPath == nil {
         let config: Object = [
-          "services": [["id": "realdebrid", "enabled": true, "credentials": ["apiKey": key]]],
+          "services": [["id": provider.rawValue, "enabled": true, "credentials": ["apiKey": key]]],
           "presets": [
             [
               "type": "stremthruStore", "instanceId": "lantern-library", "enabled": true,
@@ -94,8 +150,8 @@ struct QuickSetup: Codable {
           "formatter": ["id": "prism"], "sortCriteria": ["global": [["key": "cached", "direction": "desc"]]],
         ]
         let body: Object = ["config": config, "password": UUID().uuidString + UUID().uuidString]
-        let (_, response) = await request(hosted + "/api/v1/user", nil, body)
-        guard response["success"] as? Bool == true, let data = response["data"] as? Object,
+        let (code, response) = await request(hosted + "/api/v1/user", nil, body)
+        guard (200..<300).contains(code), response["success"] as? Bool == true, let data = response["data"] as? Object,
           let id = UUID(uuidString: data.string("uuid"))
         else { continue }
         let password = data.string("encryptedPassword")
@@ -106,15 +162,18 @@ struct QuickSetup: Codable {
       }
       try Task.checkCancellation()
       guard let base = next.base(alias) else { continue }
-      let (_, manifest) = await request(base + "manifest.json", nil, nil)
-      guard valid(manifest, alias) else { continue }
+      let (code, manifest) = await request(base + "manifest.json", nil, nil)
+      guard code == 200, valid(manifest, alias) else { continue }
       ready.append(alias)
     }
+    // Retrying a missing add-on must not drop the other one during an outage.
+    next.installed = aliases.filter { ready.contains($0) || existing?.installed.contains($0) == true }
     return Result(config: next, ready: ready)
+    #endif
   }
 
   static func valid(_ manifest: Object, _ alias: String) -> Bool {
-    let provider = alias == torrent ? "torrentio" : "aiostreams"
+    let provider = (alias == torrent || alias == torboxTorrent) ? "torrentio" : "aiostreams"
     let matches = ["id", "name"].contains { field in
       manifest.string(field).lowercased().filter { $0.isLetter }.contains(provider)
     }
@@ -127,11 +186,15 @@ struct QuickSetup: Codable {
   func fetch(_ alias: String, path: String) async -> Object {
     guard let base = base(alias) else { return [:] }
     let (status, data) = await Self.send(base + path, nil, nil)
+    return sanitizedResponse(alias, path: path, status: status, data: data)
+  }
+
+  func sanitizedResponse(_ alias: String, path: String, status: Int, data: Object) -> Object {
     if path == "manifest.json" {
       guard Self.valid(data, alias) else { return [:] }
       // Never use provider-supplied display text or catalogs containing credentials.
       return [
-        "id": alias, "name": alias == Self.torrent ? "Torrentio RD" : "AIOStreams",
+        "id": alias, "name": alias == Self.torboxTorrent ? "Torrentio TB" : alias == Self.torboxLibrary ? "AIOStreams TB" : alias == Self.torrent ? "Torrentio RD" : "AIOStreams",
         "types": data["types"] ?? ["movie", "series"], "resources": ["stream"],
       ]
     }
@@ -174,15 +237,20 @@ struct QuickSetup: Codable {
   static func send(_ link: String, _ bearer: String?, _ body: Object?) async -> (Int, Object) {
     guard let url = URL(string: link), url.scheme == "https", url.user == nil, url.password == nil,
       url.query == nil, url.fragment == nil, url.port == nil,
-      ["api.real-debrid.com", "torrentio.strem.fun", "aiostreams.elfhosted.com",
+      ["api.real-debrid.com", "api.torbox.app", "torrentio.strem.fun", "aiostreams.elfhosted.com",
        "aiometadata.elfhosted.com"].contains(url.host ?? ""),
-      bearer == nil || url.host == "api.real-debrid.com"
+      bearer == nil || Provider.allCases.contains(where: { $0.accountURL == link })
     else { return (0, [:]) }
     let config = URLSessionConfiguration.ephemeral
     config.urlCache = nil
     config.httpCookieStorage = nil
     config.urlCredentialStorage = nil
+    #if os(tvOS)
+    // The hosted service validates both upstream manifests before responding.
+    config.timeoutIntervalForResource = link == hosted + "/api/v1/user" ? 45 : 15
+    #else
     config.timeoutIntervalForResource = 15
+    #endif
     let session = URLSession(configuration: config, delegate: NoRedirect(), delegateQueue: nil)
     defer { session.invalidateAndCancel() }
     var request = URLRequest(url: url)

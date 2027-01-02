@@ -23,6 +23,8 @@ private final class PlaybackTaskCancellationProbe: @unchecked Sendable {
 
 @MainActor
 private final class PlayerControlsTestEngine: PlaybackEngineControlling {
+    var canSeekOnDemand = true
+    var seekableLiveRange: ClosedRange<Double>?
     var onPlaybackSuspended: ((Int64, Int64) -> Void)?
     var onFirstFrameReady: (() -> Void)?
     let audioTracks: [PlaybackTrackInfo] = []
@@ -103,6 +105,119 @@ private final class DeferredNextStreamResolver {
     func release(_ prepared: PreparedNextStream?) {
         continuation?.resume(returning: prepared)
         continuation = nil
+    }
+}
+
+final class PlaybackStatisticsTests: XCTestCase {
+    func testReleaseAndServiceAreSeparateFromMeasuredBitrates() {
+        let source = PlaybackStatisticsSource(
+            filename: "Sample.S01E01.2160p.WEB-DL.mkv", addon: "Torrentio TB",
+            provider: "Direct", selection: "Manual"
+        )
+        let stats = PlaybackStatistics(source: source, info: PlaybackDebugInfo(
+            player: "MPVKit", videoCodec: "HEVC", resolution: "3840×2160", frameRate: "24 fps",
+            audioSourceCodec: "aac", size: "12 GB", hdr: "HDR10", vBitrate: "22 Mbit/s",
+            aBitrate: "0.4 Mbit/s", buffer: "17 s ahead", speed: "est 60 Mbit/s"
+        ))
+        XCTAssertEqual(stats.source.provider, "TorBox · Torrentio TB")
+        XCTAssertEqual(stats.source.release, "Sample.S01E01.2160p.WEB-DL.mkv")
+        XCTAssertEqual(stats.source.quality, "2160p · WEB-DL")
+        XCTAssertEqual(stats.source.selection, "Manual")
+        XCTAssertEqual(stats.picture, "3840×2160 · 24 fps · HDR10")
+        XCTAssertEqual(stats.video, "HEVC · 22 Mbit/s")
+        XCTAssertEqual(stats.audio, "aac · 0.4 Mbit/s")
+        XCTAssertEqual(stats.throughput, "est 60 Mbit/s")
+        XCTAssertEqual(stats.buffer, "17 s ahead")
+        XCTAssertEqual(stats.size, "12 GB")
+    }
+
+    func testLiveTVAndMissingTelemetryNeverUsePlaceholderData() {
+        let source = PlaybackStatisticsSource(filename: "not-a-channel", addon: "Previous", liveTitle: "Channel 3")
+        let stats = PlaybackStatistics(source: source, info: PlaybackDebugInfo(
+            player: "AetherEngine", videoCodec: "Unknown", vBitrate: "now -- Mbit/s"
+        ))
+        XCTAssertEqual(stats.source.provider, "Live TV")
+        XCTAssertEqual(stats.source.release, "Channel 3")
+        XCTAssertNil(stats.size)
+        XCTAssertNil(stats.source.selection)
+        XCTAssertEqual(stats.video, "Unavailable · Unavailable")
+        XCTAssertEqual(stats.audio, "Unavailable · Unavailable")
+        XCTAssertEqual(stats.buffer, "Unavailable")
+        XCTAssertEqual(stats.throughput, "Unavailable")
+    }
+
+    func testStationNamesWithAmpersandsStillRejectCredentials() {
+        XCTAssertEqual(PlaybackStatisticsSource(liveTitle: "A&E").release, "A&E")
+        XCTAssertEqual(PlaybackStatisticsSource(liveTitle: "Arts & Culture").release, "Arts & Culture")
+        for text in ["A&E?key=value", "A&E&token=demo", "A&E username: demo", "https://example.test/a&b"] {
+            XCTAssertNil(PlaybackStatisticsSource(liveTitle: text).release)
+        }
+        XCTAssertNil(PlaybackStatisticsSource(filename: "addon&data").release)
+    }
+
+    func testNeverShowLinkHeadersOrTokenInSourceLabels() {
+        for unsafe in ["https://media.example/private/file", "Authorization: Bearer abc",
+                       "https%3A%2F%2Fexample.test", "token=abc", "X-Plex-Token: abc",
+                       "user:pass@example.test", "Username: demo", "PWD : demo", "login: demo",
+                       String(repeating: "x", count: 40)] {
+            let source = PlaybackStatisticsSource(filename: unsafe, description: "Fixture release",
+                                                  addon: unsafe, provider: unsafe, selection: unsafe)
+            XCTAssertNil(source.selection)
+            XCTAssertEqual(source.release, "Fixture release")
+            XCTAssertEqual(source.provider, "Direct")
+        }
+    }
+
+    @MainActor
+    func testManualPickIsBoundToTokenAndActualFallback() {
+        let first = NuvioStream(url: "https://example.test/first", name: "First", description: nil, addonName: "Usenet")
+        let next = NuvioStream(url: "https://example.test/next", name: "Next", description: nil, addonName: "Usenet")
+        let token = PlaybackStartupTiming.start()
+        defer { PlaybackStartupTiming.cancel(token: token) }
+        PlaybackStartupTiming.stagePick(first, token: token)
+        PlaybackStartupTiming.stagePick(next, token: token, fallback: true)
+        XCTAssertNil(PlaybackStartupTiming.takePick(token: UUID(), sourceID: next.id))
+        XCTAssertNil(PlaybackStartupTiming.takePick(token: token, sourceID: first.id))
+        let actual = PlaybackStartupTiming.takePick(token: token, sourceID: next.id)
+        XCTAssertEqual(actual?.stream.name, "Next")
+        XCTAssertEqual(actual?.fallback, true)
+        XCTAssertNil(PlaybackStartupTiming.takePick(token: token, sourceID: next.id))
+    }
+
+    @MainActor
+    func testToggleDoesNotRevealControlsOrChangePlaybackAndClearsOnNewSource() {
+        let model = PlayerViewModel(sessionCoordinator: PlaybackSessionCoordinator(
+            aetherControllerFactory: { nil }, engineSettingProvider: { "MPVKit" }, loadDispatcher: { _, _, _ in }
+        ))
+        defer { model.shutdown() }
+        XCTAssertFalse(model.isPlaybackStatisticsEnabled)
+        let stream = NuvioStream(url: "https://example.test/movie", name: "Movie 1080p",
+                                 description: "Original release", addonName: "AIOStreams TB")
+        let token = PlaybackStartupTiming.start()
+        defer { PlaybackStartupTiming.cancel(token: token) }
+        PlaybackStartupTiming.stagePick(stream, token: token)
+        model.adoptStartupBenchmarkToken(token)
+        let meta = NuvioMeta(id: "stats", name: "Fixture", type: "movie")
+        model.load(url: URL(string: "https://example.test/resolved")!, meta: meta,
+                   subtitle: "", resumeFrom: nil, sourceID: stream.id)
+        model.setAwaitingStreamStartForTesting(false)
+        model.showControls = false
+        model.status = .playing
+        model.togglePlaybackStatistics()
+        XCTAssertFalse(model.showControls)
+        XCTAssertEqual(model.status, .playing)
+        XCTAssertEqual(model.debugHUDStore.statistics?.source.release, "Original release")
+        XCTAssertEqual(model.debugHUDStore.statistics?.source.provider, "TorBox · AIOStreams TB")
+        model.load(url: URL(string: "https://example.test/next")!, meta: meta,
+                   subtitle: "", resumeFrom: nil, provider: "Plex", filename: "Replacement.mkv")
+        XCTAssertTrue(model.isPlaybackStatisticsEnabled)
+        XCTAssertNil(model.debugHUDStore.statistics)
+        model.setAwaitingStreamStartForTesting(false)
+        model.togglePlaybackStatistics()
+        XCTAssertNil(model.debugHUDStore.statistics)
+        model.togglePlaybackStatistics()
+        XCTAssertEqual(model.debugHUDStore.statistics?.source.release, "Replacement.mkv")
+        XCTAssertEqual(model.debugHUDStore.statistics?.source.provider, "Plex")
     }
 }
 
@@ -2632,11 +2747,19 @@ extension PlayerControlsSettingsTests {
         XCTAssertFalse(model.isHoldingSeek)
         XCTAssertNil(model.seekSpeedMultiplier)
 
-        // While paused, handleMoveSeek must NOT trigger discrete skips
+        // A click-only remote must keep seeking after an explicit pause.
         model.pendingSeekDelta = 0
         model.status = .paused
         model.handleMoveSeek(direction: .right)
-        XCTAssertEqual(model.pendingSeekDelta, 0, "Move seek must be ignored while paused")
+        model.handleMoveSeek(direction: .right)
+        XCTAssertEqual(model.pendingSeekDelta, 20)
+        model.commitPendingSeekIfNeeded()
+        XCTAssertEqual(model.clock.position, 120)
+        XCTAssertEqual(model.status, .paused)
+        model.handleMoveSeek(direction: .left)
+        model.commitPendingSeekIfNeeded()
+        XCTAssertEqual(model.time.current, 110)
+        XCTAssertEqual(model.status, .paused)
     }
 
     @MainActor
@@ -2732,7 +2855,7 @@ extension PlayerControlsSettingsTests {
     }
 
     @MainActor
-    func test1stGenRemoteEdgeClickWhilePausedResumesPlayback() {
+    func test1stGenRemotePausedEdgeClickAndTapSeekWithoutResuming() {
         let provider = ControlledScrubThumbnailProvider()
         let model = PlayerViewModel(
             sessionCoordinator: PlaybackSessionCoordinator(aetherControllerFactory: { nil }),
@@ -2741,13 +2864,85 @@ extension PlayerControlsSettingsTests {
         model.time = PlayerTime(current: 100, duration: 1000)
         model.status = .paused
 
-        // Clicking while paused (even on edge) should resume playback and not discrete-seek
+        model.seekStepSeconds = 10
         model.handleGCButtonA(isPressed: true, touchX: 0.8)
         model.handleGCButtonA(isPressed: false, touchX: 0.8)
         model.handleSelectTap()
 
-        XCTAssertEqual(model.pendingSeekDelta, 0, "Clicking while paused must not discrete-seek")
-        XCTAssertEqual(model.status, .playing, "Clicking while paused must resume playback")
+        XCTAssertEqual(model.pendingSeekDelta, 10, "The Select echo must not seek twice")
+        model.commitPendingSeekIfNeeded()
+        XCTAssertEqual(model.status, .paused)
+        XCTAssertEqual(model.clock.position, 110)
+        model.dpadSample(x: -0.8, y: 0)
+        model.dpadSample(x: 0, y: 0)
+        XCTAssertEqual(model.pendingSeekDelta, -10)
+        model.play()
+        XCTAssertEqual(model.pendingSeekDelta, 0, "Play must flush a pending tap before resuming")
+        XCTAssertEqual(model.time.current, 100)
+        XCTAssertEqual(model.status, .playing)
+    }
+
+    @MainActor
+    func testPausedHoldThenScrubAndExplicitPlay() {
+        let model = PlayerViewModel(sessionCoordinator: PlaybackSessionCoordinator(aetherControllerFactory: { nil }))
+        defer { model.shutdown() }
+        model.time = PlayerTime(current: 100, duration: 1000)
+        model.status = .paused
+        model.showPauseOverlay = true
+        model.seekStepSeconds = 10
+        model.beginRepeatingSkipBackward()
+        XCTAssertTrue(model.isHoldingSeek)
+        XCTAssertFalse(model.showPauseOverlay)
+        XCTAssertTrue(model.showControls)
+        XCTAssertTrue(model.isTimelineFocused)
+        XCTAssertLessThan(model.pendingSeekDelta, 0)
+        model.stopRepeatingSkip()
+        let held = model.time.current
+        XCTAssertLessThan(held, 100)
+        XCTAssertEqual(model.status, .paused)
+        model.beginScrub()
+        model.scrubJump(30)
+        model.handleSelectTap()
+        XCTAssertEqual(model.time.current, held + 30, accuracy: 0.001)
+        XCTAssertEqual(model.status, .paused)
+        model.beginScrub()
+        model.scrubJump(-10)
+        model.togglePlayPause()
+        XCTAssertEqual(model.time.current, held + 20, accuracy: 0.001)
+        XCTAssertEqual(model.status, .playing)
+    }
+
+    @MainActor
+    func testPausedForwardOnlyVODRejectsTapsHoldsAndScrubs() {
+        let model = PlayerViewModel(sessionCoordinator: PlaybackSessionCoordinator(
+            engineSettingProvider: { "MPVKit" }, loadDispatcher: { _, _, _ in }
+        ))
+        defer { model.shutdown() }
+        model.load(url: URL(fileURLWithPath: "/tmp/forward-only.mp4"),
+                   meta: NuvioMeta(id: "forward-only", name: "Fixture", type: "movie"),
+                   subtitle: "", resumeFrom: nil)
+        let source = PlayerControlsTestEngine()
+        source.canSeekOnDemand = false
+        source.positionMs = 90_000
+        source.durationMs = 1_800_000
+        source.hasCoherentTimeSample = true
+        source.hasFirstFrameReadyForDisplay = true
+        model.pause()
+        model.pollForTesting(using: source)
+        model.handleMoveSeek(direction: .left)
+        model.beginRepeatingSkipForward()
+        model.beginScrub()
+        XCTAssertFalse(model.canPerformDiscreteSeek)
+        XCTAssertFalse(model.isHoldingSeek)
+        XCTAssertFalse(model.isScrubbing)
+        XCTAssertEqual(model.pendingSeekDelta, 0)
+        source.canSeekOnDemand = true
+        model.pollForTesting(using: source)
+        model.seekStepSeconds = 10
+        model.handleMoveSeek(direction: .right)
+        XCTAssertEqual(model.pendingSeekDelta, 10)
+        model.commitPendingSeekIfNeeded()
+        XCTAssertEqual(model.status, .paused)
     }
 
     @MainActor
@@ -2854,10 +3049,12 @@ extension PlayerControlsSettingsTests {
         XCTAssertTrue(model.showControls, "Controls/timeline must be shown when scrubbing starts")
         model.remoteTouchEnded(dx: 50, dy: 0)
 
-        // Committing scrub starts/resumes playback
+        // Select parks the chosen frame. Only a Play command resumes.
         model.commitScrub()
         XCTAssertFalse(model.isScrubbing)
-        XCTAssertEqual(model.status, .playing, "Committing scrub while paused must start playback")
+        XCTAssertEqual(model.status, .paused)
+        model.play()
+        XCTAssertEqual(model.status, .playing)
 
         // 3. Resuming playback while controls are dismissed does not bring up the progress bar
         model.pause()
@@ -5009,6 +5206,13 @@ final class PlayerQuickMenuPanelTests: XCTestCase {
 
 @MainActor
 final class LiveChannelSurfingTests: XCTestCase {
+    func testMPVLivePlayheadDoesNotRequireAFiniteDuration() {
+        XCTAssertEqual(MPVBufferedPosition.sampleDurationMs(nil, isLive: true), 0)
+        XCTAssertNil(MPVBufferedPosition.sampleDurationMs(nil, isLive: false))
+        XCTAssertEqual(MPVBufferedPosition.sampleDurationMs(12_000, isLive: true), 12_000)
+        XCTAssertEqual(MPVBufferedPosition.sampleDurationMs(12_000, isLive: false), 12_000)
+    }
+
     private func makeLivePlayerModel(initialChannel: IPTVBaseChannel) -> PlayerViewModel {
         let model = PlayerViewModel(
             sessionCoordinator: PlaybackSessionCoordinator(
@@ -5185,6 +5389,46 @@ final class LiveChannelSurfingTests: XCTestCase {
                 hasErrorDiagnostic: false
             )
         )
+    }
+
+    @MainActor
+    func testPausedLiveSeekRequiresCurrentDVRRangeAndNeverChangesChannels() {
+        let model = makeLivePlayerModel(initialChannel: makeTestLiveChannel(id: "dvr", name: "Fixture"))
+        defer { model.shutdown() }
+        let source = PlayerControlsTestEngine()
+        source.hasFirstFrameReadyForDisplay = true
+        source.hasCoherentTimeSample = true
+        source.positionMs = 125_000
+        source.durationMs = 140_000
+        model.seekStepSeconds = 10
+        model.pause()
+        model.pollForTesting(using: source)
+        model.handleMoveSeek(direction: .left)
+        model.beginScrub()
+        XCTAssertFalse(model.hasSeekTimeline, "Duration alone cannot establish DVR support")
+        XCTAssertEqual(model.pendingSeekDelta, 0)
+        XCTAssertFalse(model.isScrubbing)
+        source.seekableLiveRange = 120...140
+        model.pollForTesting(using: source)
+        XCTAssertTrue(model.hasSeekTimeline)
+        model.clock.livePosition = 125
+        model.handleMoveSeek(direction: .left)
+        XCTAssertEqual(model.pendingSeekDelta, -5)
+        model.commitPendingSeekIfNeeded()
+        XCTAssertEqual(model.clock.livePosition, 120)
+        XCTAssertEqual(model.clock.position, 0, "DVR must never update VOD progress")
+        model.beginScrub()
+        model.scrubJump(60)
+        model.commitScrub()
+        XCTAssertEqual(model.clock.livePosition, 140)
+        XCTAssertEqual(model.status, .paused)
+        XCTAssertNil(model.liveZapBannerChannel)
+        model.beginRepeatingSkipBackward()
+        source.seekableLiveRange = nil
+        model.pollForTesting(using: source)
+        XCTAssertFalse(model.isHoldingSeek)
+        XCTAssertEqual(model.pendingSeekDelta, 0)
+        XCTAssertFalse(model.hasSeekTimeline)
     }
 
     @MainActor

@@ -196,9 +196,6 @@ final class PlaybackDiagnosticLogStore: @unchecked Sendable {
     private static let sensitiveParameterExpression = try! NSRegularExpression(
         pattern: #"(?i)\b(username|user|password|pass|passwd|token|play_token|access_token|auth|api[_-]?key|sig|signature|secret|mac)\b\s*[:=]\s*[^\s&;,\"'\)\]\}]+"#
     )
-    private static let xtreamPathExpression = try! NSRegularExpression(
-        pattern: #"(?i)/(live|movie|series)/[^/\s\"']+/[^/\s\"']+/([0-9]+\.(?:ts|m3u8|mp4|mkv))"#
-    )
     private static let macAddressExpression = try! NSRegularExpression(
         pattern: #"(?i)\b(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\b"#
     )
@@ -231,7 +228,7 @@ final class PlaybackDiagnosticLogStore: @unchecked Sendable {
         timestamp: Date = Date(),
         systemLogLevel: PlaybackDiagnosticSystemLogLevel? = nil
     ) {
-        let safeSource = Self.truncate(source, toUTF8Bytes: 64)
+        let safeSource = Self.truncate(Self.sanitize(source), toUTF8Bytes: 64)
         let safeMessage = Self.truncate(Self.sanitize(message), toUTF8Bytes: maxMessageBytes)
         let byteCount = safeSource.utf8.count + safeMessage.utf8.count
         guard byteCount <= maxStoredBytes else { return }
@@ -334,30 +331,9 @@ final class PlaybackDiagnosticLogStore: @unchecked Sendable {
             withTemplate: "$1: [redacted]"
         )
 
-        let mutable = NSMutableString(string: headersSanitized)
-        let urlRange = NSRange(location: 0, length: mutable.length)
-        for match in urlExpression.matches(in: headersSanitized, range: urlRange).reversed() {
-            guard let swiftRange = Range(match.range, in: headersSanitized) else { continue }
-            var token = String(headersSanitized[swiftRange])
-            var punctuation = ""
-            while let last = token.last, ".,;:!?)]}".contains(last) {
-                punctuation.insert(last, at: punctuation.startIndex)
-                token.removeLast()
-            }
-            let replacement = safeURLLabel(token) + punctuation
-            mutable.replaceCharacters(in: match.range, with: replacement)
-        }
-
-        let afterURLs = mutable as String
-        let pathRange = NSRange(location: 0, length: (afterURLs as NSString).length)
-        let pathsSanitized = xtreamPathExpression.stringByReplacingMatches(
-            in: afterURLs,
-            range: pathRange,
-            withTemplate: "/$1/[redacted]/[redacted]/$2"
-        )
-        let paramRange = NSRange(location: 0, length: (pathsSanitized as NSString).length)
+        let paramRange = NSRange(location: 0, length: (headersSanitized as NSString).length)
         let paramsSanitized = sensitiveParameterExpression.stringByReplacingMatches(
-            in: pathsSanitized,
+            in: headersSanitized,
             range: paramRange,
             withTemplate: "$1=[redacted]"
         )
@@ -376,17 +352,6 @@ final class PlaybackDiagnosticLogStore: @unchecked Sendable {
             range: range,
             withTemplate: "[URL redacted]"
         )
-    }
-
-    private static func safeURLLabel(_ token: String) -> String {
-        guard let components = URLComponents(string: token),
-              let scheme = components.scheme,
-              let host = components.host,
-              !host.isEmpty else {
-            return "[URL redacted]"
-        }
-        let port = components.port.map { ":\($0)" } ?? ""
-        return "\(scheme)://\(host)\(port)/…"
     }
 
     private static func truncate(_ value: String, toUTF8Bytes limit: Int) -> String {

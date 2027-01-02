@@ -50,6 +50,151 @@ final class PlaybackStreamCacheTests: XCTestCase {
         }
     }
 
+    func testAggregateThroughputCountsParallelBytesOnceAndExcludesIdleTime() {
+        var meter = PlaybackRangeThroughput()
+        meter.begin(at: 0)
+        meter.receive(10_000_000, at: 1)
+        XCTAssertEqual(meter.single, 10_000_000)
+        meter.begin(at: 1)
+        meter.receive(10_000_000, at: 1.5)
+        meter.receive(10_000_000, at: 2)
+        meter.end(at: 2)
+        meter.end(at: 2)
+        XCTAssertEqual(meter.aggregate, 13_000_000, "Smooth 20 MB/s aggregate against the initial 10 MB/s")
+        XCTAssertEqual(meter.single, 10_000_000, "Parallel traffic must not inflate the single-range estimate")
+
+        meter.begin(at: 100)
+        meter.receive(10_000_000, at: 101)
+        meter.end(at: 101)
+        XCTAssertEqual(meter.aggregate, 12_100_000)
+    }
+
+    func testDemandRecoveryEvidenceRequiresCurrentAnchorAndPostCooldownRequest() {
+        func eligible(afterCooldown: Bool = true, sameCooldown: Bool = true, sameSeek: Bool = true,
+                      hasAnchor: Bool = true, range: Range<Int64> = 100..<120) -> Bool {
+            PlaybackStreamCacheServer.isCurrentDemandRecoveryEvidence(
+                afterCooldown: afterCooldown, sameCooldown: sameCooldown, sameSeek: sameSeek,
+                hasAnchor: hasAnchor, range: range, anchor: 100, chunkSize: 10
+            )
+        }
+        XCTAssertTrue(eligible())
+        XCTAssertFalse(eligible(afterCooldown: false), "A range started before Retry-After is stale evidence")
+        XCTAssertFalse(eligible(sameCooldown: false), "A later refusal invalidates the sample")
+        XCTAssertFalse(eligible(sameSeek: false), "A pre-seek range cannot authorize recovery")
+        XCTAssertFalse(eligible(hasAnchor: false))
+        XCTAssertFalse(eligible(range: 120..<140), "A distant read is not current playback")
+        XCTAssertFalse(eligible(range: 100..<105), "A small probe is not a complete media range")
+    }
+
+    func testAutoPrioritizesContiguousBytesUntilParallelRangesAreUseful() {
+        func width(_ lead: Int64, _ rate: Double?, _ remaining: Int?) -> Int? {
+            PlaybackStreamCacheServer.urgentForwardWidth(
+                leadBytes: lead, mediaBytesPerSecond: 12_500_000,
+                singleBytesPerSecond: rate, remainingChunks: remaining
+            )
+        }
+        XCTAssertEqual(width(0, nil, nil), 1, "Measure the primary transfer before competing for bandwidth")
+        XCTAssertEqual(width(0, 15_000_000, 10), 1, "A 120 Mbps shared link can sustain 100 Mbps alone")
+        XCTAssertEqual(width(0, 15_000_000, 1), 2, "Hide request latency as the current batch ends")
+        XCTAssertEqual(width(0, 10_000_000, 10), 2, "An 80 Mbps per-request cap requires overlap")
+        XCTAssertNil(width(100_000_000, 15_000_000, 10), "Healthy contiguous lead restores normal prefetch")
+    }
+
+    func testSpeculativeRateLimitDoesNotCancelProductivePlaybackRange() async throws {
+        let chunk = Int(PlaybackStreamDiskCache.defaultChunkSize)
+        let body = Data(repeating: 0x5A, count: chunk * 16)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [PlaybackStreamCacheURLProtocol.self]
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {
+            PlaybackStreamCacheURLProtocol.handler = nil
+            try? FileManager.default.removeItem(at: root)
+        }
+        PlaybackStreamCacheURLProtocol.handler = { request in
+            if request.value(forHTTPHeaderField: "Range") == "bytes=\(chunk * 8)-\(body.count - 1)" {
+                return .init(data: Data(), statusCode: 429, contentRange: "bytes */\(body.count)", retryAfter: "4")
+            }
+            var response = PlaybackStreamCacheURLProtocol.response(for: request, body: body, total: Int64(body.count))
+            response.bodyChunkBytes = chunk
+            response.bodyChunkDelay = 0.25
+            return response
+        }
+        let server = PlaybackStreamCacheServer(
+            remoteURL: URL(string: "https://cache-test.invalid/auto-rate-limit.mkv")!,
+            fileLength: Int64(body.count), adaptiveForwardLead: true, archiveEnabled: false,
+            cacheRoot: root, sessionConfiguration: configuration, maxBatchChunks: 8, maxConcurrentUpstream: 2,
+            freeSpaceProvider: { _ in 100 * 1024 * 1024 * 1024 }
+        )
+        await server.updateTimeline(playheadOffset: 0, durationSeconds: 1)
+        _ = try await server.start()
+        for _ in 0..<250 {
+            if await server.concurrencyMetrics.currentMax == 1 { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        let metrics = await server.concurrencyMetrics
+        let data = await server.fetchDemandChunk(6)
+        await server.stop()
+        XCTAssertEqual(metrics.currentMax, 1, "The second request must trigger provider backoff")
+        XCTAssertEqual(data, body.prefix(chunk))
+        XCTAssertTrue(PlaybackStreamCacheURLProtocol.requestRanges.contains("bytes=\(chunk * 6)-\(chunk * 7 - 1)"),
+                      "Demand for a later chunk must start at that chunk instead of waiting for speculative bytes")
+    }
+
+    func testAutoProbesOneExtraSlotOnlyAfterSuccessfulPostCooldownRange() async throws {
+        try await verifyPostCooldownProbe(refusals: 1, expectedSlots: 2)
+    }
+
+    func testRepeatedRefusalDisablesEarlyConcurrencyProbe() async throws {
+        try await verifyPostCooldownProbe(refusals: 2, expectedSlots: 1)
+    }
+
+    private func verifyPostCooldownProbe(refusals: Int, expectedSlots: Int) async throws {
+        let chunk = Int(PlaybackStreamDiskCache.defaultChunkSize)
+        let body = Data(repeating: 0x24, count: chunk * 8)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [PlaybackStreamCacheURLProtocol.self]
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {
+            PlaybackStreamCacheURLProtocol.handler = nil
+            try? FileManager.default.removeItem(at: root)
+        }
+        PlaybackStreamCacheURLProtocol.handler = { request in
+            if PlaybackStreamCacheURLProtocol.requestCount <= refusals {
+                return .init(data: Data(), statusCode: 429, contentRange: "bytes */\(body.count)", retryAfter: "0.4")
+            }
+            var response = PlaybackStreamCacheURLProtocol.response(for: request, body: body, total: Int64(body.count))
+            response.bodyChunkBytes = chunk
+            response.bodyChunkDelay = 0.4
+            return response
+        }
+        let server = PlaybackStreamCacheServer(
+            remoteURL: URL(string: "https://cache-test.invalid/probe.mkv")!,
+            fileLength: Int64(body.count), adaptiveForwardLead: true, archiveEnabled: false,
+            cacheRoot: root, sessionConfiguration: configuration, maxBatchChunks: 2,
+            rateLimitCooldown: 0.1, maxConcurrentUpstream: 2,
+            freeSpaceProvider: { _ in 100 * 1024 * 1024 * 1024 }
+        )
+        // One 4 MiB transfer every 400 ms falls short of 16 MiB/s.
+        await server.updateTimeline(playheadOffset: 0, durationSeconds: 1)
+        _ = try await server.start()
+        for _ in 0..<400 {
+            if await server.contiguousCachedBytesAhead(of: 0) >= Int64(chunk * 4) { break }
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        let metrics = await server.concurrencyMetrics
+        await server.stop()
+        let starts = PlaybackStreamCacheURLProtocol.requestStarts
+        XCTAssertGreaterThanOrEqual(starts.count, refusals + 2)
+        guard starts.count >= refusals + 2 else { return }
+        for index in 1...refusals {
+            XCTAssertGreaterThanOrEqual(starts[index].timeIntervalSince(starts[index - 1]), 0.38,
+                                        "Read-ahead must observe each provider cooldown")
+        }
+        XCTAssertGreaterThanOrEqual(starts[refusals + 1].timeIntervalSince(starts[refusals]), 0.38,
+                                    "Partial receipt must not authorize another slot")
+        XCTAssertEqual(metrics.currentMax, expectedSlots)
+    }
+
     func testChunkIndexAndByteRangeCalculations() async {
         let fileLength: Int64 = 10 * 1024 * 1024 // 10 MiB
         let chunkSize: Int64 = 2 * 1024 * 1024 // 2 MiB
@@ -486,18 +631,19 @@ final class PlaybackStreamCacheTests: XCTestCase {
         // Launch first demand task, which preempts the forward task and occupies the single upstream slot
         let activeDemand = Task {
             var request = URLRequest(url: localURL, timeoutInterval: 5)
-            request.setValue("bytes=0-\(chunkSize - 1)", forHTTPHeaderField: "Range")
+            request.setValue("bytes=\(chunkSize)-\(fileLength - 1)", forHTTPHeaderField: "Range")
             return try? await URLSession.shared.data(for: request).0
         }
         for _ in 0..<100 where PlaybackStreamCacheURLProtocol.requestCount < 2 {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
+        XCTAssertEqual(PlaybackStreamCacheURLProtocol.requestCount, 2, "The first demand should take over the speculative range")
         let countBeforePending = PlaybackStreamCacheURLProtocol.requestCount
 
         // Launch second demand task. Since slot is occupied by active demand, second demand must queue in admission
         let pendingDemand = Task {
             var request = URLRequest(url: localURL, timeoutInterval: 2)
-            request.setValue("bytes=\(chunkSize)-\(fileLength - 1)", forHTTPHeaderField: "Range")
+            request.setValue("bytes=0-\(chunkSize - 1)", forHTTPHeaderField: "Range")
             return try? await URLSession.shared.data(for: request).0
         }
         try await Task.sleep(nanoseconds: 50_000_000)
@@ -995,13 +1141,21 @@ extension PlaybackStreamCacheTests {
             try await Task.sleep(nanoseconds: 10_000_000)
         }
         let playback = Task { await server.fetchDemandChunk(1) }
-        try await Task.sleep(nanoseconds: 30_000_000)
+        // The first demand may preempt an earlier speculative range; once its
+        // replacement is in flight, another demand must not cancel it.
+        for _ in 0..<100 where PlaybackStreamCacheURLProtocol.requestCount < 2
+            || PlaybackStreamCacheURLProtocol.cancellationCount == 0 {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertGreaterThan(PlaybackStreamCacheURLProtocol.cancellationCount, 0)
+        let cancellationsBeforeOtherDemand = PlaybackStreamCacheURLProtocol.cancellationCount
         let other = Task { await server.fetchDemandChunk(4) }
         let playbackBytes = await playback.value
         let otherBytes = await other.value
         XCTAssertEqual(playbackBytes, body.prefix(chunk))
         XCTAssertEqual(otherBytes, body.prefix(chunk))
-        XCTAssertEqual(PlaybackStreamCacheURLProtocol.cancellationCount, 0, "A batch serving playback is no longer disposable background work")
+        XCTAssertEqual(PlaybackStreamCacheURLProtocol.cancellationCount, cancellationsBeforeOtherDemand,
+                       "A batch serving playback is no longer disposable background work")
         await server.stop()
     }
 
@@ -1185,6 +1339,52 @@ extension PlaybackStreamCacheTests {
             ],
             "Archive should scan from the playhead, reach EOF, then wrap to earlier missing chunks"
         )
+    }
+
+    func testAnchorGETCanUseSecondLaneForItsRequestedRange() async throws {
+        let chunk = Int(PlaybackStreamDiskCache.defaultChunkSize)
+        let body = Data(repeating: 0x6B, count: chunk * 16)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [PlaybackStreamCacheURLProtocol.self]
+        PlaybackStreamCacheURLProtocol.handler = { request in
+            var response = PlaybackStreamCacheURLProtocol.response(for: request, body: body, total: Int64(body.count))
+            response.bodyChunkBytes = chunk
+            response.bodyChunkDelay = 0.2
+            return response
+        }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer {
+            PlaybackStreamCacheURLProtocol.handler = nil
+            try? FileManager.default.removeItem(at: root)
+        }
+        let server = PlaybackStreamCacheServer(
+            remoteURL: URL(string: "https://cache-test.invalid/requested-lane")!,
+            fileLength: Int64(body.count), adaptiveForwardLead: true, archiveEnabled: false,
+            cacheRoot: root, sessionConfiguration: configuration, maxBatchChunks: 8, maxConcurrentUpstream: 2,
+            freeSpaceProvider: { _ in 100 * 1024 * 1024 * 1024 }
+        )
+        await server.updateTimeline(playheadOffset: 0, durationSeconds: 0.5)
+        let local = try await server.start()
+        var request = URLRequest(url: local, timeoutInterval: 10)
+        request.setValue("bytes=0-\(body.count - 1)", forHTTPHeaderField: "Range")
+        do {
+            let received = try await URLSession.shared.data(for: request).0
+            let ranges = PlaybackStreamCacheURLProtocol.requestRanges
+            XCTAssertEqual(received, body)
+            XCTAssertTrue(ranges.contains("bytes=\(chunk * 8)-\(body.count - 1)"),
+                          "The second lane must request bytes within the active GET")
+            XCTAssertLessThanOrEqual(ranges.count, 3, "Continuous demand should not repeatedly refetch ranges")
+            let starts = PlaybackStreamCacheURLProtocol.requestStarts
+            if let second = ranges.firstIndex(of: "bytes=\(chunk * 8)-\(body.count - 1)"),
+               second < starts.count, let first = starts.first {
+                XCTAssertLessThan(starts[second].timeIntervalSince(first), 1.5,
+                                  "The second lane should begin before the eight-chunk first response completes")
+            }
+        } catch {
+            await server.stop()
+            throw error
+        }
+        await server.stop()
     }
 
     func testSustainedColdReadUsesSharedBatches() async throws {
@@ -3696,6 +3896,41 @@ extension PlaybackStreamCacheTests {
         XCTAssertEqual(preemptedChunk?.count, chunkSize)
 
         await server.stop()
+    }
+
+    func testDemandPreemptsForwardEvenWithFreeRequestSlots() async throws {
+        let chunk = Int(PlaybackStreamDiskCache.defaultChunkSize)
+        let body = Data(repeating: 0x68, count: chunk * 12)
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [PlaybackStreamCacheURLProtocol.self]
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        PlaybackStreamCacheURLProtocol.delay = 0.8
+        PlaybackStreamCacheURLProtocol.handler = { request in
+            PlaybackStreamCacheURLProtocol.response(for: request, body: body, total: Int64(body.count))
+        }
+        defer {
+            PlaybackStreamCacheURLProtocol.handler = nil
+            PlaybackStreamCacheURLProtocol.delay = 0
+            try? FileManager.default.removeItem(at: root)
+        }
+        let server = PlaybackStreamCacheServer(
+            remoteURL: URL(string: "https://cache-test.invalid/priority.mp4")!,
+            fileLength: Int64(body.count), adaptiveForwardLead: true, archiveEnabled: false,
+            cacheRoot: root, sessionConfiguration: config, maxBatchChunks: 4, maxConcurrentUpstream: 4,
+            freeSpaceProvider: { _ in 100 * 1024 * 1024 * 1024 }
+        )
+        await server.updateTimeline(playheadOffset: 0, durationSeconds: 100)
+        _ = try await server.start()
+        for _ in 0..<100 where PlaybackStreamCacheURLProtocol.requestCount == 0 {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertGreaterThan(PlaybackStreamCacheURLProtocol.requestCount, 0)
+        let data = await server.fetchDemandChunk(2)
+        await server.stop()
+        XCTAssertNotNil(data)
+        XCTAssertGreaterThan(PlaybackStreamCacheURLProtocol.cancellationCount, 0,
+                             "Demand must preempt speculation even when a slot was free")
+        XCTAssertTrue(PlaybackStreamCacheURLProtocol.requestRanges.contains("bytes=\(chunk * 2)-\(chunk * 3 - 1)"))
     }
 
     func testHeadroomAccountingDoesNotDoubleSubtractOtherBytes() async throws {
