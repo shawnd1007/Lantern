@@ -4,14 +4,14 @@
 
 <p align="center">An open-source media player for movies, series and live channels.</p>
 
-<p align="center"><strong><a href="https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk">Download Android APK</a> · <a href="https://github.com/shawnd1007/Lantern/releases/download/v2.0.0/Lantern-Player-2.0.0-windows-x64-setup.exe">Download Windows x64</a> · <a href="https://aftv.news/1999708">Downloader code 1999708</a></strong></p>
+<p align="center"><strong><a href="https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk">Download Android APK</a> · <a href="https://github.com/shawnd1007/Lantern/releases/download/v2.0.0/Lantern-Player-2.0.0-windows-x64-setup.exe">Download Windows x64</a> · <a href="https://aftv.news/6732205">Downloader code 6732205</a></strong></p>
 
 ## Downloads
 
 | Platform | Get Lantern | Requirements |
 | --- | --- | --- |
 | Google TV, Android TV and NVIDIA Shield | [Signed APK](https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk) · [TV setup](docs/getting-started.md#android-tv-and-nvidia-shield) | Android TV 8.0+ with updated WebView |
-| Amazon Fire TV | Enter [**1999708**](https://aftv.news/1999708) in Downloader · [Fire TV setup](docs/getting-started.md#amazon-fire-tv) | Android-based Fire TV with Fire OS 7+ |
+| Amazon Fire TV | Enter [**6732205**](https://aftv.news/6732205) in Downloader · [Fire TV setup](docs/getting-started.md#amazon-fire-tv) | Android-based Fire TV with Fire OS 7+ |
 | Android phones and tablets | [Signed APK](https://github.com/shawnd1007/Lantern/releases/download/android-stable/Lantern-Player.apk) · [Install or update](docs/getting-started.md#android-phone-and-tablet) | Android 8.0+ with updated WebView |
 | Windows | [2.0.0 installer](https://github.com/shawnd1007/Lantern/releases/download/v2.0.0/Lantern-Player-2.0.0-windows-x64-setup.exe) · [Setup and subtitles](docs/getting-started.md#windows) | Windows x64, unsigned installer |
 | Apple TV | [2.0 build 51 source and setup](tvos/Lantern2) | tvOS 18+ |
